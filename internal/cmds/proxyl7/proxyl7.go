@@ -153,18 +153,41 @@ func Run() {
 		os.Exit(1)
 	}
 
-	httpsSrv := proxy.NewHTTPServer(cfg, handler, &tls.Config{
+	// Optional client CA bundle (chart proxy.l7.clientCA): the server then verifies a client certificate when one is given, so the "cert" rules
+	// of CLIENT_IP_TRUST can match (Cloudflare's authenticated origin pull). A client without a certificate is served as before.
+	var clientCAs *proxy.ClientCAs
+	if cfg.TLSClientCAPath != "" {
+		if clientCAs, err = proxy.LoadClientCAs(cfg.TLSClientCAPath); err != nil {
+			log.Error(err, "TLS_CLIENT_CA_PATH")
+			os.Exit(1)
+		}
+	}
+
+	httpsSrv := proxy.NewHTTPServer(cfg, handler, clientCAs.Apply(&tls.Config{
 		GetCertificate: certWatcher.GetCertificate,
 		MinVersion:     tls.VersionTLS12,
 		// a browser takes h2; the WebSocket of the console is HTTP/1.1.
 		NextProtos: []string{"h2", "http/1.1"},
-	})
+	}))
 
 	for _, r := range []struct {
 		runnable manager.Runnable
 		name     string
 	}{
 		{certWatcher, "cert-watcher"},
+		{manager.RunnableFunc(func(ctx context.Context) error {
+			if clientCAs != nil {
+				clientCAs.Run(ctx, proxy.ClientCAReloadEvery, func(changed bool, err error) {
+					if err != nil {
+						log.Error(err, "reload the client CA bundle; the previous one stays")
+					} else if changed {
+						log.Info("client CA bundle reloaded")
+					}
+				})
+			}
+			<-ctx.Done()
+			return nil
+		}), "client-ca-reload"},
 		{manager.RunnableFunc(func(ctx context.Context) error {
 			if !mgr.GetCache().WaitForCacheSync(ctx) {
 				return nil
