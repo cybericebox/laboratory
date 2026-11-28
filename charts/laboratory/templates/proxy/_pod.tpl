@@ -76,6 +76,10 @@ spec:
       value: {{ .Values.activityReports.enabled | quote }}
     - name: CLIENT_IP_TRUST
       value: {{ .Values.proxy.l7.clientIPTrust | quote }}
+    {{- if .Values.proxy.l7.clientCA }}
+    - name: TLS_CLIENT_CA_PATH
+      value: /etc/proxy/client-ca/ca.crt
+    {{- end }}
     - name: AUTH_RATE
       value: {{ .Values.proxy.l7.authRate | quote }}
     - name: AUTH_BURST
@@ -149,6 +153,11 @@ spec:
     - name: tls
       mountPath: /etc/proxy/tls
       readOnly: true
+    {{- if .Values.proxy.l7.clientCA }}
+    - name: client-ca
+      mountPath: /etc/proxy/client-ca
+      readOnly: true
+    {{- end }}
     {{- if .Values.bandwidth.enabled }}
     - name: bandwidth
       mountPath: /etc/bandwidth
@@ -162,6 +171,11 @@ spec:
   - name: tls
     secret:
       secretName: proxy-tls
+  {{- if .Values.proxy.l7.clientCA }}
+  - name: client-ca
+    configMap:
+      name: proxy-client-ca
+  {{- end }}
   {{- if .Values.bandwidth.enabled }}
   # The bandwidth limits of every node, written by the operator; the proxy reads the key of its own node. Optional: the pod starts
   # before the operator has made the ConfigMap, and has no limit until it exists.

@@ -13,6 +13,11 @@ type L7Config struct {
 	// The certificate and key of the wildcard Secret proxy-tls, where the chart mounts it.
 	TLSCertPath string `env:"TLS_CERT_PATH" envDefault:"/etc/proxy/tls/tls.crt"`
 	TLSKeyPath  string `env:"TLS_KEY_PATH" envDefault:"/etc/proxy/tls/tls.key"`
+	// TLSClientCAPath (TLS_CLIENT_CA_PATH) is a PEM bundle of the CAs a client certificate is verified against (chart proxy.l7.clientCA, for
+	// Cloudflare's authenticated origin pull). Set: the server asks for a client certificate and verifies one that is given, while a client
+	// without one still connects (VerifyClientCertIfGiven); "cert" rules of CLIENT_IP_TRUST can then match. Empty (the default): no client
+	// certificate is asked for. The file is read again every minute.
+	TLSClientCAPath string `env:"TLS_CLIENT_CA_PATH"`
 	// The access grants are verified with the access public keys of the tenants, kept in the Secrets
 	// tenant-<name>-access-keys of the access keys namespace (see l7.SecretKeys); the proxy has no key of its own and signs nothing.
 	BaseDomain string `env:"BASE_DOMAIN,notEmpty"`
@@ -28,7 +33,7 @@ type L7Config struct {
 	PlatformOrigins []string `env:"PLATFORM_ORIGINS" envSeparator:","`
 	// ClientIPTrust (CLIENT_IP_TRUST) says who may name the client's address by a header: rules "who -> header" separated by ";", the same syntax and
 	// meaning as the backend's setting (cert, cert:sha256:<hex>, cert:subject:<subject> or cidr:<list>; CF-Connecting-IP, X-Real-IP or X-Forwarded-For).
-	// Empty: "cert -> CF-Connecting-IP", which is the peer here (the server asks for no client certificate); "none": the peer always.
+	// Empty: "cert -> CF-Connecting-IP", which is the peer unless TLS_CLIENT_CA_PATH is set (without it the server asks for no client certificate); "none": the peer always.
 	ClientIPTrust string `env:"CLIENT_IP_TRUST"`
 	// HealthAddr is where the readiness and liveness probes are served (the l7 container; the wg-demux container uses another port).
 	HealthAddr string `env:"HEALTH_ADDR" envDefault:":8081"`

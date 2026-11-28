@@ -1,0 +1,14 @@
+{{- if and .Values.proxy.enabled .Values.proxy.l7.clientCA }}
+# The CA bundle (public certificates) the L7 proxy verifies client certificates against (proxy.l7.clientCA). The proxy reads it again
+# every minute, so a changed bundle needs no restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: proxy-client-ca
+  namespace: {{ .Values.proxy.namespace }}
+  labels:
+    {{- include "laboratory.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+    {{- .Values.proxy.l7.clientCA | trim | nindent 4 }}
+{{- end }}

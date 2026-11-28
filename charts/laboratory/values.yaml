@@ -586,9 +586,14 @@ proxy:
     # Who may name the client's address by a header (CLIENT_IP_TRUST, the same syntax and meaning as the backend): rules "who -> header" separated
     # by ";", who = cert | cert:sha256:<hex> | cert:subject:<subject> | cidr:<c1>,<c2>; header = CF-Connecting-IP | X-Real-IP | X-Forwarded-For.
     # Example: "cidr:10.0.0.0/8 -> X-Forwarded-For". A cidr rule must list EVERY hop in front of the proxy (Cloudflare ranges, the load balancer):
-    # a hop that is not listed is taken for the client, and its address is what gets recorded. Empty = the peer of the connection (the server asks for no client certificate); "none" = the peer
+    # a hop that is not listed is taken for the client, and its address is what gets recorded. Empty = the peer of the connection (unless clientCA is set, the server asks for no client certificate); "none" = the peer
     # always. The address is recorded for the platform (activityReports.enabled) and logged; a forwarding header never reaches a device.
     clientIPTrust: ""
+    # PEM bundle of the CAs a client certificate is verified against (TLS_CLIENT_CA_PATH; kept in the ConfigMap proxy-client-ca, public material). Set: the L7
+    # server asks for a client certificate, verifies one that is given and lets a client without one in (VerifyClientCertIfGiven), so a "cert" rule
+    # of clientIPTrust can match: for Cloudflare's authenticated origin pull, "cert:sha256:<fingerprint of the CA> -> CF-Connecting-IP". A certificate the
+    # bundle does not vouch for is refused at the handshake. The proxy reads the file again every minute. Empty (default): no certificate is asked for.
+    clientCA: ""
     authRate: 5
     authBurst: 20
     # An open request or WebSocket is checked against the group access policy every liveCheckInterval and

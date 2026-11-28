@@ -106,6 +106,48 @@ func TestProxyGrantValuesReachTheProxy(t *testing.T) {
 
 // With required anti-affinity a surge pod cannot be scheduled next to the old one, so the Deployment replaces
 // pods one at a time (found when a one-node stand hung in the upgrade).
+// The client CA bundle is optional: by default no mount, no variable, no ConfigMap; set, the bundle is a ConfigMap mounted into the l7 pod.
+func TestProxyClientCAIsOptional(t *testing.T) {
+	out, err := helmTemplate(t, "-s", "templates/proxy/deployment.yaml")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, not := range []string{"TLS_CLIENT_CA_PATH", "client-ca", "proxy-client-ca"} {
+		if strings.Contains(out, not) {
+			t.Errorf("%q must not be rendered by default", not)
+		}
+	}
+	if cm, err := helmTemplate(t, "-s", "templates/proxy/client-ca.yaml"); err == nil && strings.Contains(cm, "ConfigMap") {
+		t.Errorf("no ConfigMap by default:\n%s", cm)
+	}
+
+	pem := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+	for _, tpl := range []string{"deployment", "daemonset"} {
+		args := []string{"--set-string", "proxy.l7.clientCA=" + pem, "-s", "templates/proxy/" + tpl + ".yaml"}
+		if tpl == "daemonset" {
+			args = append(args, "--set", "proxy.mode=daemonset", "--set", "pools.lab.tolerations[0].operator=Exists")
+		}
+		out, err := helmTemplate(t, args...)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", tpl, err, out)
+		}
+		for _, want := range []string{"name: TLS_CLIENT_CA_PATH", "value: /etc/proxy/client-ca/ca.crt", "mountPath: /etc/proxy/client-ca", "name: proxy-client-ca"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: missing %q", tpl, want)
+			}
+		}
+	}
+	cm, err := helmTemplate(t, "--set-string", "proxy.l7.clientCA="+pem, "-s", "templates/proxy/client-ca.yaml")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, cm)
+	}
+	for _, want := range []string{"kind: ConfigMap", "name: proxy-client-ca", "BEGIN CERTIFICATE", "namespace: laboratory-proxy"} {
+		if !strings.Contains(cm, want) {
+			t.Errorf("ConfigMap: missing %q\n%s", want, cm)
+		}
+	}
+}
+
 func TestProxyUpdateDoesNotSurge(t *testing.T) {
 	out, err := helmTemplate(t, "-s", "templates/proxy/deployment.yaml")
 	if err != nil {
