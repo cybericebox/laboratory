@@ -28,7 +28,7 @@ func (h *Handler) WithClientIPTrust(p *clientaddr.Policy) *Handler {
 	return h
 }
 
-type seenKey struct{ namespace, client, addr, surface string }
+type seenKey struct{ namespace, lab, client, addr, surface string }
 
 // addressSeen remembers when each (client, address, surface) was last handed to the activity ring.
 type addressSeen struct {
@@ -47,13 +47,19 @@ func (s *addressSeen) due(k seenKey, now time.Time) bool {
 		return false
 	}
 	if len(s.at) >= maxSeenAddresses {
+		// Make room: drop what is due again anyway, and if everything is fresh, the single oldest entry (never all of them: that would let
+		// every client be handed on again at once).
+		var oldest seenKey
+		var oldestAt time.Time
 		for key, t := range s.at {
 			if now.Sub(t) >= addressRefresh {
 				delete(s.at, key)
+			} else if oldestAt.IsZero() || t.Before(oldestAt) {
+				oldest, oldestAt = key, t
 			}
 		}
-		if len(s.at) >= maxSeenAddresses { // all fresh: start over rather than grow
-			s.at = map[seenKey]time.Time{}
+		if len(s.at) >= maxSeenAddresses {
+			delete(s.at, oldest)
 		}
 	}
 	s.at[k] = now
@@ -66,7 +72,7 @@ func (h *Handler) noteAddress(namespace, client, lab, addr, surface, sessionID s
 	if h.activity == nil || addr == "" || client == "" {
 		return
 	}
-	if !h.seen.due(seenKey{namespace, client, addr, surface}, now) {
+	if !h.seen.due(seenKey{namespace, lab, client, addr, surface}, now) {
 		return
 	}
 	ms := now.UnixMilli()

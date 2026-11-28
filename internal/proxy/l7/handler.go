@@ -455,6 +455,7 @@ func (h *Handler) serveMeteredProxy(w http.ResponseWriter, r *http.Request, prox
 var clientAddressHeaders = []string{
 	"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Real-Ip", "X-Client-Ip", "True-Client-Ip",
 	"Cf-Connecting-Ip", "X-Cluster-Client-Ip", "X-Originating-Ip",
+	"Cf-Pseudo-Ipv4", "Cf-Connecting-Ipv6", "X-Envoy-External-Address", "Fastly-Client-Ip", "X-Original-Forwarded-For", "X-Forwarded",
 }
 
 // stripClientAddress makes sure no address of a client reaches a task device: what the client sent under those names is dropped, and

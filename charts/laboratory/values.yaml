@@ -585,7 +585,8 @@ proxy:
     liveTotal: 2500
     # Who may name the client's address by a header (CLIENT_IP_TRUST, the same syntax and meaning as the backend): rules "who -> header" separated
     # by ";", who = cert | cert:sha256:<hex> | cert:subject:<subject> | cidr:<c1>,<c2>; header = CF-Connecting-IP | X-Real-IP | X-Forwarded-For.
-    # Example: "cidr:10.0.0.0/8 -> X-Forwarded-For". Empty = the peer of the connection (the server asks for no client certificate); "none" = the peer
+    # Example: "cidr:10.0.0.0/8 -> X-Forwarded-For". A cidr rule must list EVERY hop in front of the proxy (Cloudflare ranges, the load balancer):
+    # a hop that is not listed is taken for the client, and its address is what gets recorded. Empty = the peer of the connection (the server asks for no client certificate); "none" = the peer
     # always. The address is recorded for the platform (activityReports.enabled) and logged; a forwarding header never reaches a device.
     clientIPTrust: ""
     authRate: 5

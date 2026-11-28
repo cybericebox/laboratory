@@ -125,8 +125,25 @@ func TestAccessLog_ClientAddressFollowsTheTrustRules(t *testing.T) {
 
 func TestAddressSeenIsDueOncePerRefresh(t *testing.T) {
 	var s addressSeen
-	k, now := seenKey{"ns", "p-1", "198.51.100.7", surfaceWeb}, time.Now()
+	k, now := seenKey{"ns", "c-1", "p-1", "198.51.100.7", surfaceWeb}, time.Now()
 	if !s.due(k, now) || s.due(k, now.Add(time.Minute)) || !s.due(k, now.Add(addressRefresh)) {
 		t.Fatal("a sighting is handed on once per refresh interval")
+	}
+}
+
+// One lab's sighting does not suppress another lab's, and a full memory drops one entry, not everything.
+func TestAddressSeenKeysByLabAndEvictsOneEntry(t *testing.T) {
+	var s addressSeen
+	now := time.Now()
+	a, b := seenKey{"ns", "c-1", "p-1", "198.51.100.7", surfaceWeb}, seenKey{"ns", "c-2", "p-1", "198.51.100.7", surfaceWeb}
+	if !s.due(a, now) || !s.due(b, now) {
+		t.Fatal("two labs are two facts")
+	}
+	s = addressSeen{at: map[seenKey]time.Time{}}
+	for i := 0; i < maxSeenAddresses; i++ {
+		s.at[seenKey{"ns", "c", "p", "x" + time.Duration(i).String(), surfaceWeb}] = now.Add(time.Duration(i) * time.Millisecond)
+	}
+	if !s.due(a, now.Add(time.Second)) || len(s.at) != maxSeenAddresses {
+		t.Fatalf("one entry is evicted, the rest stay: %d", len(s.at))
 	}
 }
