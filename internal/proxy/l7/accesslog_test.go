@@ -30,7 +30,8 @@ func (l *logLines) sink() logr.Logger {
 	}, funcr.Options{})
 }
 
-func TestAccessLog_OneLinePerRequestWithoutAddresses(t *testing.T) {
+// The line names the peer of the connection (the public address) and nothing a client could choose: no forwarding header, no query.
+func TestAccessLog_OneLinePerRequestWithPeerAddress(t *testing.T) {
 	lab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(40 * time.Millisecond)
 		_, _ = w.Write([]byte("hello"))
@@ -56,11 +57,11 @@ func TestAccessLog_OneLinePerRequestWithoutAddresses(t *testing.T) {
 	}
 	line := got.lines[0]
 	if line["lab"] != "c-1" || line["method"] != "GET" || line["path"] != "/page/one" || line["status"] != float64(200) || line["bytes"] != float64(5) ||
-		line["clientCancel"] != false || line["slow"] != true || line["upstreamMs"].(float64) < 30 {
+		line["clientAddr"] != "203.0.113.9" || line["clientCancel"] != false || line["slow"] != true || line["upstreamMs"].(float64) < 30 {
 		t.Fatalf("line: %v", line)
 	}
 	raw, _ := json.Marshal(line)
-	for _, leak := range []string{"203.0.113.9", "198.51.100.7", "secret", "token"} {
+	for _, leak := range []string{"198.51.100.7", "secret", "token"} {
 		if strings.Contains(string(raw), leak) {
 			t.Fatalf("line leaks %q: %s", leak, raw)
 		}

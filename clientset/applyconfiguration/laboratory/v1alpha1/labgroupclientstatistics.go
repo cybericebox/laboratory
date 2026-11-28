@@ -29,6 +29,9 @@ type LabGroupClientStatisticsApplyConfiguration struct {
 	LastHandshake *v1.Time `json:"lastHandshake,omitempty"`
 	RxBytes       *int64   `json:"rxBytes,omitempty"`
 	TxBytes       *int64   `json:"txBytes,omitempty"`
+	// Endpoint is the public address (no port) the peer's last packets came from, as the VPN pod sees it. Empty when the pod sees an
+	// internal address (behind the demux the source is the demux, never the client) or none yet. Erased with the retention of the platform.
+	Endpoint *string `json:"endpoint,omitempty"`
 }
 
 // LabGroupClientStatisticsApplyConfiguration constructs a declarative configuration of the LabGroupClientStatistics type for use with
@@ -58,5 +61,13 @@ func (b *LabGroupClientStatisticsApplyConfiguration) WithRxBytes(value int64) *L
 // If called multiple times, the TxBytes field is set to the value of the last call.
 func (b *LabGroupClientStatisticsApplyConfiguration) WithTxBytes(value int64) *LabGroupClientStatisticsApplyConfiguration {
 	b.TxBytes = &value
+	return b
+}
+
+// WithEndpoint sets the Endpoint field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Endpoint field is set to the value of the last call.
+func (b *LabGroupClientStatisticsApplyConfiguration) WithEndpoint(value string) *LabGroupClientStatisticsApplyConfiguration {
+	b.Endpoint = &value
 	return b
 }

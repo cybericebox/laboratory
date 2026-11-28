@@ -6455,8 +6455,10 @@ type LabGroupClientStatistics struct {
 	LastHandshakeUnix int64                  `protobuf:"varint,1,opt,name=last_handshake_unix,json=lastHandshakeUnix,proto3" json:"last_handshake_unix,omitempty"` // unix seconds; 0 = never handshaked
 	RxBytes           int64                  `protobuf:"varint,2,opt,name=rx_bytes,json=rxBytes,proto3" json:"rx_bytes,omitempty"`
 	TxBytes           int64                  `protobuf:"varint,3,opt,name=tx_bytes,json=txBytes,proto3" json:"tx_bytes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Public address (no port) the peer's packets come from as the VPN pod sees it; empty when it sees an internal one (behind the demux) or none.
+	Endpoint      string `protobuf:"bytes,4,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LabGroupClientStatistics) Reset() {
@@ -6508,6 +6510,13 @@ func (x *LabGroupClientStatistics) GetTxBytes() int64 {
 		return x.TxBytes
 	}
 	return 0
+}
+
+func (x *LabGroupClientStatistics) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
 }
 
 type LabGroupClientList struct {
@@ -14295,11 +14304,12 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x06config\x18\x04 \x01(\tR\x06config\x12D\n" +
 	"\n" +
 	"statistics\x18\x05 \x01(\v2$.labmanager.LabGroupClientStatisticsR\n" +
-	"statisticsJ\x04\b\x02\x10\x03\"\x80\x01\n" +
+	"statisticsJ\x04\b\x02\x10\x03\"\x9c\x01\n" +
 	"\x18LabGroupClientStatistics\x12.\n" +
 	"\x13last_handshake_unix\x18\x01 \x01(\x03R\x11lastHandshakeUnix\x12\x19\n" +
 	"\brx_bytes\x18\x02 \x01(\x03R\arxBytes\x12\x19\n" +
-	"\btx_bytes\x18\x03 \x01(\x03R\atxBytes\"F\n" +
+	"\btx_bytes\x18\x03 \x01(\x03R\atxBytes\x12\x1a\n" +
+	"\bendpoint\x18\x04 \x01(\tR\bendpoint\"F\n" +
 	"\x12LabGroupClientList\x120\n" +
 	"\x05items\x18\x01 \x03(\v2\x1a.labmanager.LabGroupClientR\x05items\"\x8c\x04\n" +
 	"\x14LabGroupAccessPolicy\x12$\n" +

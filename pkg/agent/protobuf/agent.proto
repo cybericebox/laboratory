@@ -958,6 +958,8 @@ message LabGroupClientStatistics {
   int64 last_handshake_unix = 1;   // unix seconds; 0 = never handshaked
   int64 rx_bytes = 2;
   int64 tx_bytes = 3;
+  // Public address (no port) the peer's packets come from as the VPN pod sees it; empty when it sees an internal one (behind the demux) or none.
+  string endpoint = 4;
 }
 message LabGroupClientList {repeated LabGroupClient items = 1;}
 

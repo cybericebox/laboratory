@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+
+	"github.com/cybericebox/laboratory/internal/clientaddr"
 )
 
 // DefaultSlowRequest is the upstream latency above which a request is flagged slow in the access log.
@@ -16,7 +18,8 @@ const maxLoggedPath = 200
 
 // accessLog writes one structured line per proxied request: the lab, the method, the path without the query, the status, the
 // upstream latency (until the lab answered with its headers), the bytes sent back and whether the client left before the end.
-// No address of a client is ever logged. A request is slow when the upstream took longer than slow.
+// The line carries the client address (the peer of the connection, public addresses only; empty when the peer is internal), kept for 90 days by
+// the log retention of the platform. A request is slow when the upstream took longer than slow.
 type accessLog struct {
 	log  logr.Logger
 	slow time.Duration
@@ -84,6 +87,7 @@ func (a *accessLog) emit(rec *accessRecorder, r *http.Request, lab string, clien
 	}
 	a.log.Info("request",
 		"lab", lab,
+		"clientAddr", clientaddr.PublicFromRequest(r),
 		"method", r.Method,
 		"path", path,
 		"status", status,

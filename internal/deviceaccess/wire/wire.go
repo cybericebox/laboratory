@@ -89,10 +89,13 @@ type OpenRequest struct {
 	// Cols and Rows are the initial size of the terminal (console only).
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
-	// Client and Group are the identifiers the proxy knows the participant by (a pseudonym, never an address). The service logs them and
+	// Client and Group are the identifiers the proxy knows the participant by (a pseudonym). The service logs them and
 	// counts consoles per client; it does not interpret them.
 	Client string `json:"client,omitempty"`
 	Group  string `json:"group,omitempty"`
+	// ClientAddr is the public address of the browser as the proxy saw it (the peer of the connection), empty when the peer is internal.
+	// It is for the log only: the grant does not cover it, the service sanitizes it (one public address or nothing) and never decides on it.
+	ClientAddr string `json:"clientAddr,omitempty"`
 	// Grant is the console grant the browser presented to the proxy, forwarded unchanged: a JWS the tenant's platform signed (see
 	// internal/grant). The service verifies it with the tenant's access key and requires every other field of the request to agree with it
 	// (client with sub, group with group_id, lab, device with dev); nothing else authenticates the request, and the proxy signs nothing.

@@ -124,6 +124,11 @@ spec:
                 description: LabGroupClientStatistics is written periodically by the
                   VPN server.
                 properties:
+                  endpoint:
+                    description: |-
+                      Endpoint is the public address (no port) the peer's last packets came from, as the VPN pod sees it. Empty when the pod sees an
+                      internal address (behind the demux the source is the demux, never the client) or none yet. Erased with the retention of the platform.
+                    type: string
                   lastHandshake:
                     format: date-time
                     type: string

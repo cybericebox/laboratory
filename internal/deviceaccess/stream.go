@@ -10,6 +10,7 @@ import (
 
 	"github.com/opencontainers/runtime-spec/specs-go"
 
+	"github.com/cybericebox/laboratory/internal/clientaddr"
 	"github.com/cybericebox/laboratory/internal/deviceaccess/wire"
 	"github.com/cybericebox/laboratory/internal/grant"
 	"github.com/cybericebox/laboratory/internal/names"
@@ -108,22 +109,22 @@ func (st *stream) pass(dir Direction, p []byte) {
 	}
 }
 
-// finish records the end of the stream: the metric and the one log line. The line holds metadata only, never content and never an
-// address.
+// finish records the end of the stream: the metric and the one log line. The line holds metadata only, never content; the client address
+// is the public one the proxy passed (empty when it had none).
 func (st *stream) finish(reason string) {
 	d := time.Since(st.start)
 	st.svc.m.sessions.WithLabelValues(st.req.Kind, reason).Inc()
 	st.svc.m.bytes.WithLabelValues(st.req.Kind, "in").Add(float64(st.in.Load()))
 	st.svc.m.bytes.WithLabelValues(st.req.Kind, "out").Add(float64(st.out.Load()))
 	st.svc.log.Info("stream end", "kind", st.req.Kind, "namespace", st.req.Namespace, "lab", st.req.Lab, "device", st.req.Device,
-		"client", st.req.Client, "group", st.req.Group, "user", st.req.User, "commandHash", st.cmdHash, "reason", reason, "duration", d.Round(time.Millisecond).String(),
+		"client", st.req.Client, "clientAddr", clientaddr.Public(st.req.ClientAddr), "group", st.req.Group, "user", st.req.User, "commandHash", st.cmdHash, "reason", reason, "duration", d.Round(time.Millisecond).String(),
 		"bytesIn", st.in.Load(), "bytesOut", st.out.Load())
 }
 
 func (st *stream) begin() {
 	st.svc.m.active.WithLabelValues(st.req.Kind).Inc()
 	st.svc.log.Info("stream start", "kind", st.req.Kind, "namespace", st.req.Namespace, "lab", st.req.Lab, "device", st.req.Device,
-		"client", st.req.Client, "group", st.req.Group, "user", st.req.User, "commandHash", st.cmdHash)
+		"client", st.req.Client, "clientAddr", clientaddr.Public(st.req.ClientAddr), "group", st.req.Group, "user", st.req.User, "commandHash", st.cmdHash)
 }
 
 func (st *stream) end(reason string) {

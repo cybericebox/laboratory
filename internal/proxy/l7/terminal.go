@@ -82,6 +82,7 @@ type terminalState struct {
 // consoleSession is an open console.
 type consoleSession struct {
 	group, client       string
+	addr                string // the public address of the browser (clientaddr), "" when the peer is internal; logged and sent in the open request
 	tenant              string
 	grant               string // the console grant, forwarded in the open request
 	namespace, lab, dev string
