@@ -79,6 +79,11 @@ spec:
                       description: Client is the LabGroupClient (touch) or the client
                         of the console session.
                       type: string
+                    clientAddress:
+                      description: 'ClientAddr is the public address of the client
+                        (kind address), as the entry saw it under its CLIENT_IP_TRUST
+                        rules; Surface is where: web or console.'
+                      type: string
                     closedAtMs:
                       format: int64
                       type: integer
@@ -102,6 +107,7 @@ spec:
                       - egress
                       - console
                       - touch
+                      - address
                       type: string
                     labName:
                       description: LabName is the lab the fact belongs to.
@@ -122,6 +128,8 @@ spec:
                         and the close event of one session carry the same value.
                       type: string
                     sourceAddress:
+                      type: string
+                    surface:
                       type: string
                   required:
                   - atMs

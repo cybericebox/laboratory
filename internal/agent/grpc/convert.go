@@ -273,8 +273,9 @@ func clientToProto(c *laboratoryv1alpha1.LabGroupClient) *protobuf.LabGroupClien
 	// WireGuard exposes transfer bytes + last handshake per peer only (no packet
 	// counts). A zero handshake time (never connected) maps to 0.
 	stats := &protobuf.LabGroupClientStatistics{
-		RxBytes: c.Status.Statistics.RxBytes,
-		TxBytes: c.Status.Statistics.TxBytes,
+		RxBytes:  c.Status.Statistics.RxBytes,
+		TxBytes:  c.Status.Statistics.TxBytes,
+		Endpoint: c.Status.Statistics.Endpoint,
 	}
 	if !c.Status.Statistics.LastHandshake.IsZero() {
 		stats.LastHandshakeUnix = c.Status.Statistics.LastHandshake.Unix()

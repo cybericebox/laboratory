@@ -38,9 +38,12 @@ type ActivityEventApplyConfiguration struct {
 	// Device is the device of a console session.
 	Device *string `json:"device,omitempty"`
 	// SessionID identifies a console session; the open and the close event of one session carry the same value.
-	SessionID   *string `json:"sessionID,omitempty"`
-	OpenedAtMs  *int64  `json:"openedAtMs,omitempty"`
-	ClosedAtMs  *int64  `json:"closedAtMs,omitempty"`
+	SessionID  *string `json:"sessionID,omitempty"`
+	OpenedAtMs *int64  `json:"openedAtMs,omitempty"`
+	ClosedAtMs *int64  `json:"closedAtMs,omitempty"`
+	// ClientAddr is the public address of the client (kind address), as the entry saw it under its CLIENT_IP_TRUST rules; Surface is where: web or console.
+	ClientAddr  *string `json:"clientAddress,omitempty"`
+	Surface     *string `json:"surface,omitempty"`
 	SourceAddr  *string `json:"sourceAddress,omitempty"`
 	DstAddr     *string `json:"dstAddress,omitempty"`
 	DstPort     *int32  `json:"dstPort,omitempty"`
@@ -127,6 +130,22 @@ func (b *ActivityEventApplyConfiguration) WithOpenedAtMs(value int64) *ActivityE
 // If called multiple times, the ClosedAtMs field is set to the value of the last call.
 func (b *ActivityEventApplyConfiguration) WithClosedAtMs(value int64) *ActivityEventApplyConfiguration {
 	b.ClosedAtMs = &value
+	return b
+}
+
+// WithClientAddr sets the ClientAddr field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ClientAddr field is set to the value of the last call.
+func (b *ActivityEventApplyConfiguration) WithClientAddr(value string) *ActivityEventApplyConfiguration {
+	b.ClientAddr = &value
+	return b
+}
+
+// WithSurface sets the Surface field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Surface field is set to the value of the last call.
+func (b *ActivityEventApplyConfiguration) WithSurface(value string) *ActivityEventApplyConfiguration {
+	b.Surface = &value
 	return b
 }
 

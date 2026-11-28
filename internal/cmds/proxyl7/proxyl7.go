@@ -34,6 +34,7 @@ import (
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/activity"
+	"github.com/cybericebox/laboratory/internal/clientaddr"
 	"github.com/cybericebox/laboratory/internal/health"
 	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/proxy"
@@ -72,6 +73,12 @@ func Run() {
 		os.Exit(1)
 	}
 
+	trust, err := clientaddr.Parse(cfg.ClientIPTrust)
+	if err != nil {
+		log.Error(err, "CLIENT_IP_TRUST")
+		os.Exit(1)
+	}
+
 	instance := cfg.Instance
 	if instance == "" {
 		instance, _ = os.Hostname()
@@ -89,7 +96,7 @@ func Run() {
 		WithGrantMaxTTL(cfg.GrantMaxTTL).WithPlatformOrigins(origins).
 		WithAccounting(meter, nil).WithAccessReader(access).WithLiveMaxLifetime(cfg.LiveMaxLifetime).
 		WithLiveCaps(l7.LiveCaps{PerClient: cfg.LivePerClient, PerGroup: cfg.LivePerGroup, Total: cfg.LiveTotal}).WithAuthRateLimit(cfg.AuthRate, cfg.AuthBurst).
-		WithAccessLog(log.WithName("access"), cfg.SlowRequest)
+		WithAccessLog(log.WithName("access"), cfg.SlowRequest).WithClientIPTrust(trust)
 	if cfg.TerminalEnabled {
 		tc := l7.DefaultTerminalConfig()
 		tc.Log = log.WithName("console")

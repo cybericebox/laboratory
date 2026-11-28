@@ -63,7 +63,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request, tg term
 	}
 	defer h.live.remove(entry)
 
-	sess := &consoleSession{group: tg.claims.Group, client: tg.client, tenant: tg.claims.Tenant(), grant: tg.claims.raw, namespace: tg.namespace, lab: tg.lab, dev: tg.device,
+	sess := &consoleSession{group: tg.claims.Group, client: tg.client, tenant: tg.claims.Tenant(), addr: h.trust.PublicFromRequest(r), grant: tg.claims.raw, namespace: tg.namespace, lab: tg.lab, dev: tg.device,
 		base: tg.base, command: tg.info.Command, user: tg.info.User, entry: entry, ackCh: make(chan struct{}, 1), started: time.Now()}
 	if !t.add(sess) {
 		fail(w, r, http.StatusTooManyRequests, pageBusy, "too many consoles")
@@ -87,6 +87,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request, tg term
 	var opened time.Time
 	if h.activity != nil { // off: no id, no clock reading
 		id, opened = newSessionID(), time.Now()
+		h.noteAddress(sess.namespace, sess.client, sess.lab, sess.addr, surfaceConsole, id, opened)
 		h.reportConsole(sess, id, opened, time.Time{})
 	}
 	reason := h.relayConsole(ctx, browser, sess, entry)
@@ -95,7 +96,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request, tg term
 	}
 	// The console is over for everything that looks it up before the browser has even acknowledged the close.
 	t.remove(sess)
-	t.cfg.Log.Info("console end", "reason", reason, "lab", sess.lab, "device", sess.dev, "namespace", sess.namespace, "client", sess.client, "group", sess.group,
+	t.cfg.Log.Info("console end", "reason", reason, "lab", sess.lab, "device", sess.dev, "namespace", sess.namespace, "client", sess.client, "clientAddr", sess.addr, "group", sess.group,
 		"user", sess.user, "commandHash", wire.CommandHash(sess.command), "duration", time.Since(sess.started).Round(time.Millisecond).String(), "bytesIn", sess.bytesIn.Load(), "bytesOut", sess.bytesOut.Load())
 	_ = browser.Close(websocket.StatusNormalClosure, reason)
 }
@@ -120,7 +121,7 @@ func (h *Handler) relayConsole(ctx context.Context, browser *websocket.Conn, ses
 	}
 	defer func() { _ = svc.CloseNow() }()
 	open, err := t.openMessage(wire.OpenRequest{Kind: wire.KindConsole, Namespace: sess.namespace, Lab: sess.lab, Device: sess.dev,
-		Command: sess.command, User: sess.user, Cols: hi.Cols, Rows: hi.Rows, Client: sess.client, Group: sess.group, Grant: sess.grant})
+		Command: sess.command, User: sess.user, Cols: hi.Cols, Rows: hi.Rows, Client: sess.client, Group: sess.group, ClientAddr: sess.addr, Grant: sess.grant})
 	if err != nil {
 		_ = browserText(ctx, browser, browserMsg{Type: wire.ReasonError, Code: wire.CodeUnavailable})
 		return wire.ReasonError

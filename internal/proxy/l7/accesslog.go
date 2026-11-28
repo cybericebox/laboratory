@@ -16,7 +16,8 @@ const maxLoggedPath = 200
 
 // accessLog writes one structured line per proxied request: the lab, the method, the path without the query, the status, the
 // upstream latency (until the lab answered with its headers), the bytes sent back and whether the client left before the end.
-// No address of a client is ever logged. A request is slow when the upstream took longer than slow.
+// The line carries the client address (the peer of the connection, public addresses only; empty when the peer is internal), kept for 90 days by
+// the log retention of the platform. A request is slow when the upstream took longer than slow.
 type accessLog struct {
 	log  logr.Logger
 	slow time.Duration
@@ -73,7 +74,7 @@ func (t *timedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // emit writes the line of a finished request. clientCtx is the context of the connection's request, canceled when the client left.
-func (a *accessLog) emit(rec *accessRecorder, r *http.Request, lab string, clientCtx context.Context) {
+func (a *accessLog) emit(rec *accessRecorder, r *http.Request, lab, clientAddr string, clientCtx context.Context) {
 	path := r.URL.Path
 	if len(path) > maxLoggedPath {
 		path = path[:maxLoggedPath]
@@ -84,6 +85,7 @@ func (a *accessLog) emit(rec *accessRecorder, r *http.Request, lab string, clien
 	}
 	a.log.Info("request",
 		"lab", lab,
+		"clientAddr", clientAddr,
 		"method", r.Method,
 		"path", path,
 		"status", status,

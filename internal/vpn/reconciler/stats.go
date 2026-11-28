@@ -9,6 +9,8 @@ import (
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
+	"github.com/cybericebox/laboratory/internal/clientaddr"
+
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 )
 
@@ -67,10 +69,20 @@ func publishPeerStats(ctx context.Context, c client.Client, wg peerDevice, names
 					LastHandshake: metav1.NewTime(peer.LastHandshakeTime),
 					RxBytes:       peer.ReceiveBytes,
 					TxBytes:       peer.TransmitBytes,
+					Endpoint:      peerEndpoint(peer),
 				}
 				_ = c.Status().Patch(ctx, &lgcList.Items[i], patch)
 				break
 			}
 		}
 	}
+}
+
+// peerEndpoint is the public address the peer's packets come from, or "" (none yet, or an internal address: behind the demux the VPN
+// pod only sees the demux). The port is dropped: it says nothing about the client.
+func peerEndpoint(peer wgtypes.Peer) string {
+	if peer.Endpoint == nil {
+		return ""
+	}
+	return clientaddr.Public(peer.Endpoint.IP.String())
 }

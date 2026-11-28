@@ -35,6 +35,9 @@ type LabGroupClientStatistics struct {
 	LastHandshake metav1.Time `json:"lastHandshake,omitempty"`
 	RxBytes       int64       `json:"rxBytes,omitempty"`
 	TxBytes       int64       `json:"txBytes,omitempty"`
+	// Endpoint is the public address (no port) the peer's last packets came from, as the VPN pod sees it. Empty when the pod sees an
+	// internal address (behind the demux the source is the demux, never the client) or none yet. Erased with the retention of the platform.
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // +genclient
