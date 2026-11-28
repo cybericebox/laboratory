@@ -1850,6 +1850,9 @@ enum ActivityKind {
   ACTIVITY_KIND_CONSOLE_SESSION = 2;
   // The bytes one VPN client exchanged with one lab address in one minute. Deltas of that minute. Needs the iptables VPN firewall.
   ACTIVITY_KIND_DEVICE_TOUCH = 3;
+  // The public address a client was seen from on a laboratory entry (web proxy, console), contract 3.3. At most one fact per few minutes per
+  // (client, address, surface). Not a delta: first_seen_ms and last_seen_ms are the time of the sighting.
+  ACTIVITY_KIND_CLIENT_ADDRESS = 4;
 }
 
 message GetLabGroupActivityRequest {
@@ -1881,6 +1884,7 @@ message ActivityEvent {
     InternetEgress egress = 10;
     ConsoleSession console = 11;
     DeviceTouch touch = 12;
+    ClientAddress client_address = 13;
   }
 }
 
@@ -1899,6 +1903,18 @@ message InternetEgress {
   int64 first_seen_ms = 8;
   int64 last_seen_ms = 9;
   int64 connections = 10;
+}
+
+// ClientAddress: where a participant was seen from. client is the LabGroupClient (p-<userUUID>), client_address the public address as the entry saw
+// it (the peer, or the header its CLIENT_IP_TRUST rules trust; never an internal address). surface is "web" or "console"; session_id is the
+// console session of a "console" sighting (the same id as its ConsoleSession events).
+message ClientAddress {
+  string client = 1;
+  string client_address = 2;
+  string surface = 3;
+  string session_id = 4;
+  int64 first_seen_ms = 5;
+  int64 last_seen_ms = 6;
 }
 
 message ConsoleSession {

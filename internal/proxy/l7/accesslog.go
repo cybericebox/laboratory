@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
-
-	"github.com/cybericebox/laboratory/internal/clientaddr"
 )
 
 // DefaultSlowRequest is the upstream latency above which a request is flagged slow in the access log.
@@ -76,7 +74,7 @@ func (t *timedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // emit writes the line of a finished request. clientCtx is the context of the connection's request, canceled when the client left.
-func (a *accessLog) emit(rec *accessRecorder, r *http.Request, lab string, clientCtx context.Context) {
+func (a *accessLog) emit(rec *accessRecorder, r *http.Request, lab, clientAddr string, clientCtx context.Context) {
 	path := r.URL.Path
 	if len(path) > maxLoggedPath {
 		path = path[:maxLoggedPath]
@@ -87,7 +85,7 @@ func (a *accessLog) emit(rec *accessRecorder, r *http.Request, lab string, clien
 	}
 	a.log.Info("request",
 		"lab", lab,
-		"clientAddr", clientaddr.PublicFromRequest(r),
+		"clientAddr", clientAddr,
 		"method", r.Method,
 		"path", path,
 		"status", status,

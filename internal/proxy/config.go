@@ -26,6 +26,10 @@ type L7Config struct {
 	// PlatformOrigins are the pages that may post a grant (https://host[:port] or https://*.base[:port], as the embedding lists): the form
 	// comes from the platform page, so the Origin of the post must match one of them. Empty: every post is refused.
 	PlatformOrigins []string `env:"PLATFORM_ORIGINS" envSeparator:","`
+	// ClientIPTrust (CLIENT_IP_TRUST) says who may name the client's address by a header: rules "who -> header" separated by ";", the same syntax and
+	// meaning as the backend's setting (cert, cert:sha256:<hex>, cert:subject:<subject> or cidr:<list>; CF-Connecting-IP, X-Real-IP or X-Forwarded-For).
+	// Empty: "cert -> CF-Connecting-IP", which is the peer here (the server asks for no client certificate); "none": the peer always.
+	ClientIPTrust string `env:"CLIENT_IP_TRUST"`
 	// HealthAddr is where the readiness and liveness probes are served (the l7 container; the wg-demux container uses another port).
 	HealthAddr string `env:"HEALTH_ADDR" envDefault:":8081"`
 	// Instance names this replica in its traffic reports (the pod name).

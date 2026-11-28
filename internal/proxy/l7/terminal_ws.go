@@ -12,7 +12,6 @@ import (
 	"github.com/coder/websocket"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
-	"github.com/cybericebox/laboratory/internal/clientaddr"
 	"github.com/cybericebox/laboratory/internal/deviceaccess/wire"
 )
 
@@ -64,7 +63,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request, tg term
 	}
 	defer h.live.remove(entry)
 
-	sess := &consoleSession{group: tg.claims.Group, client: tg.client, tenant: tg.claims.Tenant(), addr: clientaddr.PublicFromRequest(r), grant: tg.claims.raw, namespace: tg.namespace, lab: tg.lab, dev: tg.device,
+	sess := &consoleSession{group: tg.claims.Group, client: tg.client, tenant: tg.claims.Tenant(), addr: h.trust.PublicFromRequest(r), grant: tg.claims.raw, namespace: tg.namespace, lab: tg.lab, dev: tg.device,
 		base: tg.base, command: tg.info.Command, user: tg.info.User, entry: entry, ackCh: make(chan struct{}, 1), started: time.Now()}
 	if !t.add(sess) {
 		fail(w, r, http.StatusTooManyRequests, pageBusy, "too many consoles")
@@ -88,6 +87,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request, tg term
 	var opened time.Time
 	if h.activity != nil { // off: no id, no clock reading
 		id, opened = newSessionID(), time.Now()
+		h.noteAddress(sess.namespace, sess.client, sess.lab, sess.addr, surfaceConsole, id, opened)
 		h.reportConsole(sess, id, opened, time.Time{})
 	}
 	reason := h.relayConsole(ctx, browser, sess, entry)

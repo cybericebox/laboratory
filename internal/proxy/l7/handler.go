@@ -15,6 +15,7 @@ import (
 
 	"github.com/cybericebox/laboratory/internal/activity"
 	"github.com/cybericebox/laboratory/internal/bandwidth"
+	"github.com/cybericebox/laboratory/internal/clientaddr"
 	"github.com/cybericebox/laboratory/internal/grant"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -61,9 +62,11 @@ type Handler struct {
 	// caps bound the requests in flight (see LiveCaps); authLimit limits the handoff path.
 	caps                       LiveCaps
 	authLimit                  *bucketSet
-	activity                   *activity.Hub // console sessions are handed to it (nil: activity reports are off)
-	preAuthFine, preAuthCoarse *bucketSet    // per address, then per network, before anything is verified
-	verifySem                  chan struct{} // handoff verifications in flight (a cap, not a bucket)
+	trust                      *clientaddr.Policy // who may name the client's address by a header (nil: the peer only)
+	seen                       addressSeen        // the (client, address) pairs already handed to the activity ring
+	activity                   *activity.Hub      // console sessions are handed to it (nil: activity reports are off)
+	preAuthFine, preAuthCoarse *bucketSet         // per address, then per network, before anything is verified
+	verifySem                  chan struct{}      // handoff verifications in flight (a cap, not a bucket)
 	// accessLog, when set, writes a line per proxied request (see accesslog.go).
 	accessLog *accessLog
 	// terminal, when set, serves the console on a host of its own per device (see terminal.go).
@@ -217,6 +220,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The client address is read before the forwarding headers are stripped: only a header the policy trusts for this peer counts.
+	clientAddr := h.trust.PublicFromRequest(r)
+	h.noteAddress(namespace, client, lab, clientAddr, surfaceWeb, "", h.now())
+
 	// Strip challenge cookie before forwarding.
 	r = r.Clone(r.Context())
 	stripCookie(r, h.cookieName)
@@ -240,7 +247,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec := &accessRecorder{ResponseWriter: w}
 		w = rec
 		transport = &timedTransport{base: h.transport, rec: rec}
-		defer h.accessLog.emit(rec, r, lab, clientCtx)
+		defer h.accessLog.emit(rec, r, lab, clientAddr, clientCtx)
 	}
 	upgrade := &hijackRecorder{ResponseWriter: w, entry: entry, cookieName: h.cookieName, host: r.Host, baseDomain: h.baseDomain}
 	w = upgrade

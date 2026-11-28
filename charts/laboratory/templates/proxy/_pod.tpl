@@ -74,6 +74,8 @@ spec:
       value: {{ .Values.proxy.l7.liveTotal | quote }}
     - name: ACTIVITY_REPORTS
       value: {{ .Values.activityReports.enabled | quote }}
+    - name: CLIENT_IP_TRUST
+      value: {{ .Values.proxy.l7.clientIPTrust | quote }}
     - name: AUTH_RATE
       value: {{ .Values.proxy.l7.authRate | quote }}
     - name: AUTH_BURST

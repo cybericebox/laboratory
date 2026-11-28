@@ -3,7 +3,7 @@ package v1alpha1
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // ActivityKind names the fact an ActivityEvent carries.
-// +kubebuilder:validation:Enum=egress;console;touch
+// +kubebuilder:validation:Enum=egress;console;touch;address
 type ActivityKind string
 
 const (
@@ -13,6 +13,9 @@ const (
 	ActivityConsole ActivityKind = "console"
 	// ActivityTouch: the bytes one VPN client exchanged with one lab address in one minute.
 	ActivityTouch ActivityKind = "touch"
+	// ActivityClientAddress: the public address a client was seen from on a laboratory entry (the web proxy, a console), at most once per few minutes
+	// per (client, address, surface). FirstSeenMs and LastSeenMs are the time of the sighting.
+	ActivityClientAddress ActivityKind = "address"
 )
 
 // ActivityEvent is one raw fact of the ring of a LabActivityReport. Seq grows by one per event of a writer; a writer never reuses it. The
@@ -29,9 +32,12 @@ type ActivityEvent struct {
 	// Device is the device of a console session.
 	Device string `json:"device,omitempty"`
 	// SessionID identifies a console session; the open and the close event of one session carry the same value.
-	SessionID   string `json:"sessionID,omitempty"`
-	OpenedAtMs  int64  `json:"openedAtMs,omitempty"`
-	ClosedAtMs  int64  `json:"closedAtMs,omitempty"`
+	SessionID  string `json:"sessionID,omitempty"`
+	OpenedAtMs int64  `json:"openedAtMs,omitempty"`
+	ClosedAtMs int64  `json:"closedAtMs,omitempty"`
+	// ClientAddr is the public address of the client (kind address), as the entry saw it under its CLIENT_IP_TRUST rules; Surface is where: web or console.
+	ClientAddr  string `json:"clientAddress,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	SourceAddr  string `json:"sourceAddress,omitempty"`
 	DstAddr     string `json:"dstAddress,omitempty"`
 	DstPort     int32  `json:"dstPort,omitempty"`

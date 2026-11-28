@@ -99,6 +99,8 @@ func activityKindOf(k protobuf.ActivityKind) (laboratoryv1alpha1.ActivityKind, b
 		return laboratoryv1alpha1.ActivityConsole, true
 	case protobuf.ActivityKind_ACTIVITY_KIND_DEVICE_TOUCH:
 		return laboratoryv1alpha1.ActivityTouch, true
+	case protobuf.ActivityKind_ACTIVITY_KIND_CLIENT_ADDRESS:
+		return laboratoryv1alpha1.ActivityClientAddress, true
 	}
 	return "", false
 }
@@ -220,6 +222,9 @@ func activityEventProto(e laboratoryv1alpha1.ActivityEvent) *protobuf.ActivityEv
 		out.Fact = &protobuf.ActivityEvent_Touch{Touch: &protobuf.DeviceTouch{
 			Client: e.Client, DstAddress: e.DstAddr, Protocol: e.Protocol, BytesOut: e.BytesUp, BytesIn: e.BytesDown,
 			FirstSeenMs: e.FirstSeenMs, LastSeenMs: e.LastSeenMs}}
+	case laboratoryv1alpha1.ActivityClientAddress:
+		out.Fact = &protobuf.ActivityEvent_ClientAddress{ClientAddress: &protobuf.ClientAddress{
+			Client: e.Client, ClientAddress: e.ClientAddr, Surface: e.Surface, SessionId: e.SessionID, FirstSeenMs: e.FirstSeenMs, LastSeenMs: e.LastSeenMs}}
 	default:
 		return nil
 	}
