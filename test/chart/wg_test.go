@@ -427,17 +427,22 @@ func TestL7PolicyHasNoWireGuard(t *testing.T) {
 	}
 }
 
-// Nothing sets the mode in production, so the default must be the unprivileged one.
-func TestWGDemuxDefaultIsUserspace(t *testing.T) {
+// The default mode is tc (owner decision 2026-12-01): the demux runs on the host network with BPF, NET_ADMIN and PERFMON only, in a
+// namespace that admits the privileged level. userspace stays the unprivileged way back.
+func TestWGDemuxDefaultIsTC(t *testing.T) {
 	ds, c := wgDemux(t)
-	if ds.Spec.Template.Spec.HostNetwork || envOf(c)["DEMUX_MODE"].Value != "userspace" || len(c.SecurityContext.Capabilities.Add) != 0 {
-		t.Errorf("default: hostNetwork %v, mode %q, caps %+v", ds.Spec.Template.Spec.HostNetwork, envOf(c)["DEMUX_MODE"].Value, c.SecurityContext.Capabilities)
+	caps := c.SecurityContext.Capabilities
+	if !ds.Spec.Template.Spec.HostNetwork || envOf(c)["DEMUX_MODE"].Value != "tc" || len(caps.Add) != 3 {
+		t.Errorf("default: hostNetwork %v, mode %q, caps %+v", ds.Spec.Template.Spec.HostNetwork, envOf(c)["DEMUX_MODE"].Value, caps)
 	}
-	if lvl := wgNamespaceLevel(t); lvl != "restricted" {
+	if c.SecurityContext.Privileged != nil && *c.SecurityContext.Privileged {
+		t.Error("the tc demux must never be privileged")
+	}
+	if lvl := wgNamespaceLevel(t); lvl != "privileged" {
 		t.Errorf("the default namespace level: %q", lvl)
 	}
 	out, err := helmTemplate(t, "-s", "templates/operator/configmap.yaml")
-	if err != nil || !strings.Contains(out, `WG_DEMUX_MODE: "userspace"`) {
+	if err != nil || !strings.Contains(out, `WG_DEMUX_MODE: "tc"`) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -36,7 +36,8 @@ func envOf(c corev1.Container) map[string]corev1.EnvVar {
 }
 
 func TestStatePersistenceOffByDefault(t *testing.T) {
-	out, err := helmTemplate(t)
+	// The tc demux (the default) has its own appArmorProfile (unconfined, for /sys/fs/bpf); this test looks at state persistence only.
+	out, err := helmTemplate(t, "--set", "proxy.wg.mode=userspace")
 	if err != nil {
 		t.Fatalf("helm template: %v\n%s", err, out)
 	}
