@@ -122,10 +122,11 @@ func TestAllowedRegistriesReachTheComponents(t *testing.T) {
 
 // The demultiplexer is rendered by the VPN switch alone, so a cluster that runs the VPN without the proxy gets its objects. Its Cilium
 // policy follows the network policy switch of the proxy section (proxy.networkPolicy.enabled) like the policies of every other component,
-// and proxy.wg.enabled=false takes the whole demux away: a cluster with no Cilium (Kind) installs with either.
+// and proxy.wg.enabled=false takes the whole demux away: a cluster with no Cilium (Kind) installs with either. The policy exists in the
+// userspace mode only: in tc and xdp (tc is the default) the demux runs on the host network, where a pod policy does not apply.
 func TestVPNWithoutTheProxyRendersNoCiliumPolicyWhenPoliciesAreOff(t *testing.T) {
 	cilium := func(extra ...string) int {
-		out, err := helmTemplate(t, append([]string{"--set", "proxy.enabled=false"}, extra...)...)
+		out, err := helmTemplate(t, append([]string{"--set", "proxy.enabled=false", "--set", "proxy.wg.mode=userspace"}, extra...)...)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
@@ -141,6 +142,9 @@ func TestVPNWithoutTheProxyRendersNoCiliumPolicyWhenPoliciesAreOff(t *testing.T)
 	}
 	if cilium() != 1 {
 		t.Error("vpn on, proxy off, policies on: the demux has its Cilium policy")
+	}
+	if cilium("--set", "proxy.wg.mode=tc") != 0 {
+		t.Error("tc: the demux is on the host network, no pod policy")
 	}
 	if cilium("--set", "proxy.networkPolicy.enabled=false") != 0 {
 		t.Error("policies off: no CiliumNetworkPolicy for the demux")

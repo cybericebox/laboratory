@@ -127,7 +127,7 @@ a **required** pod anti-affinity by hostname: never two replicas on one node (wi
 set `proxy.mode: daemonset`: one proxy pod on every node of the lab pool (`replicas` and the budget do not apply; the default is
 `replicas`, a fixed count: on a one-node cluster set `proxy.replicas: 1`, and a live install refuses more replicas than nodes). In both modes the proxy requests are pods like any other, so the scheduler's room for lab pods on each node is what is left after them
 (see "Platform reserve"). The WireGuard demux is not in that pod: it is its own DaemonSet `laboratory-proxy-wg` in the namespace `laboratory-wg`, on the nodes
-on every node of the lab pool, with its own ServiceAccount, RBAC and the `laboratory-proxy-wg` Service (a `NodePort` with `externalTrafficPolicy: Local` in every mode: see "Pools and the entry"). `proxy.wg.mode` (`userspace`, `tc` or `xdp`; `userspace` is the default; `tc` and `xdp` are opt-in, see "WireGuard demux modes") decides its privileges: `tc` and `xdp` run on the host network
+on every node of the lab pool, with its own ServiceAccount, RBAC and the `laboratory-proxy-wg` Service (a `NodePort` with `externalTrafficPolicy: Local` in every mode: see "Pools and the entry"). `proxy.wg.mode` (`userspace`, `tc` or `xdp`; `tc` is the default; `userspace` is the way back and `xdp` is opt-in, see "WireGuard demux modes") decides its privileges: `tc` and `xdp` run on the host network
 as root with the capabilities `BPF`, `NET_ADMIN` and `PERFMON` only and the host's `/sys/fs/bpf`, in a namespace that admits the privileged Pod Security level;
 `userspace` is unprivileged on the pod network in a restricted namespace. The L7 namespace stays restricted in every mode. A visitor's session is the grant: the host-only cookie the proxy sets on `POST /_auth` lasts as long as the grant (`proxy.l7.grantMaxTTL`, 8h, is the longest `exp - iat` it accepts) and the proxy checks the grant's tenant key again every `liveCheckInterval`. The L7 proxy is stateless, so a request
 may land on any replica. In `userspace` mode the demux keeps no state a restart would lose: a WireGuard client that lands on the other replica (after a reconnect, or when
@@ -2422,7 +2422,7 @@ process, which is also what keeps the session table and the caps of the section 
 | `tc` | eBPF programs on the node's external devices (tcx), in front of Cilium's | host network, root, capabilities `BPF`, `NET_ADMIN`, `PERFMON` only (not privileged), the host's `/sys/fs/bpf`, namespace at the privileged level | nothing is lost (0 of 148 pings): the maps and links stay pinned and the kernel keeps forwarding |
 | `xdp` | the same, plus an XDP program that judges and rewrites the client's packets at the device | as `tc` | as `tc` |
 
-**`userspace` is the default, and production runs it for now.** `tc` and `xdp` are opt-in, switched on only after the load test and the XDP test, done together with the owner. There is no silent fallback: a `tc` or `xdp` pod that cannot start its
+**`tc` is the default** (owner decision 2026-12-01; its load test is still to be done). `xdp` is opt-in, switched on only after the XDP test, done together with the owner; `userspace` is the way back. There is no silent fallback: a `tc` or `xdp` pod that cannot start its
 fast path (no `BPF` capability, a foreign XDP program on the device, ...) exits and crash loops, and the operator takes the mode from the same value
 (`WG_DEMUX_MODE`; a value other than the three fails the render and the operator start). To go back to `userspace`, see below.
 
