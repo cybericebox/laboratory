@@ -109,6 +109,7 @@ var _ = BeforeSuite(
 		Expect(err).NotTo(HaveOccurred())
 
 		err = (&LabGroupReconciler{
+			Workers:        4,
 			Client:         mgr.GetClient(),
 			Scheme:         mgr.GetScheme(),
 			Recorder:       mgr.GetEventRecorderFor("labgroup"),

@@ -1422,7 +1422,7 @@ func (r *LabGroupReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&laboratoryv1alpha1.LabGroup{}).
+		For(&laboratoryv1alpha1.LabGroup{}, labGroupReconcileWorthy()).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(vpnPodMap)).
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Workers, 1)}).
 		Complete(reconcileutil.Quiet(r))
