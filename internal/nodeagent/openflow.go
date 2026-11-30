@@ -22,11 +22,13 @@ import (
 // FlowManager programs tables 0 and 6 of the OVS pipeline on br-ovs. The bridge is fail-secure (see
 // OVSManager.ensureBridge): table 0 ends in a drop, so only a port with its own t0 flow forwards anything.
 //
-// v1 pipeline (MAC learning deferred to a future version):
+// Pipeline (the learning tables are described in learn_plan.go):
 //
-//	t0 — normalise in_port → set metadata=VNI, reg0=origin, resubmit(,6)
+//	t0 — normalise in_port → set metadata=VNI, reg0=origin, resubmit(,1)
 //	  local port:  reg0=0  (local origin)
 //	  Geneve port: reg0=1  (remote origin), move tun_id→metadata
+//	t1..t5 — a switch VNI learns source MACs (t2→t3) and sends a known unicast to its port or tunnel peer; a hub VNI, and any
+//	  unknown destination, goes to t6
 //	t6 — flood by (metadata=VNI, reg0):
 //	  reg0=0 (local):  all local ports + Geneve to each remote VTEP
 //	  reg0=1 (remote): all local ports only  — prevents Geneve re-flood loops
@@ -110,12 +112,31 @@ func NewFlowManager(ovsRunDir, bridge string) (*FlowManager, error) {
 // its own t0 flow reaches nobody. The flows of the live ports come back from the reconcilers within seconds; until
 // then nothing is forwarded (the price of never bridging ports of different teams).
 func (f *FlowManager) resetPipeline() error {
-	for _, table := range []uint8{0, 6, geneveTable1, geneveTable2} {
+	for _, table := range []uint8{0, tableDispatch, tableLearn, tableMACs, tableLookup, tableEgress, 6, geneveTable1, geneveTable2} {
 		if err := f.client.FlowDeleteTable(table); err != nil {
 			return fmt.Errorf("clear table %d: %w", table, err)
 		}
 	}
-	return f.installDefaultDrop()
+	if err := f.installDefaultDrop(); err != nil {
+		return err
+	}
+	return f.addPlan(planStaticPipeline())
+}
+
+// addPlan installs the flows of a plan in order, a checked one with a barrier.
+func (f *FlowManager) addPlan(plan []t6Flow) error {
+	for _, flow := range plan {
+		var err error
+		if flow.checked {
+			err = f.client.FlowAddInstr(flow.table, flow.priority, flow.match, flow.ins)
+		} else {
+			err = f.client.FlowAdd(flow.table, flow.priority, flow.match, flow.ins.Actions)
+		}
+		if err != nil {
+			return fmt.Errorf("add %s: %w", flow.what, err)
+		}
+	}
+	return nil
 }
 
 // installDefaultDrop sets table 0, priority 0, to drop. It replaces the NORMAL flow of a standalone bridge (an
@@ -175,7 +196,7 @@ func (f *FlowManager) purgePort(no uint32) error {
 
 // InitGeneveIngress installs the t0 entries of the shared Geneve port, one per node the cluster has:
 //
-//	t0, priority=100, in_port=GENEVE, tun_src=NODE → set reg0=1, move tun_id→metadata, resubmit(,6)
+//	t0, priority=100, in_port=GENEVE, tun_src=NODE → set reg0=1, move tun_id→metadata, resubmit(,1)
 //
 // Geneve from any other source (UDP 6081 is open to whoever can reach the node) matches no flow and is dropped by the table-0 default,
 // so a host that is not a node cannot inject frames into a VNI. The catch-all entry of earlier versions (in_port only) is removed. Safe
@@ -191,6 +212,9 @@ func (f *FlowManager) InitGeneveIngress() error {
 	}
 	if err := f.client.FlowDeleteStrict(0, 100, ofclient.BuildMatch(geneveNo, 0, false)); err != nil {
 		return fmt.Errorf("remove the catch-all Geneve flow: %w", err)
+	}
+	if err := f.addPlan([]t6Flow{planGeneveEgress(geneveNo)}); err != nil {
+		return err
 	}
 	f.gmu.Lock()
 	defer f.gmu.Unlock()
@@ -211,7 +235,7 @@ func (f *FlowManager) addGeneveSource(geneveNo, ip uint32) error {
 			ofclient.OxmIDTunnelID(), ofclient.OxmIDMetadata(),
 		)...,
 	)
-	actions = append(actions, ofclient.BuildActionsResubmitTable(6)...)
+	actions = append(actions, ofclient.BuildActionsResubmitTable(tableDispatch)...)
 	return f.client.FlowAdd(0, 100, ofclient.BuildMatchTunSrc(geneveNo, ip), actions)
 }
 
@@ -265,7 +289,7 @@ func (f *FlowManager) SetGeneveSources(ips []net.IP) error {
 
 // AddT0Port installs a t0 entry for a local device or patch port:
 //
-//	t0, priority=90, in_port=PORT → set reg0=0, load VNI→metadata, resubmit(,6)
+//	t0, priority=90, in_port=PORT → set reg0=0, load VNI→metadata, resubmit(,1)
 //
 // Idempotent and atomic: OFPFC_ADD with the same match and priority replaces the flow, so the port is never
 // without its t0 flow while it is rebound (a delete first would leave a gap).
@@ -286,8 +310,23 @@ func (f *FlowManager) AddT0Port(portName string, vni uint) error {
 	actions := make([]byte, 0, 128)
 	actions = append(actions, ofclient.BuildActionsSetReg0(0)...)
 	actions = append(actions, ofclient.BuildActionsSetMetadata(uint64(vni))...)
-	actions = append(actions, ofclient.BuildActionsResubmitTable(6)...)
+	actions = append(actions, ofclient.BuildActionsResubmitTable(tableDispatch)...)
 	return f.client.FlowAdd(0, 90, match, actions)
+}
+
+// SetVNILearning makes the VNI a learning switch (learn true: t1 sends its frames through the learning tables) or a hub (false: they
+// go straight to the flood). A VNI nobody marked is a hub: it floods, which never leaks across labs, it only does not learn.
+// Idempotent; call it before RebuildT6Flood.
+func (f *FlowManager) SetVNILearning(vni uint, learn bool) error {
+	f.vniMu.RLock()
+	defer f.vniMu.RUnlock()
+	if !learn {
+		return f.client.FlowDeleteStrict(tableDispatch, 100, ofclient.BuildMatchFields(ofclient.OxmMetadata(uint64(vni))))
+	}
+	if err := f.noteVNI(vni); err != nil {
+		return err
+	}
+	return f.addPlan([]t6Flow{planVNILearning(vni)})
 }
 
 // DelT0Port removes the t0 entry for portName.
@@ -300,7 +339,11 @@ func (f *FlowManager) DelT0Port(portName string) error {
 	if err != nil {
 		return nil // port already absent — nothing to delete
 	}
-	return f.client.FlowDelete(0, ofclient.BuildMatch(portNo, 0, false))
+	if err := f.client.FlowDelete(0, ofclient.BuildMatch(portNo, 0, false)); err != nil {
+		return err
+	}
+	// the MACs learned on the port go with its binding: it may be bound to another VNI next
+	return f.client.FlowDeleteTableOutPort(tableMACs, portNo)
 }
 
 // retirePort confirms removal before the owning veth is deleted and its
@@ -423,16 +466,11 @@ func (f *FlowManager) rebuildT6Locked(vni uint) error {
 		}
 	}
 	plan := planT6(vni, localNos, ves, geneveNo, limited)
-	for _, flow := range plan {
-		var err error
-		if flow.checked {
-			err = f.client.FlowAddInstr(flow.table, flow.priority, flow.match, flow.ins)
-		} else {
-			err = f.client.FlowAdd(flow.table, flow.priority, flow.match, flow.ins.Actions)
-		}
-		if err != nil {
-			return fmt.Errorf("add %s VNI %d: %w", flow.what, vni, err)
-		}
+	if limited {
+		plan = append(plan, planLimitedUnicast(vni, geneveNo)...)
+	}
+	if err := f.addPlan(plan); err != nil {
+		return fmt.Errorf("VNI %d: %w", vni, err)
 	}
 	if !limited {
 		return f.dropMetersLocked(vni)
@@ -461,10 +499,10 @@ func (f *FlowManager) dropMetersLocked(vni uint) error {
 	return nil
 }
 
-// delFloodFlowsLocked removes the flows of a VNI from t6 and from the meter tables.
+// delFloodFlowsLocked removes the flows of a VNI from t6, from the meter tables and the per-VNI entries of t5 (the metered unicast).
 func (f *FlowManager) delFloodFlowsLocked(vni uint) error {
 	match := ofclient.BuildMatchAdvanced(0, uint64(vni), true, 0, false, 0, false, 0, false)
-	for _, table := range []uint8{6, geneveTable1, geneveTable2} {
+	for _, table := range []uint8{tableEgress, 6, geneveTable1, geneveTable2} {
 		if err := f.client.FlowDelete(table, match); err != nil {
 			return err
 		}
@@ -479,6 +517,13 @@ func (f *FlowManager) DelT6Flood(vni uint) error {
 	delete(f.floods, vni)
 	if err := f.delFloodFlowsLocked(vni); err != nil {
 		return err
+	}
+	// the VNI stops being a switch and forgets its MACs
+	match := ofclient.BuildMatchFields(ofclient.OxmMetadata(uint64(vni)))
+	for _, table := range []uint8{tableDispatch, tableMACs} {
+		if err := f.client.FlowDelete(table, match); err != nil {
+			return err
+		}
 	}
 	return f.dropMetersLocked(vni)
 }

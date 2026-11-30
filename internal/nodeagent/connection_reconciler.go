@@ -365,6 +365,9 @@ func (r *ConnectionReconciler) reconcileDeviceSwitch(
 		}
 	}
 	if len(localPorts) > 0 {
+		if err := r.Flows.SetVNILearning(vni, learnsMACs(swEp.device.Spec.Type)); err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.Flows.RebuildT6Flood(vni, localPorts, remoteVTEPs); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -426,6 +429,9 @@ func (r *ConnectionReconciler) reconcileSwitchSwitch(
 		return ctrl.Result{}, err
 	}
 	if len(localPorts0) > 0 {
+		if err := r.Flows.SetVNILearning(vni0, learnsMACs(ep0.device.Spec.Type)); err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.Flows.RebuildT6Flood(vni0, localPorts0, remoteVTEPs0); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -436,6 +442,9 @@ func (r *ConnectionReconciler) reconcileSwitchSwitch(
 		return ctrl.Result{}, err
 	}
 	if len(localPorts1) > 0 {
+		if err := r.Flows.SetVNILearning(vni1, learnsMACs(ep1.device.Spec.Type)); err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.Flows.RebuildT6Flood(vni1, localPorts1, remoteVTEPs1); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -1019,6 +1028,9 @@ func (r *ConnectionReconciler) retireSwitchEndpoints(ctx context.Context, conn *
 				return err
 			}
 			if len(localPorts) > 0 {
+				if err := r.Flows.SetVNILearning(*dev.Status.VNI, learnsMACs(dev.Spec.Type)); err != nil {
+					return err
+				}
 				if err := r.Flows.RebuildT6Flood(*dev.Status.VNI, localPorts, remoteVTEPs); err != nil {
 					return err
 				}

@@ -34,6 +34,10 @@ type nativeFlow struct {
 
 var nativeInPort = regexp.MustCompile(`(?:^|,)in_port=([0-9]+)(?:,| )`)
 var nativeMetadata = regexp.MustCompile(`(?:metadata=)(0x[0-9a-fA-F]+|[0-9]+)(?:/[^, ]+)?|(?:load:|set_field:)(0x[0-9a-fA-F]+|[0-9]+)->(?:metadata|OXM_OF_METADATA(?:\[[^\]]*\])?)`)
+
+// nativePipelineTable matches the tables 1 to 5 of the pipeline: their static flows (the default of t1, the learning entries, the lookup, the
+// dispatcher) name neither a port nor a VNI.
+var nativePipelineTable = regexp.MustCompile(`(?:^|[ ,])table=[1-5],`)
 var nativeMetadataMask = regexp.MustCompile(`metadata=(?:0x[0-9a-fA-F]+|[0-9]+)/([^, ]+)`)
 
 func parseNativeFlows(raw string) ([]nativeFlow, error) {
@@ -484,7 +488,7 @@ func (o *NativeRuntimeObserver) verifyNativeFlowAttachments(ctx context.Context,
 		if flow.HasVNI && !knownDomains[flow.VNI] {
 			return fmt.Errorf("unattributed native VNI flow without a current lease")
 		}
-		if flow.InPort == 0 && !flow.HasVNI && !strings.HasSuffix(strings.TrimSpace(flow.Raw), "actions=drop") {
+		if flow.InPort == 0 && !flow.HasVNI && !strings.HasSuffix(strings.TrimSpace(flow.Raw), "actions=drop") && !nativePipelineTable.MatchString(flow.Raw) {
 			return fmt.Errorf("native flow has no attributable ingress or VNI domain")
 		}
 		for _, output := range nativeOutput.FindAllStringSubmatch(flow.Raw, -1) {
