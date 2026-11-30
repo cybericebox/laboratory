@@ -201,6 +201,16 @@ func (c *Client) FlowDeleteOutPort(portNo uint32) error {
 	return err
 }
 
+// FlowDeleteTableOutPort deletes the flows of one table that output to the port number (the learned MAC entries of a port).
+func (c *Client) FlowDeleteTableOutPort(tableID uint8, portNo uint32) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	msg := buildFlowMod(ofpfcDelete, tableID, 0, BuildMatchAdvanced(0, 0, false, 0, false, 0, false, 0, false), nil, portNo)
+	c.stamp(msg)
+	_, err := c.conn.Write(msg)
+	return err
+}
+
 // RetirePort confirms t0 and flood-output removal before a port can be
 // deleted/recycled. A rejected flow or lost barrier is not a cleanup ACK.
 func (c *Client) RetirePort(no uint32) error {
