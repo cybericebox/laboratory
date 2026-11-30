@@ -17,6 +17,16 @@ type OVSBridge struct {
 	// FailMode is "secure" on our bridge: without a flow a frame is dropped, never switched (the standalone
 	// default installs a NORMAL flow, which would bridge the ports of different teams).
 	FailMode *string `ovsdb:"fail_mode"`
+	// FlowTables maps an OpenFlow table number to its Flow_Table row (limits of the table).
+	FlowTables map[int]string `ovsdb:"flow_tables"`
+}
+
+// OVSFlowTable is a row of Flow_Table: the size limit and the eviction of one table.
+type OVSFlowTable struct {
+	UUID           string   `ovsdb:"_uuid"`
+	FlowLimit      *int     `ovsdb:"flow_limit"`
+	OverflowPolicy *string  `ovsdb:"overflow_policy"`
+	Groups         []string `ovsdb:"groups"`
 }
 
 type OVSPort struct {

@@ -213,9 +213,6 @@ func (f *FlowManager) InitGeneveIngress() error {
 	if err := f.client.FlowDeleteStrict(0, 100, ofclient.BuildMatch(geneveNo, 0, false)); err != nil {
 		return fmt.Errorf("remove the catch-all Geneve flow: %w", err)
 	}
-	if err := f.addPlan([]t6Flow{planGeneveEgress(geneveNo)}); err != nil {
-		return err
-	}
 	f.gmu.Lock()
 	defer f.gmu.Unlock()
 	for ip := range f.geneveSrc {
@@ -417,7 +414,15 @@ func (f *FlowManager) RebuildT6Flood(vni uint, localPorts, remoteVTEPs []string)
 	f.bwmu.Lock()
 	defer f.bwmu.Unlock()
 	f.initBandwidthLocked()
+	flush := vtepSetChanged(f.floods[vni].remoteVTEPs, remoteVTEPs)
 	f.floods[vni] = t6Flood{localPorts: append([]string(nil), localPorts...), remoteVTEPs: append([]string(nil), remoteVTEPs...)}
+	if flush {
+		// The MACs learned for this VNI may name a node that is no member any more: forget them (they are learned again from the traffic;
+		// until then the frames flood). t5 sends a tunnel unicast only to a member in any case.
+		if err := f.client.FlowDelete(tableMACs, ofclient.BuildMatchFields(ofclient.OxmMetadata(uint64(vni)))); err != nil {
+			return fmt.Errorf("forget the MACs of VNI %d: %w", vni, err)
+		}
+	}
 	return f.rebuildT6Locked(vni)
 }
 
@@ -466,9 +471,7 @@ func (f *FlowManager) rebuildT6Locked(vni uint) error {
 		}
 	}
 	plan := planT6(vni, localNos, ves, geneveNo, limited)
-	if limited {
-		plan = append(plan, planLimitedUnicast(vni, geneveNo)...)
-	}
+	plan = append(plan, planTunnelUnicast(vni, ves, geneveNo, limited)...)
 	if err := f.addPlan(plan); err != nil {
 		return fmt.Errorf("VNI %d: %w", vni, err)
 	}

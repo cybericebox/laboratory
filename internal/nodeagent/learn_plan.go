@@ -93,14 +93,6 @@ func planStaticPipeline() []t6Flow {
 	}
 }
 
-// planGeneveEgress is the t5 entry that sends a learned unicast to its tunnel peer: only a frame of local origin, so a frame that arrived
-// from Geneve is never sent back into it (a tunnel entry hit by remote origin matches nothing and is dropped).
-func planGeneveEgress(geneveNo uint32) t6Flow {
-	return t6Flow{what: "t5 tunnel unicast", table: tableEgress, priority: 100,
-		match: ofclient.BuildMatchFields(ofclient.OxmReg(0, originLocal), ofclient.OxmReg(2, lookupTunnel)),
-		ins:   ofclient.Instructions{Actions: tunnelUnicastActions(geneveNo)}}
-}
-
 // planVNILearning is the t1 entry that makes a VNI a learning switch.
 func planVNILearning(vni uint) t6Flow {
 	a := make([]byte, 0, 32)
@@ -110,15 +102,54 @@ func planVNILearning(vni uint) t6Flow {
 		match: ofclient.BuildMatchFields(ofclient.OxmMetadata(uint64(vni))), ins: ofclient.Instructions{Actions: a}}
 }
 
-// planLimitedUnicast sends the learned unicast of a VNI whose Geneve traffic is limited through the lab meter (t7) and the node meter (t8)
-// like its flood, instead of the unmetered t5 entry. The t8 entry comes first: t5 points at t7, which already exists.
-func planLimitedUnicast(vni uint, geneveNo uint32) []t6Flow {
-	return []t6Flow{
-		{what: "t8 node meter, tunnel unicast", table: geneveTable2, priority: 110,
+// planTunnelUnicast sends a learned unicast to its tunnel peer, and only to a peer that is in the VTEP set of the VNI: the t5 entry is made
+// per allowed VTEP (match reg1 = the peer the entry was learned from) and local origin only (a frame that came from Geneve is never sent
+// back into it). An entry that names any other node, one that was learned before the set changed or from a node that is no member, matches
+// nothing and is dropped; so it can neither reach a node outside the lab nor bypass the meters. With no VTEP there is no flow at all.
+//
+// limited: the unicast goes through the lab meter (t7) and the node meter (t8), like the flood. The t8 entry comes first: t5 points at t7,
+// which already exists.
+func planTunnelUnicast(vni uint, vteps []uint32, geneveNo uint32, limited bool) []t6Flow {
+	var plan []t6Flow
+	if limited && len(vteps) > 0 {
+		plan = append(plan, t6Flow{what: "t8 node meter, tunnel unicast", table: geneveTable2, priority: 110,
 			match: ofclient.BuildMatchFields(ofclient.OxmMetadata(uint64(vni)), ofclient.OxmReg(2, lookupTunnel)),
-			ins:   ofclient.Instructions{Meter: nodeMeterID, Actions: tunnelUnicastActions(geneveNo)}, checked: true},
-		{what: "t5 tunnel unicast to the meters", table: tableEgress, priority: 110,
-			match: ofclient.BuildMatchFields(ofclient.OxmMetadata(uint64(vni)), ofclient.OxmReg(0, originLocal), ofclient.OxmReg(2, lookupTunnel)),
-			ins:   ofclient.Instructions{GotoTable: geneveTable1}, checked: true},
+			ins:   ofclient.Instructions{Meter: nodeMeterID, Actions: tunnelUnicastActions(geneveNo)}, checked: true})
 	}
+	for _, v := range vteps {
+		match := ofclient.BuildMatchFields(ofclient.OxmMetadata(uint64(vni)), ofclient.OxmReg(0, originLocal), ofclient.OxmReg(1, v), ofclient.OxmReg(2, lookupTunnel))
+		if limited {
+			plan = append(plan, t6Flow{what: "t5 tunnel unicast to the meters", table: tableEgress, priority: 100, match: match,
+				ins: ofclient.Instructions{GotoTable: geneveTable1}, checked: true})
+		} else {
+			plan = append(plan, t6Flow{what: "t5 tunnel unicast", table: tableEgress, priority: 100, match: match,
+				ins: ofclient.Instructions{Actions: tunnelUnicastActions(geneveNo)}})
+		}
+	}
+	return plan
 }
+
+// vtepSetChanged says whether two lists of remote VTEPs are not the same set. The learned MACs of a VNI are flushed when its set changes.
+func vtepSetChanged(old, next []string) bool {
+	seen := map[string]int{}
+	for _, v := range old {
+		seen[v] |= 1
+	}
+	for _, v := range next {
+		seen[v] |= 2
+	}
+	for _, m := range seen {
+		if m != 3 {
+			return true
+		}
+	}
+	return false
+}
+
+// The learned MACs are bounded: table 3 gets an OVSDB Flow_Table with a flow limit and the evict policy, grouped by metadata (the VNI), so
+// that when the table is full OVS evicts from the VNI that has the most entries and a lab spoofing source MACs can only evict itself.
+const (
+	macTableFlowLimit     = 50000
+	macTableOverflow      = "evict"
+	macTableEvictionGroup = "metadata"
+)
