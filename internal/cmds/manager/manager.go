@@ -270,6 +270,7 @@ func Run() {
 		profilePolicyOverheadCPU, profilePolicyOverheadMemory = cfg.Profiles.MicroVMOverheadCPU, cfg.Profiles.MicroVMOverheadMemory
 	}
 	if err = (&laboratorycontroller.LabGroupReconciler{
+		Workers:                     cfg.GroupWorkers,
 		Profiles:                    profilePolicy,
 		Reader:                      mgr.GetAPIReader(),
 		ServiceReleaseObserver:      serviceReleaseObserver,
