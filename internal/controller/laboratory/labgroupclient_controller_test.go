@@ -96,8 +96,10 @@ var _ = Describe(
 					),
 				).To(Succeed())
 
-				// IP must be a valid 10.8.0.X/32 and X must not be 0 (reserved).
-				Expect(updated.Status.AssignedIP).To(MatchRegexp(`^10\.8\.0\.[1-9][0-9]*/32$`))
+				// IP must be inside the /23 client subnet 10.8.0.0/23, above the gateway (.1).
+				Expect(updated.Status.AssignedIP).To(MatchRegexp(`^10\.8\.[01]\.[0-9]+/32$`))
+				Expect(updated.Status.AssignedIP).NotTo(Equal("10.8.0.0/32"))
+				Expect(updated.Status.AssignedIP).NotTo(Equal("10.8.0.1/32"))
 			},
 		)
 
@@ -205,8 +207,8 @@ var _ = Describe(
 
 		It(
 			"reports a full VPN client pool on the client instead of failing the reconcile forever", func() {
-				// 254 addresses, bit 0 is the network address: 253 clients fill the pool of a group.
-				const capacity = 253
+				// A /23 has 510 hosts, the first is the gateway: 509 clients fill the pool of a group.
+				const capacity = 509
 				for i := range capacity {
 					c := &laboratoryv1alpha1.LabGroupClient{
 						ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("fill-%d", i), Namespace: lgNS},

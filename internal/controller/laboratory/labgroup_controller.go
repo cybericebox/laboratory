@@ -44,7 +44,6 @@ import (
 	"github.com/cybericebox/laboratory/internal/reconcileutil"
 	labstatus "github.com/cybericebox/laboratory/internal/status"
 	poolpkg "github.com/cybericebox/laboratory/pkg/api/pool"
-	"github.com/cybericebox/laboratory/pkg/netutil"
 )
 
 // labSubnetPrefixLen is the prefix length of per-lab and per-client subnets within LabBaseNetwork.
@@ -72,9 +71,12 @@ type LabGroupReconciler struct {
 	// WGDemuxMode is the mode of the WireGuard demux (userspace, tc or xdp). tc and xdp run it on the host network, which the VPN pods'
 	// policy must admit.
 	WGDemuxMode string
-	// LabBaseNetwork is the one address space of the lab networks (e.g. "10.128.0.0/9"): /24 number 0 is the VPN clients, every other
-	// /24 goes to a gateway of a lab.
+	// LabBaseNetwork is the one address space of the lab networks (e.g. "10.128.0.0/9"): its first block (the client subnet) is the VPN
+	// clients, every /24 after it goes to a gateway of a lab.
 	LabBaseNetwork string
+	// ClientPrefixLength is the prefix length of the VPN client subnet of a NEW group (0 = 23). A group that exists keeps the one its
+	// vpn-clients pool was made for (see groupClientPrefix).
+	ClientPrefixLength int
 	// VPNImage is the container image for VPN pods.
 	VPNImage string
 	// GatewayImage is the container image for gateway pods.
@@ -186,7 +188,11 @@ func (r *LabGroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, nil
 	}
 	r.rollout.begin(ns)
-	clientSubnet, err := netutil.SubnetForIndex(r.LabBaseNetwork, labSubnetPrefixLen, 0)
+	clientPrefix, err := groupClientPrefix(ctx, r.groupReader(), ns, r.ClientPrefixLength)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("read the VPN client subnet of the group: %w", err)
+	}
+	clientSubnet, err := clientSubnetCIDR(r.LabBaseNetwork, clientPrefix)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("derive VPN client subnet: %w", err)
 	}
@@ -344,17 +350,17 @@ func (r *LabGroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 
-	if err = r.ensurePool(ctx, ns, names.PoolVPNClients, poolpkg.PoolTypeVPNClients, 0, 254); err != nil {
+	if err = r.ensurePool(ctx, ns, names.PoolVPNClients, poolpkg.PoolTypeVPNClients, 0, clientPoolSize(clientPrefix)); err != nil {
 		logger.Error(err, "ensure vpn-clients pool")
 		return ctrl.Result{}, err
 	}
 
-	labSubnets, err := labSubnetPoolSize(r.LabBaseNetwork)
+	labSubnets, err := labSubnetPoolSize(r.LabBaseNetwork, clientPrefix)
 	if err != nil {
 		logger.Error(err, "size the lab-subnets pool")
 		return ctrl.Result{}, err
 	}
-	if err = r.ensurePool(ctx, ns, names.PoolLabSubnets, poolpkg.PoolTypeLabSubnets, 1, labSubnets); err != nil {
+	if err = r.ensurePool(ctx, ns, names.PoolLabSubnets, poolpkg.PoolTypeLabSubnets, labSubnetOffset(clientPrefix), labSubnets); err != nil {
 		logger.Error(err, "ensure lab-subnets pool")
 		return ctrl.Result{}, err
 	}
@@ -844,7 +850,11 @@ func (r *LabGroupReconciler) ensureVPNDeployment(ctx context.Context, ns string,
 	if err != nil {
 		return err
 	}
-	clientSubnet, err := netutil.SubnetForIndex(r.LabBaseNetwork, labSubnetPrefixLen, 0)
+	clientPrefix, err := groupClientPrefix(ctx, r.groupReader(), ns, r.ClientPrefixLength)
+	if err != nil {
+		return fmt.Errorf("read the VPN client subnet of the group: %w", err)
+	}
+	clientSubnet, err := clientSubnetCIDR(r.LabBaseNetwork, clientPrefix)
 	if err != nil {
 		return fmt.Errorf("derive VPN client subnet: %w", err)
 	}

@@ -96,7 +96,9 @@ func TestVPNReturnRouteNeedsVPNAndClientSubnet(t *testing.T) {
 	if len(r["direct"][0].Addr.Routes) != 0 {
 		t.Error("route added in a lab without VPN")
 	}
-	if got, err := vpnClientSubnet("10.128.0.0/10"); err != nil || got.String() != "10.128.0.0/24" {
-		t.Errorf("client subnet = %v, %v", got, err)
+	for prefix, want := range map[int]string{22: "10.128.0.0/22", 23: "10.128.0.0/23", 24: "10.128.0.0/24"} {
+		if got, err := vpnClientSubnet("10.128.0.0/10", prefix); err != nil || got.String() != want {
+			t.Errorf("client subnet /%d = %v, %v; want %s", prefix, got, err, want)
+		}
 	}
 }
