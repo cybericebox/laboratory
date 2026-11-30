@@ -23,6 +23,7 @@ data:
   BANDWIDTH_ENTRY_NAMESPACES: {{ without (list .Release.Namespace (ternary .Values.proxy.namespace "" .Values.proxy.enabled) (ternary (include "laboratory.wgNamespace" .) "" (ne (include "laboratory.wgEnabled" .) ""))) "" | uniq | join "," | quote }}
   {{- end }}
   LAB_BASE_NETWORK: {{ .Values.operator.labBaseNetwork | quote }}
+  VPN_CLIENT_PREFIX_LENGTH: {{ .Values.vpn.clientPrefixLength | quote }}
   PROXY_SOURCE_CIDRS: {{ .Values.operator.proxySourceCIDRs | quote }}
   VPN_IMAGE: {{ include "laboratory.imageRef" (dict "image" .Values.vpn.image "root" $) | quote }}
   {{- /* The gateway is the VPN image (one image, two commands): the operator takes it from VPN_IMAGE unless the chart is told another. */}}

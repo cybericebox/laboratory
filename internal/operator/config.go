@@ -120,9 +120,13 @@ type Config struct {
 	// WGDemuxMode is the mode of the WireGuard demux (userspace, tc or xdp; the chart value proxy.wg.mode). In tc and xdp the demux runs on the
 	// host network, so its packets reach the VPN pods with a node address, and the VPN pods' policy admits the nodes on the WireGuard port.
 	WGDemuxMode string `env:"WG_DEMUX_MODE" envDefault:"userspace"`
-	// LabBaseNetwork is the one address space of the lab networks (LAB_BASE_NETWORK, default 10.128.0.0/9): /24 number 0 is the VPN
-	// clients, every other /24 goes to a gateway of a lab, VPN or Internet, first free number.
+	// LabBaseNetwork is the one address space of the lab networks (LAB_BASE_NETWORK, default 10.128.0.0/9): the first block of the VPN client
+	// subnet (VPNClientPrefixLength, a /23 by default) is the VPN clients, every /24 after it goes to a gateway of a lab, VPN or Internet,
+	// first free number.
 	LabBaseNetwork string `env:"LAB_BASE_NETWORK"`
+	// VPNClientPrefixLength is the prefix length of the VPN client subnet of a NEW group (VPN_CLIENT_PREFIX_LENGTH, chart vpn.clientPrefixLength,
+	// 22 to 24, default 23): the first block of that size of LabBaseNetwork. A group that exists keeps the one it was made with.
+	VPNClientPrefixLength int `env:"VPN_CLIENT_PREFIX_LENGTH" envDefault:"23"`
 	// MaxLabGateways is the most gateways (VPN entries and Internet exits together) one lab may have
 	// (MAX_LAB_GATEWAYS, chart operator.maxLabGateways). The agent refuses a lab with more when it is created; the operator checks again.
 	MaxLabGateways int `env:"MAX_LAB_GATEWAYS" envDefault:"10"`
@@ -415,6 +419,9 @@ func (cfg *Config) resolveLabNetwork() error {
 		return err
 	}
 	cfg.LabBaseNetwork = base
+	if err := CheckVPNClientPrefix(base, cfg.VPNClientPrefixLength); err != nil {
+		return err
+	}
 	if cfg.MaxLabGateways < 1 || cfg.MaxLabGateways > 64 {
 		return fmt.Errorf("MAX_LAB_GATEWAYS must be between 1 and 64")
 	}
