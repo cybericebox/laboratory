@@ -4,6 +4,7 @@ package vpn
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,18 @@ func TestNetnsNFTTouchesAreCountedReadOnceAndRetired(t *testing.T) {
 	}
 	if got := read(m); len(got) != 0 {
 		t.Fatalf("nothing was sent yet: %+v", got)
+	}
+	// a pair of a lab that may start connections is not tracked: what the lab starts towards the client is counted all the same (as
+	// "from the lab", BytesIn) and nothing is in conntrack
+	if !nstest.Reach(t, "a", "udp", "10.8.0.2:7921", targetP) {
+		t.Fatal("the lab could not start a connection towards the client")
+	}
+	if out, _ := nstest.Try("", "conntrack", "-L", "-s", "10.8.1.2"); strings.Contains(out, "10.8.0.2") {
+		t.Fatalf("the traffic of the pair was tracked:\n%s", out)
+	}
+	labFirst := read(m)
+	if len(labFirst) != 1 || labFirst[0].BytesOut != 0 || labFirst[0].BytesIn == 0 || labFirst[0].Dst.String() != "10.8.1.2" || labFirst[0].Client.String() != "10.8.0.2" {
+		t.Fatalf("lab-initiated traffic must be counted as BytesIn of the lab address: %+v", labFirst)
 	}
 	if !nstest.Reach(t, "pa", "udp", "10.8.1.2:7920", targetA) || !nstest.Reach(t, "a", "udp", "10.8.0.2:7921", targetP) {
 		t.Fatal("the permitted pair did not work")

@@ -70,6 +70,36 @@ func TestNFTTouchCleanupDeletesOnlyPairsThatLeft(t *testing.T) {
 	}
 }
 
+// The touch counting does not depend on conntrack: the count chains hold no ct match, and the rules that jump into them for a lab that
+// may start connections (allow_rev, notrack in the prerouting hook) have none either, so untracked traffic is counted in both directions,
+// including what the lab starts towards the client (it lands in touch_rev, keyed by the client and the lab address).
+func TestNFTTouchCountingIsIndependentOfConntrack(t *testing.T) {
+	base := nftBaseScriptTouch("wg0", true)
+	for _, line := range strings.Split(base, "\n") {
+		if strings.Contains(line, "count_fwd") || strings.Contains(line, "count_rev") {
+			if strings.Contains(line, "ct ") && !strings.Contains(line, "@reply_rev") {
+				t.Errorf("a counting rule depends on conntrack: %s", line)
+			}
+		}
+	}
+	for _, want := range []string{
+		`prerouting iifname . ip daddr @open_clients notrack`,
+		`prerouting iifname "wg0" ip daddr @labnets notrack`,
+		`oifname "wg0" iifname . ip saddr . ip daddr @allow_rev jump count_rev`,
+		"count_rev update @touch_rev",
+		"count_fwd update @touch_fwd",
+	} {
+		if !strings.Contains(base, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	// the open lab is both untracked and in allow_rev, so the update rule of count_rev sees its packets
+	s := scriptFor(t, nftRule(t, "5", "a", "lab1", true))
+	if !strings.Contains(s, "open_clients") || !strings.Contains(s, "allow_rev {") {
+		t.Errorf("an open lab is notrack and goes through count_rev:\n%s", s)
+	}
+}
+
 func TestNFTBaseScriptTouchSets(t *testing.T) {
 	on, off := nftBaseScriptTouch("wg0", true), nftBaseScriptTouch("wg0", false)
 	for _, want := range []string{
