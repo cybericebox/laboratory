@@ -1,6 +1,7 @@
 package laboratory
 
 import (
+	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/nodecap"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -74,6 +75,15 @@ type capacitySnapshot struct {
 	profiles nodecap.ProfilePolicy
 	// nodeLabels are the labels of the nodes of perNode, by name (the device profiles they can run).
 	nodeLabels map[string]map[string]string
+	// placeholders is the room the placeholder pods bound to each node hold, by reservation and node. It is not in labUsed and not
+	// taken off the rooms as a foreign load: it is the room of its reservation (reservationPass.withhold).
+	placeholders map[string]map[string]amount
+	// podSlots is the smallest allocatable number of pods (kubelet max-pods) of a schedulable node, 0 when none says; nodePods the
+	// most pods that are not placeholders any schedulable node runs; maxAllocMem the largest allocatable memory of a schedulable
+	// node. placeholderBlock sizes the placeholders from them, so a node never runs out of pod slots before it runs out of memory.
+	podSlots    int64
+	nodePods    int64
+	maxAllocMem int64
 }
 
 // virtualRoom is the aggregate room a the budget still allows, as one room named nodecap.VirtualRoomName; none when a is zero.
@@ -145,11 +155,27 @@ func schedulableNode(node *corev1.Node, selector map[string]string, tolerations 
 // and the sum of the schedulable nodes' allocatable. Finished pods hold no resources.
 func snapshotCapacity(nodes []corev1.Node, pods []corev1.Pod, selector map[string]string, tolerations []corev1.Toleration, nodeReserve amount, platformPercent int, packing nodecap.PackingReserve) capacitySnapshot {
 	c := capacitySnapshot{labUsed: map[string]amount{}}
+	podCount := map[string]int64{}
 	for i := range pods {
 		p := &pods[i]
-		if p.Spec.NodeName != "" && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed && nodecap.IsLabPod(p) {
+		if p.Spec.NodeName == "" || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		switch {
+		case nodecap.IsPlaceholderPod(p):
+			if c.placeholders == nil {
+				c.placeholders = map[string]map[string]amount{}
+			}
+			r := p.Labels[names.LabelPlaceholder]
+			if c.placeholders[r] == nil {
+				c.placeholders[r] = map[string]amount{}
+			}
+			c.placeholders[r][p.Spec.NodeName] = c.placeholders[r][p.Spec.NodeName].add(podRequests(p))
+			continue
+		case nodecap.IsLabPod(p):
 			c.labUsed[p.Spec.NodeName] = c.labUsed[p.Spec.NodeName].add(podRequests(p))
 		}
+		podCount[p.Spec.NodeName]++
 	}
 	reserve := nodecap.Reserve{Node: nodecap.Amount{CPU: nodeReserve.cpu, Memory: nodeReserve.mem}, Percent: platformPercent}
 	for _, f := range nodecap.FreeForLabs(nodes, pods, selector, tolerations, reserve, packing) {
@@ -168,6 +194,11 @@ func snapshotCapacity(nodes []corev1.Node, pods []corev1.Pod, selector map[strin
 		alloc := amount{cpu: n.Status.Allocatable.Cpu().MilliValue(), mem: n.Status.Allocatable.Memory().Value()}.sub(nodeReserve).floorZero()
 		c.nodes++
 		c.allocatable = c.allocatable.add(alloc)
+		if s := n.Status.Allocatable.Pods().Value(); s > 0 && (c.podSlots == 0 || s < c.podSlots) {
+			c.podSlots = s
+		}
+		c.nodePods = max(c.nodePods, podCount[n.Name])
+		c.maxAllocMem = max(c.maxAllocMem, n.Status.Allocatable.Memory().Value())
 	}
 	for _, l := range nodecap.DeviceLimits(nodes, selector, tolerations, reserve, packing) {
 		c.nodeLimits = append(c.nodeLimits, amount{cpu: l.CPU, mem: l.Memory})

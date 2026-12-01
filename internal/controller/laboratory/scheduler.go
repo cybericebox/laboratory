@@ -76,6 +76,8 @@ type SchedulerConfig struct {
 	// UnreservedNotice is how long unreserved work that holds the room of active reservations is marked before it is deleted
 	// (the reservations' ending notice; at least a minute).
 	UnreservedNotice time.Duration
+	// Placeholders is the placeholder policy (placeholders.go).
+	Placeholders PlaceholderConfig
 }
 
 const (
@@ -149,6 +151,8 @@ type Scheduler struct {
 	// the breaker (breakerOn). In memory only.
 	lastWithdrawal time.Time
 	breakerNodes   map[string]bool
+	// phRecent are the placeholders created in the last moments (placeholders.go).
+	phRecent map[string]phRecent
 	// nodeStartingTold holds the objects with pods waiting for a node that got their NodeStarting event.
 	nodeStartingTold map[types.UID]bool
 }
@@ -806,6 +810,9 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		return env.err
 	}
 
+	// The room the reservations' placeholders hold on the nodes the gangs were placed on is freed before the pods go out.
+	blockedByRelease, releasedPods, _ := s.releasePlaceholders(ctx, snap, plan, s.placeholderCapacity(env))
+
 	stamp := metav1.NewTime(now)
 	// The fence before a dispatch (the lab is not stopped and its start is prepared) is a read past the cache, once per lab and
 	// pass however many of its pods go out together: the cache may still show a lab as it was before a stop.
@@ -822,6 +829,9 @@ func (s *Scheduler) tick(ctx context.Context) error {
 	sent := 0
 	for _, p := range plan.dispatch {
 		var err error
+		if blockedByRelease[p] {
+			continue
+		}
 		switch p.kind {
 		case kindDevicePod:
 			d := p.ref.(*laboratoryv1alpha1.Device)
@@ -846,6 +856,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		sent++
 	}
 	s.publishQueue(objs, plan, flight, sent)
+	s.syncPlaceholders(ctx, snap, env, plan, releasedPods, now)
 	for _, f := range plan.failed {
 		if f.pod.kind == kindGroupPod {
 			if err := s.failGroupPod(ctx, snap, f, stamp); err != nil && !errors.IsNotFound(err) {
@@ -1214,6 +1225,10 @@ func (e *clusterEnv) tenantFits(p *schedPod) bool {
 func (e *clusterEnv) fairness() fairness {
 	if e.usage == nil {
 		e.usage = reservationLedger(e.snap.reservations, ledgerPods(e.objs), e.now)
+		if e.s.Config.ResourceCheck {
+			// (with the resource check off nothing is placed per node, so nothing is held or withheld)
+			e.s.addPlaceholders(e.usage, e.snap, e.capacity(), e.now)
+		}
 	}
 	breaker := false
 	if e.s.Config.ResourceCheck && e.s.Config.Maximum.Set() {
