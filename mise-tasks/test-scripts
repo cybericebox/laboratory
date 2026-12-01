@@ -4,6 +4,12 @@ set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?run through mise}"
 export PYTHONDONTWRITEBYTECODE=1
 python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+# the stand checks only run on a real stand; their dry run needs neither a cluster nor a Linux node
+for s in hack/stand/*-*.sh; do
+  case "$s" in */lib*) continue ;; esac
+  echo "== $s --dry-run"
+  bash "$s" --dry-run >/dev/null
+done
 for t in .github/scripts/*.test.sh scripts/dev.test.sh; do
   echo "== $t"
   bash "$t"
