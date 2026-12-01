@@ -2,6 +2,7 @@ package laboratory
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -258,6 +259,20 @@ type schedPlan struct {
 	// tenant's unreserved work. nil: no per-node check.
 	remainders    []remainder
 	withholdOrder []string
+	// releases are the gangs under a reservation that dispatch in this pass, with the nodes the simulation placed them on: the
+	// placeholders the reservation holds there are removed before the pods go out (placeholders.go).
+	releases []release
+	// taken is, per reservation, what it has taken by the end of the pass (its dispatched pods, the remainders held for it, the gangs
+	// admitted now): the amount less it is what its placeholders still hold.
+	taken map[string]amount
+}
+
+// release is a gang under a reservation that goes out in this pass.
+type release struct {
+	reservation string
+	// at is where the simulation placed the gang, by node (the virtual room of the budget included).
+	at   map[string]amount
+	pods []*schedPod
 }
 
 // remainder is the rest of an admitted gang that may hold room in step 2 (its reservation and tenant admit it, it fits the
@@ -635,6 +650,7 @@ func planSchedule(objs []*schedObject, slots int, unlimited bool, env schedEnv) 
 	// tenant's earlier gangs), and it fits the empty nodes beside its own pods.
 	held := map[*gang]bool{}                 // admitted gangs whose remainder is placed: rooms is already less it
 	heldVirtual := map[*gang]bool{}          // held remainders placed partly on the virtual room of the budget
+	heldAt := map[*gang]map[string]amount{}  // where the held remainders were placed
 	heldQuota := map[string]amount{}         // tenant -> the remainders held for it
 	heldOwn := map[*gang]map[string]amount{} // the part of heldQuota that is the gang's own
 	if perNode {
@@ -680,12 +696,16 @@ func planSchedule(objs []*schedObject, slots int, unlimited bool, env schedEnv) 
 				continue
 			}
 			plan.remainders = append(plan.remainders, remainder{g: gg, needs: needs, need: need})
-			left, ok := fitsGang(rooms, needs)
+			// not on the room the placeholders of the other reservations hold: those pods are not this gang's to remove
+			base := without(rooms, res.heldExcept(gg.reservation))
+			left, ok := fitsGang(base, needs)
 			if !ok {
 				continue // holds nothing: the gangs after it go on
 			}
-			heldVirtual[gg] = usesVirtual(placed(rooms, left))
-			rooms = left
+			at := placed(base, left)
+			heldAt[gg] = at
+			heldVirtual[gg] = usesVirtual(at)
+			rooms = without(rooms, at)
 			held[gg] = true
 			heldOwn[gg] = sums
 			for t, sum := range sums {
@@ -700,6 +720,7 @@ func planSchedule(objs []*schedObject, slots int, unlimited bool, env schedEnv) 
 			}
 		}
 		res.withhold(rooms, order)
+		rooms = without(rooms, res.strays)
 		plan.withheld, plan.shortfall, plan.withholdOrder = res.snapshot(), res.shortfall, order
 	}
 
@@ -1030,6 +1051,15 @@ func planSchedule(objs []*schedObject, slots int, unlimited bool, env schedEnv) 
 				heldOwn[gg][p.tenant] = heldOwn[gg][p.tenant].sub(p.need)
 			}
 		}
+		if perNode && gg.reservation != "" && !gg.mixedReservation && len(send) > 0 {
+			where := at
+			if held[gg] {
+				where = heldAt[gg]
+			}
+			if where != nil {
+				plan.releases = append(plan.releases, release{reservation: gg.reservation, at: where, pods: send})
+			}
+		}
 		for _, p := range send {
 			env.take(p)
 			plan.dispatch = append(plan.dispatch, p)
@@ -1051,6 +1081,7 @@ func planSchedule(objs []*schedObject, slots int, unlimited bool, env schedEnv) 
 		plan.left = rooms
 		plan.withheldLeft = res.snapshot()
 	}
+	plan.taken = maps.Clone(res.pending)
 
 	// Queue places: eligible objects with pods still waiting, in conveyor order,
 	// then the objects of groups that wait for another group.

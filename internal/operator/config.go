@@ -240,6 +240,16 @@ type Config struct {
 	CapacityBudgetMemory string        `env:"CAPACITY_BUDGET_MEMORY"`
 	CapacityNodeTimeout  time.Duration `env:"CAPACITY_NODE_TIMEOUT" envDefault:"15m"`
 
+	// PlaceholdersEnabled makes the operator hold the room of a Reservation with placeholder pods from PlaceholdersLead before its
+	// window (chart capacity.placeholders). PlaceholdersLead is the time a node needs to join the cluster. PlaceholdersBlockMemory is the
+	// memory of one placeholder (its CPU follows the cpu:memory ratio of the reservation). PlaceholdersImage is the pause image the nodes
+	// pull directly. PriorityClassReservation is the class of the pods.
+	PlaceholdersEnabled      bool          `env:"PLACEHOLDERS_ENABLED" envDefault:"false"`
+	PlaceholdersLead         time.Duration `env:"PLACEHOLDERS_LEAD" envDefault:"10m"`
+	PlaceholdersBlockMemory  string        `env:"PLACEHOLDERS_BLOCK_MEMORY" envDefault:"256Mi"`
+	PlaceholdersImage        string        `env:"PLACEHOLDERS_IMAGE"`
+	PriorityClassReservation string        `env:"PRIORITY_CLASS_RESERVATION"`
+
 	// ReservationEndingNoticeSeconds is how long before the end of a Reservation its Ending condition is set (and how long a
 	// reservation whose tenant is gone still lives); at the end its groups are deleted. 0: no notice.
 	ReservationEndingNoticeSeconds int `env:"RESERVATION_ENDING_NOTICE_SECONDS" envDefault:"300"`
@@ -539,6 +549,38 @@ func ParseCapacity(cfg *Config) (nodecap.Maximum, error) {
 	return nodecap.ParseMaximum(cfg.CapacityBudgetCPU, cfg.CapacityBudgetMemory)
 }
 
+// PlaceholderBlockBytes is PlaceholdersBlockMemory in bytes.
+func (cfg *Config) PlaceholderBlockBytes() int64 {
+	q, err := resource.ParseQuantity(cfg.PlaceholdersBlockMemory)
+	if err != nil {
+		return 0
+	}
+	return q.Value()
+}
+
+// validatePlaceholders checks the placeholder settings (only when they are on: a chart that has them off renders none).
+func validatePlaceholders(cfg *Config) error {
+	if !cfg.PlaceholdersEnabled {
+		return nil
+	}
+	if !cfg.SchedulerEnabled || !cfg.SchedulerResourceCheck {
+		return fmt.Errorf("PLACEHOLDERS_ENABLED needs SCHEDULER_ENABLED and SCHEDULER_RESOURCE_CHECK: the placeholders hold room per node")
+	}
+	if cfg.PlaceholdersLead <= 0 || cfg.PlaceholdersLead > 24*time.Hour {
+		return fmt.Errorf("PLACEHOLDERS_LEAD must be positive and at most 24h")
+	}
+	if b := cfg.PlaceholderBlockBytes(); b < 1<<20 {
+		return fmt.Errorf("PLACEHOLDERS_BLOCK_MEMORY %q is not a quantity of at least 1Mi", cfg.PlaceholdersBlockMemory)
+	}
+	if cfg.PriorityClassReservation == "" {
+		return fmt.Errorf("PRIORITY_CLASS_RESERVATION is required with PLACEHOLDERS_ENABLED")
+	}
+	if err := checkExactImage(cfg.PlaceholdersImage); err != nil {
+		return fmt.Errorf("PLACEHOLDERS_IMAGE %q: %w", cfg.PlaceholdersImage, err)
+	}
+	return nil
+}
+
 // validateCapacity checks the budget and the node timeout.
 func validateCapacity(cfg *Config) error {
 	if _, err := ParseCapacity(cfg); err != nil {
@@ -563,7 +605,7 @@ func validateRoom(cfg *Config) error {
 			return fmt.Errorf("%s %q is not a non-negative quantity", name, v)
 		}
 	}
-	return nil
+	return validatePlaceholders(cfg)
 }
 
 // validateThroughput checks the settings that set how much the operator does at once: the reconcile workers, the client rate limit

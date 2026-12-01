@@ -103,11 +103,14 @@ func TestCapacityEqualsOperatorRoomsWithBudget(t *testing.T) {
 	sys := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "cilium", Namespace: "kube-system"}, Spec: corev1.PodSpec{NodeName: "w1",
 		Containers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("250m"), corev1.ResourceMemory: resource.MustParse("300Mi")}}}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	// a reservation placeholder on the node is no foreign load for the agent or the operator alike
+	ph := sys.DeepCopy()
+	ph.Name, ph.Labels = "ph", map[string]string{"laboratory.cybericebox.com/placeholder": "r1"}
 	n1, n2 := roomTestNode("cp-1", ""), roomTestNode("w1", "m7i")
 	reserve := nodecap.Reserve{Node: nodecap.Amount{CPU: 100, Memory: 256 << 20}, Percent: 5}
 	packing := nodecap.PackingReserve{Percent: 10}
 	for _, m := range []nodecap.Maximum{{}, {Budget: nodecap.Amount{CPU: 20000, Memory: 40 << 30}}} {
-		h := tenantHandler(t, []*laboratoryv1alpha1.Tenant{newTenantTenant("open", true, nil)}, n1, n2, sys)
+		h := tenantHandler(t, []*laboratoryv1alpha1.Tenant{newTenantTenant("open", true, nil)}, n1, n2, sys, ph)
 		h.SetNodeReserve(reserve)
 		h.SetPackingReserve(packing)
 		h.SetMaximum(m)
@@ -115,7 +118,7 @@ func TestCapacityEqualsOperatorRoomsWithBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := laboratorycontroller.RoomForLabs([]corev1.Node{*n1, *n2}, []corev1.Pod{*sys}, nil, nil, reserve, packing, m)
+		want := laboratorycontroller.RoomForLabs([]corev1.Node{*n1, *n2}, []corev1.Pod{*sys, *ph}, nil, nil, reserve, packing, m)
 		if got.CpuQuotaMillicores != want.CPU || got.MemoryQuotaBytes != want.Memory {
 			t.Fatalf("budget %+v: agent cpu %d memory %d, operator %+v", m.Budget, got.CpuQuotaMillicores, got.MemoryQuotaBytes, want)
 		}
