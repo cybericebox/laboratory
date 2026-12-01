@@ -18,6 +18,8 @@ const NxVendorID = 0x00002320
 const (
 	nxastResubmitTable = 14
 	nxastRegMove       = 6
+	nxastRegLoad       = 7
+	nxastLearn         = 16
 )
 
 // OXM type encoding: (class << 16) | (field << 9) | (hasmask << 8) | length. No match here uses a mask, so the
@@ -213,4 +215,151 @@ func BuildMatchTunSrc(inPortNo uint32, ip uint32) []byte {
 	binary.BigEndian.PutUint16(m[2:4], uint16(rawLen))
 	copy(m[4:], fields)
 	return m
+}
+
+// --- Registers, Ethernet fields and the learn action ---
+
+// OxmReg encodes NXM_NX_REGn (class=0x0001, field=n, 4 bytes).
+func OxmReg(n uint8, value uint32) []byte { return oxmReg(n, value) }
+
+// OxmIDReg is the 4-byte header for NXM_NX_REGn.
+func OxmIDReg(n uint8) uint32 { return oxmHeader(0x0001, n, 4) }
+
+// OxmIDEthSrc is the header of OXM_OF_ETH_SRC (class=0x8000, field=4, 6 bytes).
+func OxmIDEthSrc() uint32 { return oxmHeader(0x8000, 4, 6) }
+
+// OxmIDEthDst is the header of OXM_OF_ETH_DST (class=0x8000, field=3, 6 bytes).
+func OxmIDEthDst() uint32 { return oxmHeader(0x8000, 3, 6) }
+
+// NxmIDInPort16 is the header of NXM_OF_IN_PORT (class=0, field=0, 2 bytes), the 16-bit in_port that a learn output spec reads
+// (the form of the documented `output:NXM_OF_IN_PORT[]`).
+func NxmIDInPort16() uint32 { return oxmHeader(0x0000, 0, 2) }
+
+// OxmEthSrcMasked encodes OXM_OF_ETH_SRC with a mask (hasmask=1, 12 value bytes).
+func OxmEthSrcMasked(value, mask [6]byte) []byte {
+	b := make([]byte, 16)
+	binary.BigEndian.PutUint32(b[0:4], oxmHeader(0x8000, 4, 12)|1<<8)
+	copy(b[4:10], value[:])
+	copy(b[10:16], mask[:])
+	return b
+}
+
+// BuildMatchFields builds an ofp_match from already encoded OXM fields, padded to 8 bytes.
+func BuildMatchFields(fields ...[]byte) []byte {
+	var raw []byte
+	for _, f := range fields {
+		raw = append(raw, f...)
+	}
+	rawLen := 4 + len(raw)
+	m := make([]byte, (rawLen+7)&^7)
+	binary.BigEndian.PutUint16(m[0:2], 1) // OFPMT_OXM
+	binary.BigEndian.PutUint16(m[2:4], uint16(rawLen))
+	copy(m[4:], raw)
+	return m
+}
+
+// BuildActionsRegLoad encodes NXAST_REG_LOAD: load the constant value into nBits bits of dstOXMID starting at bit ofs.
+//
+// Wire format: OFPAT_EXPERIMENTER/24 + vendor(4) + subtype(2) + ofs_nbits(2) + dst_oxm_id(4) + value(8) = 24 bytes,
+// ofs_nbits = ofs<<6 | (nBits-1).
+func BuildActionsRegLoad(ofs, nBits uint16, dstOXMID uint32, value uint64) []byte {
+	a := make([]byte, 24)
+	binary.BigEndian.PutUint16(a[0:2], 0xffff)
+	binary.BigEndian.PutUint16(a[2:4], 24)
+	binary.BigEndian.PutUint32(a[4:8], NxVendorID)
+	binary.BigEndian.PutUint16(a[8:10], nxastRegLoad)
+	binary.BigEndian.PutUint16(a[10:12], ofs<<6|(nBits-1))
+	binary.BigEndian.PutUint32(a[12:16], dstOXMID)
+	binary.BigEndian.PutUint64(a[16:24], value)
+	return a
+}
+
+// Flow-mod spec header bits of NXAST_LEARN (nicira-ext.h, NX_LEARN_*).
+const (
+	learnSrcImmediate = 1 << 13
+	learnDstLoad      = 1 << 11
+	learnDstOutput    = 2 << 11
+)
+
+// LearnSpec is one flow_mod_spec of a learn action: how one field, or the action, of the learned flow is made.
+type LearnSpec struct {
+	header uint16
+	src    []byte
+	dst    []byte
+}
+
+func fieldRef(id uint32, ofs uint16) []byte {
+	b := make([]byte, 6)
+	binary.BigEndian.PutUint32(b[0:4], id)
+	binary.BigEndian.PutUint16(b[4:6], ofs)
+	return b
+}
+
+// LearnMatch makes the learned flow match dst (nBits bits at dstOfs) with the value src has in the packet being learned from.
+func LearnMatch(nBits uint16, src uint32, srcOfs uint16, dst uint32, dstOfs uint16) LearnSpec {
+	return LearnSpec{header: nBits, src: fieldRef(src, srcOfs), dst: fieldRef(dst, dstOfs)}
+}
+
+// LearnLoadField makes the learned flow load the value src has in the packet being learned from into dst.
+func LearnLoadField(nBits uint16, src uint32, srcOfs uint16, dst uint32, dstOfs uint16) LearnSpec {
+	return LearnSpec{header: nBits | learnDstLoad, src: fieldRef(src, srcOfs), dst: fieldRef(dst, dstOfs)}
+}
+
+// LearnLoadImm makes the learned flow load a constant into dst.
+func LearnLoadImm(nBits uint16, value uint64, dst uint32, dstOfs uint16) LearnSpec {
+	n := int(nBits+15) / 16 * 2
+	imm := make([]byte, n)
+	for i := 0; i < n && i < 8; i++ {
+		imm[n-1-i] = byte(value >> (8 * i))
+	}
+	return LearnSpec{header: nBits | learnSrcImmediate | learnDstLoad, src: imm, dst: fieldRef(dst, dstOfs)}
+}
+
+// LearnOutput makes the learned flow output to the port that src holds in the packet being learned from.
+func LearnOutput(nBits uint16, src uint32, srcOfs uint16) LearnSpec {
+	return LearnSpec{header: nBits | learnDstOutput, src: fieldRef(src, srcOfs)}
+}
+
+// Learn is the NXAST_LEARN action: it adds (or replaces) a flow in Table each time a packet passes it.
+type Learn struct {
+	IdleTimeout, HardTimeout uint16
+	Priority                 uint16
+	Cookie                   uint64
+	Flags                    uint16
+	Table                    uint8
+	FinIdleTimeout           uint16
+	FinHardTimeout           uint16
+	Specs                    []LearnSpec
+}
+
+// BuildActionsLearn encodes NXAST_LEARN.
+//
+// Wire format (struct nx_action_learn): OFPAT_EXPERIMENTER/len + vendor(4) + subtype(2)=16 + idle(2) + hard(2) + priority(2) +
+// cookie(8) + flags(2) + table_id(1) + pad(1) + fin_idle(2) + fin_hard(2) = 32 bytes, then the flow_mod_specs
+// (header(2) + src + dst), the whole action padded to 8 bytes.
+func BuildActionsLearn(l Learn) []byte {
+	a := make([]byte, 32)
+	binary.BigEndian.PutUint16(a[0:2], 0xffff)
+	binary.BigEndian.PutUint32(a[4:8], NxVendorID)
+	binary.BigEndian.PutUint16(a[8:10], nxastLearn)
+	binary.BigEndian.PutUint16(a[10:12], l.IdleTimeout)
+	binary.BigEndian.PutUint16(a[12:14], l.HardTimeout)
+	binary.BigEndian.PutUint16(a[14:16], l.Priority)
+	binary.BigEndian.PutUint64(a[16:24], l.Cookie)
+	binary.BigEndian.PutUint16(a[24:26], l.Flags)
+	a[26] = l.Table
+	binary.BigEndian.PutUint16(a[28:30], l.FinIdleTimeout)
+	binary.BigEndian.PutUint16(a[30:32], l.FinHardTimeout)
+	for _, s := range l.Specs {
+		h := make([]byte, 2)
+		binary.BigEndian.PutUint16(h, s.header)
+		a = append(a, h...)
+		a = append(a, s.src...)
+		a = append(a, s.dst...)
+	}
+	for len(a)%8 != 0 {
+		a = append(a, 0)
+	}
+	binary.BigEndian.PutUint16(a[2:4], uint16(len(a)))
+	return a
 }

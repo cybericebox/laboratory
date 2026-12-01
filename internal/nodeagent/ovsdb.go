@@ -168,6 +168,7 @@ func NewOVSManager(bridge, sockPath string) (*OVSManager, error) {
 			"Bridge":       &OVSBridge{},
 			ovsPortTable:   &OVSPort{},
 			"Interface":    &OVSInterface{},
+			"Flow_Table":   &OVSFlowTable{},
 		},
 	)
 	if err != nil {
@@ -199,10 +200,11 @@ func NewOVSManager(bridge, sockPath string) (*OVSManager, error) {
 	// Monitor only modeled columns. A vswitchd statistics update otherwise
 	// includes an unknown column and libovsdb drops the same update's ifindex
 	// and policing changes, leaving the node-agent's cache stale.
-	root, br, port, iface := &OVSOpen_vSwitch{}, &OVSBridge{}, &OVSPort{}, &OVSInterface{}
+	root, br, port, iface, ft := &OVSOpen_vSwitch{}, &OVSBridge{}, &OVSPort{}, &OVSInterface{}, &OVSFlowTable{}
 	monitor := ovs.NewMonitor(
 		client.WithTable(root, &root.Bridges),
-		client.WithTable(br, &br.Name, &br.Ports, &br.FailMode),
+		client.WithTable(br, &br.Name, &br.Ports, &br.FailMode, &br.FlowTables),
+		client.WithTable(ft, &ft.FlowLimit, &ft.OverflowPolicy, &ft.Groups),
 		client.WithTable(port, &port.Name, &port.Interfaces, &port.ExternalIDs),
 		client.WithTable(iface, &iface.Name, &iface.Type, &iface.Options, &iface.Ifindex,
 			&iface.IngressPolicingRate, &iface.IngressPolicingBurst),
@@ -213,7 +215,64 @@ func NewOVSManager(bridge, sockPath string) (*OVSManager, error) {
 
 	m := &OVSManager{bridge: bridge, client: ovs, ctx: ctx}
 	m.vethMu.name = "veth"
-	return m, m.ensureBridge()
+	if err := m.ensureBridge(); err != nil {
+		return m, err
+	}
+	return m, m.ensureMACTable()
+}
+
+// ensureMACTable bounds the table of learned MACs (table 3): a flow limit with the evict policy, grouped by metadata (the VNI), so a
+// full table evicts from the lab that has the most entries and a lab that spoofs source MACs can only push out its own. Idempotent.
+func (m *OVSManager) ensureMACTable() error {
+	br, err := m.findBridge()
+	if err != nil {
+		return err
+	}
+	if br == nil {
+		return fmt.Errorf("bridge %q not found", m.bridge)
+	}
+	limit, policy := macTableFlowLimit, macTableOverflow
+	want := OVSFlowTable{FlowLimit: &limit, OverflowPolicy: &policy, Groups: []string{macTableEvictionGroup}}
+	if id, ok := br.FlowTables[tableMACs]; ok {
+		cur := &OVSFlowTable{UUID: id}
+		if err := m.client.Get(m.ctx, cur); err == nil &&
+			cur.FlowLimit != nil && *cur.FlowLimit == limit && cur.OverflowPolicy != nil && *cur.OverflowPolicy == policy &&
+			len(cur.Groups) == 1 && cur.Groups[0] == macTableEvictionGroup {
+			return nil
+		}
+		want.UUID = id
+		ops, err := m.client.Where(&want).Update(&want, &want.FlowLimit, &want.OverflowPolicy, &want.Groups)
+		if err != nil {
+			return fmt.Errorf("update the MAC table limit op: %w", err)
+		}
+		return m.transact("update the MAC table limit", ops)
+	}
+	const named = "mac_table"
+	want.UUID = named
+	ops, err := m.client.Create(&want)
+	if err != nil {
+		return fmt.Errorf("create the MAC table limit op: %w", err)
+	}
+	mut, err := m.client.Where(br).Mutate(br, model.Mutation{
+		Field:   &br.FlowTables,
+		Mutator: ovsdb.MutateOperationInsert,
+		Value:   map[int]string{tableMACs: named},
+	})
+	if err != nil {
+		return fmt.Errorf("attach the MAC table limit op: %w", err)
+	}
+	return m.transact("create the MAC table limit", append(ops, mut...))
+}
+
+func (m *OVSManager) transact(what string, ops []ovsdb.Operation) error {
+	results, err := m.client.Transact(m.ctx, ops...)
+	if err != nil {
+		return fmt.Errorf("transact %s: %w", what, err)
+	}
+	if _, err := ovsdb.CheckOperationResults(results, ops); err != nil {
+		return fmt.Errorf("%s result: %w", what, err)
+	}
+	return nil
 }
 
 func (m *OVSManager) findBridge() (*OVSBridge, error) {
