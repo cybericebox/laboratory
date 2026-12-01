@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -141,7 +142,7 @@ func (s *Scheduler) placeholderPod(r *laboratoryv1alpha1.Reservation, block amou
 			Namespace: cfg.Namespace,
 			Labels:    map[string]string{names.LabelPlaceholder: r.Name},
 			// the pod is the autoscaler's demand: it must never be moved to make a node empty
-			Annotations: map[string]string{names.AnnotationSafeToEvict: "false"},
+			Annotations: map[string]string{names.AnnotationSafeToEvict: strconv.FormatBool(false)},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: laboratoryv1alpha1.SchemeGroupVersion.String(), Kind: "Reservation", Name: r.Name, UID: r.UID,
 			}},
@@ -244,7 +245,7 @@ func physicalFree(c *capacitySnapshot) map[string]amount {
 func (s *Scheduler) releasePlaceholders(ctx context.Context, snap *clusterView, plan schedPlan, c *capacitySnapshot) (blocked map[*schedPod]bool, deleted map[types.UID]bool, releasedFor map[string]bool) {
 	blocked, deleted, releasedFor = map[*schedPod]bool{}, map[types.UID]bool{}, map[string]bool{}
 	if len(plan.releases) == 0 || c == nil {
-		return
+		return blocked, deleted, releasedFor
 	}
 	logger := log.FromContext(ctx).WithName("scheduler")
 	byRes := placeholdersByReservation(snap.pods)
@@ -309,7 +310,21 @@ func (s *Scheduler) releasePlaceholders(ctx context.Context, snap *clusterView, 
 			}
 		}
 	}
-	return
+	return blocked, deleted, releasedFor
+}
+
+// withoutBlocked is the dispatch list less the pods whose release failed.
+func withoutBlocked(dispatch []*schedPod, blocked map[*schedPod]bool) []*schedPod {
+	if len(blocked) == 0 {
+		return dispatch
+	}
+	out := make([]*schedPod, 0, len(dispatch))
+	for _, p := range dispatch {
+		if !blocked[p] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // deletePlaceholder deletes the exact pod at once (grace period 0); gone is done.

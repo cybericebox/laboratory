@@ -476,9 +476,6 @@ func LoadConfig() (*Config, error) {
 	if err := validateRoom(cfg); err != nil {
 		return nil, err
 	}
-	if err := validatePlaceholders(cfg); err != nil {
-		return nil, err
-	}
 	if cfg.SchedulerStartupTimeout <= 0 {
 		return nil, fmt.Errorf("SCHEDULER_STARTUP_TIMEOUT must be positive")
 	}
@@ -608,7 +605,7 @@ func validateRoom(cfg *Config) error {
 			return fmt.Errorf("%s %q is not a non-negative quantity", name, v)
 		}
 	}
-	return nil
+	return validatePlaceholders(cfg)
 }
 
 // validateThroughput checks the settings that set how much the operator does at once: the reconcile workers, the client rate limit

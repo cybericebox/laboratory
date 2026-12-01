@@ -812,6 +812,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 
 	// The room the reservations' placeholders hold on the nodes the gangs were placed on is freed before the pods go out.
 	blockedByRelease, releasedPods, _ := s.releasePlaceholders(ctx, snap, plan, s.placeholderCapacity(env))
+	plan.dispatch = withoutBlocked(plan.dispatch, blockedByRelease)
 
 	stamp := metav1.NewTime(now)
 	// The fence before a dispatch (the lab is not stopped and its start is prepared) is a read past the cache, once per lab and
@@ -829,9 +830,6 @@ func (s *Scheduler) tick(ctx context.Context) error {
 	sent := 0
 	for _, p := range plan.dispatch {
 		var err error
-		if blockedByRelease[p] {
-			continue
-		}
 		switch p.kind {
 		case kindDevicePod:
 			d := p.ref.(*laboratoryv1alpha1.Device)
