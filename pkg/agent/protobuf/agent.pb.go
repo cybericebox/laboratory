@@ -13721,7 +13721,7 @@ type DeviceTouch struct {
 	FirstSeenMs int64                  `protobuf:"varint,6,opt,name=first_seen_ms,json=firstSeenMs,proto3" json:"first_seen_ms,omitempty"`
 	LastSeenMs  int64                  `protobuf:"varint,7,opt,name=last_seen_ms,json=lastSeenMs,proto3" json:"last_seen_ms,omitempty"`
 	// TCP connections (SYN without ACK) in the window: the ones the client started, and the ones a lab device started towards the client.
-	// Counted only with vpn.firewall nft; zero (not reported per device) with iptables.
+	// Counted only with vpn.firewall nft; zero (not reported per device) with iptables. Contract 3.4.
 	ConnectionsOut int64 `protobuf:"varint,8,opt,name=connections_out,json=connectionsOut,proto3" json:"connections_out,omitempty"`
 	ConnectionsIn  int64 `protobuf:"varint,9,opt,name=connections_in,json=connectionsIn,proto3" json:"connections_in,omitempty"`
 	unknownFields  protoimpl.UnknownFields

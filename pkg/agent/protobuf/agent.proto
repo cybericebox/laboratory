@@ -1935,7 +1935,7 @@ message DeviceTouch {
   int64 first_seen_ms = 6;
   int64 last_seen_ms = 7;
   // TCP connections (SYN without ACK) in the window: the ones the client started, and the ones a lab device started towards the client.
-  // Counted only with vpn.firewall nft; zero (not reported per device) with iptables.
+  // Counted only with vpn.firewall nft; zero (not reported per device) with iptables. Contract 3.4.
   int64 connections_out = 8;
   int64 connections_in = 9;
 }
