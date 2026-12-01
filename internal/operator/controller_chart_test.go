@@ -136,7 +136,9 @@ func TestChartPassesReconcileWorkers(t *testing.T) {
 }
 
 func TestChartMetricsEndpointsAreOffByDefaultAndOptIn(t *testing.T) {
-	out, err := renderChart(t)
+	// The demux serves its metrics in every mode (the port is baked into the image); in tc and xdp the chart only binds them to the
+	// node's address (DEMUX_METRICS_ADDR), so this test of the opt-in metrics renders the userspace demux.
+	out, err := renderChart(t, "--set", "proxy.wg.mode=userspace")
 	if err != nil {
 		t.Fatal(out)
 	}

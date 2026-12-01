@@ -629,11 +629,11 @@ proxy:
     #     runs on the host network, as root, with the capabilities BPF, NET_ADMIN and PERFMON only (never privileged) and the host's
     #     /sys/fs/bpf; its namespace admits the privileged Pod Security level.
     #   xdp: the same, plus an XDP program (native mode, generic when the driver refuses); it refuses to start if the device already has an XDP program.
-    #   userspace (default): the demux relays every packet itself; unprivileged, non-root, on the pod network, in a restricted namespace.
-    #   The default is userspace: tc and xdp are opt-in, switched on only after the load test and the XDP test
+    #   userspace: the demux relays every packet itself; unprivileged, non-root, on the pod network, in a restricted namespace.
+    #   The default is tc. userspace is the way back when a node cannot load the BPF program; xdp is opt-in after the XDP test
     #   (DEPLOY.md, "WireGuard demux modes", also for the xdp limits, the restart behaviour and the way back: `/proxy proxy-wg detach`).
     # There is no silent fallback: a mode that cannot start makes the pod crash loop, and the operator picks userspace by this value.
-    mode: userspace
+    mode: tc
     # The demux runs on every node of the lab pool. The entry is a NodePort Service with externalTrafficPolicy Local in every mode (the client's
     # address reaches the demux, and a packet lands on a node that runs a demux pod: the load balancer health-checks the nodes).
     # externalIPs: the load balancer's own address when it delivers to the node with that address and publicPort as the destination instead of
