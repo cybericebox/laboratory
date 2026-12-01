@@ -37,6 +37,21 @@ const (
 	// ReservationConditionOverAmount is true while status.used is over the amount for a reason other than a shrink (the
 	// scheduler recounted what runs: device defaults, edited labs, moved labels). Informational: nothing is deleted for it.
 	ReservationConditionOverAmount = "OverAmount"
+	// ReservationConditionPlaceholdersReady says whether the placeholder pods that hold the room of the reservation before its window
+	// are on nodes. False with reason PlaceholdersPending when some stay Pending longer than twice the placeholder lead (the node
+	// autoscaler reached its limit, or adds no node); True once every wanted placeholder is bound. Absent while the reservation
+	// holds nothing (placeholders off, not yet in the lead, ended).
+	ReservationConditionPlaceholdersReady = "PlaceholdersReady"
+)
+
+// Reasons of the PlaceholdersReady condition.
+const (
+	// ReservationReasonPlaceholdersBound: every wanted placeholder is on a node.
+	ReservationReasonPlaceholdersBound = "PlaceholdersBound"
+	// ReservationReasonPlaceholdersStarting: some placeholders are still Pending, within the time nodes may need.
+	ReservationReasonPlaceholdersStarting = "PlaceholdersStarting"
+	// ReservationReasonPlaceholdersPending: some placeholders stayed Pending longer than twice the placeholder lead.
+	ReservationReasonPlaceholdersPending = "PlaceholdersPending"
 )
 
 // Reasons of the Ending condition.
@@ -77,6 +92,17 @@ type ReservationSpec struct {
 	Resources corev1.ResourceList `json:"resources,omitempty"`
 }
 
+// ReservationPlaceholders counts the placeholder pods that hold the room of a reservation on the lab nodes ahead of its window and
+// during it (written by the scheduler, which owns the pods).
+type ReservationPlaceholders struct {
+	// Desired is how many placeholders the reservation wants now. Inside the window it only goes down.
+	Desired int32 `json:"desired"`
+	// Bound is how many of them are on a node.
+	Bound int32 `json:"bound"`
+	// Pending is how many are not on a node yet (the autoscaler is asked for one).
+	Pending int32 `json:"pending"`
+}
+
 // ReservationStatus is what the operator observed.
 type ReservationStatus struct {
 	// Phase is the lifecycle phase.
@@ -92,6 +118,9 @@ type ReservationStatus struct {
 	// waits while it is not fresh.
 	// +optional
 	UsedAt *metav1.Time `json:"usedAt,omitempty"`
+	// Placeholders counts the placeholder pods of the reservation; absent while it holds none.
+	// +optional
+	Placeholders *ReservationPlaceholders `json:"placeholders,omitempty"`
 	// NoticeAt is when the ending notice was given.
 	// +optional
 	NoticeAt *metav1.Time `json:"noticeAt,omitempty"`
