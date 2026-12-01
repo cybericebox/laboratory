@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coreos/go-iptables/iptables"
 
@@ -37,6 +38,13 @@ type IPTablesManager struct {
 	quiesced      bool
 	// nft, when set, replaces the iptables relation chains: the forwarding is nftables without connection tracking (nft_forward_linux.go).
 	nft NFTCommand
+	// the per-address activity of the nft forwarding (nft_touch.go): on or off, how often it is read, when it was read last, what was taken
+	// from the kernel and not yet handed over, and whether each set is full
+	touchOn      bool
+	touchEvery   time.Duration
+	touchLast    time.Time
+	touchPending touchPending
+	touchFull    [2]bool
 	// dropBase holds the packets the block rules dropped before the last rewrite of the access rules, by lab interface (a rewrite
 	// starts the kernel counters again); with the counters now in the kernel it is the total since the process started.
 	dropBase map[string]uint64

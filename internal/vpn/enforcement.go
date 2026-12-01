@@ -12,7 +12,7 @@ func LabInitiatedBlockEnforced() bool {
 	iptables := strings.Contains(rev, "--ctstate ESTABLISHED,RELATED") && strings.Contains(rev, "--ctdir REPLY")
 	script, err := nftPlanScript(ForwardPlan{Allows: []ForwardRule{probe}}, func(string) bool { return true }, func() (string, error) { return "", nil })
 	nft := err == nil &&
-		strings.Contains(nftBaseScript("wg0"), "@reply_rev ct state established,related ct direction reply") &&
+		strings.Contains(nftBaseScriptTouch("wg0", false), "@reply_rev ct state established,related ct direction reply") &&
 		strings.Contains(script, "add element ip "+nftTable+" reply_rev {") && !strings.Contains(script, "allow_rev {")
 	return iptables && nft
 }

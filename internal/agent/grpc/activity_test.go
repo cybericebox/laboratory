@@ -200,8 +200,8 @@ func TestActivityFeatureReportsConsoleLifetimeAndDeviceTouch(t *testing.T) {
 		t.Fatal("an unset firewall is iptables")
 	}
 	h.features.VPNFirewall = "nft"
-	if f := h.activityFeature(); f.DeviceTouch || !f.Enabled {
-		t.Fatalf("nft keeps no connection tracking, so no touch events: %+v", f)
+	if f := h.activityFeature(); !f.DeviceTouch || !f.Enabled {
+		t.Fatalf("nft counts the touches in its own sets, so the events exist: %+v", f)
 	}
 	h.features.VPNFirewall = "iptables"
 	h.features.TerminalEnabled = false

@@ -206,8 +206,11 @@ func (c *Collector) MarkPartial(_ time.Time) {
 // ObserveCounters folds the sole packet/initiative authority. Checkpoints and
 // public totals are updated under one lock and persisted in one report write.
 func (c *Collector) ObserveCounters(snapshot CounterSnapshot) error {
+	// The per-address deltas were taken out of the kernel (reset on read): fold them first, whatever happens to the rest of the snapshot.
+	topo := c.touchTopology(snapshot)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.foldTouchSamples(snapshot.At, snapshot.Touches, topo)
 	if snapshot.Partial {
 		c.partial = true
 		c.gap = true
@@ -409,13 +412,49 @@ func (c *Collector) noteTouch(now time.Time, subject, lab string, f Flow, fk flo
 		return
 	}
 	c.rollTouches(now)
-	k := touchKey{subject: subject, lab: lab, proto: f.Proto, dst: f.Dst}
+	c.addTouch(now, subject, lab, f.Proto, f.Dst, out, in)
+}
+
+// touchTopology is the topology the samples of a snapshot are named from (nothing when it has none).
+func (c *Collector) touchTopology(snapshot CounterSnapshot) Topology {
+	if len(snapshot.Touches) == 0 || c.topology == nil {
+		return Topology{}
+	}
+	return c.topology()
+}
+
+// foldTouchSamples adds the deltas of the nft forwarding to the windows of the minute. A sample whose client or lab cannot be named is dropped.
+func (c *Collector) foldTouchSamples(at time.Time, samples []TouchSample, topo Topology) {
+	if !c.touches || len(samples) == 0 {
+		return
+	}
+	c.rollTouches(at)
+	for _, s := range samples {
+		subject, lab := s.Subject, s.Lab
+		if subject == "" {
+			subject = topo.Clients[s.Client]
+		}
+		if lab == "" {
+			if net, ok := topo.lab(s.Dst); ok {
+				lab = net.Name
+			}
+		}
+		if subject == "" || lab == "" || (s.BytesOut == 0 && s.BytesIn == 0) {
+			continue
+		}
+		c.addTouch(at, subject, lab, s.Proto, s.Dst, s.BytesOut, s.BytesIn)
+	}
+}
+
+// addTouch adds bytes to the window of (client, lab, address, protocol) of the current minute.
+func (c *Collector) addTouch(now time.Time, subject, lab, proto string, dst netip.Addr, out, in uint64) {
+	k := touchKey{subject: subject, lab: lab, proto: proto, dst: dst}
 	w := c.touchBucket[k]
 	if w == nil {
 		if len(c.touchBucket) >= MaxTouchWindows {
 			return
 		}
-		w = &TouchWindow{MinuteMs: c.touchStart.UnixMilli(), Subject: subject, Lab: lab, Dst: f.Dst.String(), Proto: f.Proto, FirstMs: now.UnixMilli()}
+		w = &TouchWindow{MinuteMs: c.touchStart.UnixMilli(), Subject: subject, Lab: lab, Dst: dst.String(), Proto: proto, FirstMs: now.UnixMilli()}
 		c.touchBucket[k] = w
 	}
 	w.LastMs = now.UnixMilli()

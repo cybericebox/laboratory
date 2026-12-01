@@ -95,8 +95,8 @@ type Features struct {
 	CheckerRequired bool
 	// ActivityReports is the chart's activityReports.enabled: the cluster keeps raw activity facts and GetLabGroupActivity answers.
 	ActivityReports bool
-	// TerminalMaxLifetime is the longest console session (chart terminal.limits.maxLifetime); VPNFirewall is the chart's vpn.firewall ("nft"
-	// keeps no connection tracking, so no devices-touched events).
+	// TerminalMaxLifetime is the longest console session (chart terminal.limits.maxLifetime); VPNFirewall is the chart's vpn.firewall (both
+	// forwardings give the devices-touched events).
 	TerminalMaxLifetime time.Duration
 	VPNFirewall         string
 	// Switches is what the laboratory serves (chart vpn.enabled, inetGateway.enabled, proxy.enabled and its accesses, checks.enabled).

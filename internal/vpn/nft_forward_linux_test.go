@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cybericebox/laboratory/internal/vpn/flowacct"
 )
@@ -65,6 +66,24 @@ type fakeNFT struct {
 	scripts []string
 	// lists are the answers of List in order; the last one repeats
 	lists []string
+	// resets are the answers of Reset per touch set in order (an unknown set answers nothing); resetCalls counts the calls per set
+	resets     map[string][]string
+	resetCalls map[string]int
+}
+
+func (f *fakeNFT) Reset(_ context.Context, set string) ([]byte, error) {
+	if f.resetCalls == nil {
+		f.resetCalls = map[string]int{}
+	}
+	f.resetCalls[set]++
+	answers := f.resets[set]
+	if len(answers) == 0 {
+		return nil, nil
+	}
+	if len(answers) > 1 {
+		f.resets[set] = answers[1:]
+	}
+	return []byte(answers[0]), nil
 }
 
 func (f *fakeNFT) Apply(_ context.Context, script []byte) error {
@@ -118,7 +137,7 @@ func TestNFTPlanIsOneTransactionWithoutConntrack(t *testing.T) {
 		t.Errorf("a lab that may not start connections must not be in the stateless sets:\n%s", s)
 	}
 	// the base script marks the traffic of the open labs notrack and closes the gate by policy
-	base := nftBaseScript("wg0")
+	base := nftBaseScriptTouch("wg0", false)
 	for _, want := range []string{"notrack", "policy drop", "ct state established,related ct direction reply", "iifname \"wg0\" oifname \"wg0\" drop", "jump count_fwd", "jump count_rev"} {
 		if !strings.Contains(base, want) {
 			t.Errorf("the base ruleset lacks %q", want)
@@ -173,5 +192,119 @@ func TestDropCountsSurviveARewriteOfTheRules(t *testing.T) {
 	got, err := m.LabDropCounts(context.Background())
 	if err != nil || got["lab1"] != 14 {
 		t.Fatalf("total %v %v, want 10 before the rewrite plus 4 after", got, err)
+	}
+}
+
+func touchElem(iface, client, dst, proto string, packets, bytes uint64) string {
+	return fmt.Sprintf(`{"elem":{"val":{"concat":[%q,%q,%q,%s]},"counter":{"packets":%d,"bytes":%d}}}`, iface, client, dst, proto, packets, bytes)
+}
+
+func touchSetJSON(name string, elems ...string) string {
+	return `{"nftables":[` + nftSetJSON(name, elems...) + `]}`
+}
+
+// The touch sets are read at their own cadence, once per interval: the deltas go to the observer in the snapshot, named by the pairs the
+// manager knows, and nothing is handed over twice.
+func TestNFTObserveHandsTouchesOverOncePerInterval(t *testing.T) {
+	rule, err := forwardBinding(AccessRule{ClientName: "p1", LabName: "a", SourceCIDR: "10.8.0.5/32", DestinationCIDR: "10.9.3.0/24", LabInterface: "lab1", Action: AccessAllow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeNFT{
+		lists: []string{`{"nftables":[]}`},
+		resets: map[string][]string{
+			"touch_fwd": {touchSetJSON("touch_fwd", touchElem("lab1", "10.8.0.5", "10.9.3.7", `"udp"`, 3, 3000), touchElem("lab1", "10.8.0.5", "10.9.3.8", "6", 0, 0))},
+			"touch_rev": {touchSetJSON("touch_rev", touchElem("lab1", "10.8.0.5", "10.9.3.7", `"udp"`, 1, 500))},
+		},
+	}
+	m := &IPTablesManager{wgIface: "wg0", nft: f, bindings: map[string]ForwardRule{rule.BindingID: rule}}
+	m.UseNFTTouches(time.Hour)
+	var got [][]flowacct.TouchSample
+	observe := func(s flowacct.CounterSnapshot) error {
+		got = append(got, s.Touches)
+		return nil
+	}
+	// no pair in the answer of List, so none is expected from it
+	m.bindings = map[string]ForwardRule{}
+	if err := m.WithPairCounters(context.Background(), observe); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0]) != 1 {
+		t.Fatalf("one sample (the idle element carries nothing): %+v", got)
+	}
+	s := got[0][0]
+	if s.Iface != "lab1" || s.Client.String() != "10.8.0.5" || s.Dst.String() != "10.9.3.7" || s.Proto != "udp" || s.BytesOut != 3000 || s.BytesIn != 500 {
+		t.Fatalf("sample: %+v", s)
+	}
+	if err := m.WithPairCounters(context.Background(), observe); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || len(got[1]) != 0 || f.resetCalls["touch_fwd"] != 1 {
+		t.Fatalf("the sets are read once per interval and a delta is never handed over twice: %+v %v", got, f.resetCalls)
+	}
+	// the pod is shutting down: the next read ignores the interval
+	m.quiesced = true
+	if err := m.WithPairCounters(context.Background(), observe); err != nil || f.resetCalls["touch_fwd"] != 2 {
+		t.Fatalf("final read: %v %v", err, f.resetCalls)
+	}
+}
+
+// When a plan retires pairs, the touch sets are read after the gate closed, the facts go to BeforeRetire, and only then the elements of the
+// pairs that are no longer in the plan are deleted (and nothing else).
+func TestNFTRetireHandsTouchesOverAndDeletesOnlyOrphans(t *testing.T) {
+	f := &fakeNFT{}
+	m := &IPTablesManager{wgIface: "wg0", nft: f}
+	m.UseNFTTouches(0)
+	rule, err := forwardBinding(AccessRule{ClientName: "p1", LabName: "a", SourceCIDR: "10.8.0.5/32", DestinationCIDR: "10.9.3.0/24", LabInterface: "lab1", Action: AccessAllow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment := "cibacct:" + rule.BindingID + ":0011223344556677"
+	full := `{"nftables":[` + strings.Join([]string{
+		nftSetJSON("acct_fwd", testElem("lab1", "10.8.0.5", "10.9.3.0", comment, 0, 0)),
+		nftSetJSON("acct_rev", testElem("lab1", "10.9.3.0", "10.8.0.5", comment, 0, 0)),
+		nftSetJSON("new_fwd", testElem("lab1", "10.8.0.5", "10.9.3.0", comment, 0, 0)),
+		nftSetJSON("new_rev", testElem("lab1", "10.9.3.0", "10.8.0.5", comment, 0, 0)),
+	}, ",") + `]}`
+	f.lists = []string{`{"nftables":[]}`, full}
+	f.resets = map[string][]string{
+		"touch_fwd": {touchSetJSON("touch_fwd",
+			touchElem("lab1", "10.8.0.5", "10.9.3.7", `"udp"`, 3, 3000),
+			touchElem("lab1", "10.8.0.9", "10.9.3.7", `"tcp"`, 2, 200))},
+		"touch_rev": {touchSetJSON("touch_rev", touchElem("lab1", "10.8.0.9", "10.9.3.7", `"tcp"`, 1, 90))},
+	}
+	var retired flowacct.CounterSnapshot
+	m.BeforeRetire = func(s flowacct.CounterSnapshot) error {
+		retired = s
+		return nil
+	}
+	if _, err := m.ApplyForwardPlan(context.Background(), ForwardPlan{Allows: []ForwardRule{rule}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(retired.Touches) != 2 {
+		t.Fatalf("both keys are handed over: %+v", retired.Touches)
+	}
+	var kept, orphan flowacct.TouchSample
+	for _, s := range retired.Touches {
+		if s.Client.String() == "10.8.0.5" {
+			kept = s
+		} else {
+			orphan = s
+		}
+	}
+	if kept.Subject != "p1" || kept.Lab != "a" || kept.BytesOut != 3000 || orphan.Subject != "" || orphan.BytesOut != 200 || orphan.BytesIn != 90 {
+		t.Fatalf("naming and deltas: kept %+v orphan %+v", kept, orphan)
+	}
+	if len(f.scripts) != 2 {
+		t.Fatalf("the plan and one cleanup: %d scripts", len(f.scripts))
+	}
+	cleanup := f.scripts[1]
+	if !strings.Contains(cleanup, `delete element ip cicevpn touch_fwd { "lab1" . 10.8.0.9 . 10.9.3.7 . tcp }`) ||
+		!strings.Contains(cleanup, `delete element ip cicevpn touch_rev { "lab1" . 10.8.0.9 . 10.9.3.7 . tcp }`) ||
+		strings.Contains(cleanup, "10.8.0.5") {
+		t.Errorf("only the elements of the pair that left are deleted, from the set that holds each:\n%s", cleanup)
+	}
+	if strings.Contains(cleanup, `touch_rev { "lab1" . 10.8.0.5`) || strings.Count(cleanup, "delete element") != 2 {
+		t.Errorf("cleanup:\n%s", cleanup)
 	}
 }

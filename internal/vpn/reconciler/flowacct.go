@@ -42,8 +42,8 @@ func prepareFlowAccounting(ctx context.Context, mgr ctrl.Manager, cfg *vpn.Confi
 	reader, cached := mgr.GetAPIReader(), mgr.GetClient()
 	collector := flowacct.New(dump, func() flowacct.Topology { return buildTopology(ctx, cached, cfg.Namespace) }, bootID, flowacct.DefaultPollEvery)
 	reporter := &flowacct.Reporter{Reader: reader, Writer: cached, Namespace: cfg.Namespace, Instance: instance, Collector: collector, CounterReader: ipt, OnResume: ipt.RestoreCounterBindings, BeforeShutdown: ipt.Quiesce}
-	if activity.Enabled() && source != nil {
-		// The per-address facts need the connection tracking of the iptables forwarding.
+	if activity.Enabled() {
+		// The per-address facts come from conntrack (iptables forwarding) or from the touch sets of the nft forwarding.
 		collector.EnableTouches()
 		hub := activity.New(cached, "vpn")
 		hub.Reader = reader

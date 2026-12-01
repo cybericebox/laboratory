@@ -36,7 +36,7 @@ func (h *Handler) activityFeature() *protobuf.ActivityFeature {
 	f := h.features
 	out := &protobuf.ActivityFeature{Enabled: f.ActivityReports, MaxEvents: activity.MaxEvents, RingMinutes: int32(activity.MaxAge / time.Minute),
 		// no console, no console sessions
-		DeviceTouch: f.ActivityReports && f.VPNFirewall != "nft"}
+		DeviceTouch: f.ActivityReports}
 	if f.TerminalEnabled && f.TerminalServed {
 		out.ConsoleMaxLifetimeS = int32(f.TerminalMaxLifetime / time.Second)
 	}
