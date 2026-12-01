@@ -72,10 +72,11 @@ type Config struct {
 	VNISweepInterval time.Duration `env:"VNI_SWEEP_INTERVAL" envDefault:"5m"`
 	VNIRetireFlush   time.Duration `env:"VNI_RETIRE_FLUSH" envDefault:"2s"`
 
-	// LabWorkers, DeviceWorkers and ConnectionWorkers are how many objects of that kind are reconciled at the same time
-	// (LAB_RECONCILE_WORKERS, DEVICE_RECONCILE_WORKERS, CONNECTION_RECONCILE_WORKERS; chart operator.workers). One object is never
-	// worked on twice at once. The LabGroup controller always has one worker: its duplicate-key check depends on it.
+	// LabWorkers, GroupWorkers, DeviceWorkers and ConnectionWorkers are how many objects of that kind are reconciled at the same time
+	// (LAB_RECONCILE_WORKERS, GROUP_RECONCILE_WORKERS, DEVICE_RECONCILE_WORKERS, CONNECTION_RECONCILE_WORKERS; chart operator.workers).
+	// One object is never worked on twice at once. The routing key of a LabGroup is claimed under a lock, so groups may be reconciled in parallel.
 	LabWorkers        int `env:"LAB_RECONCILE_WORKERS" envDefault:"8"`
+	GroupWorkers      int `env:"GROUP_RECONCILE_WORKERS" envDefault:"4"`
 	DeviceWorkers     int `env:"DEVICE_RECONCILE_WORKERS" envDefault:"16"`
 	ConnectionWorkers int `env:"CONNECTION_RECONCILE_WORKERS" envDefault:"8"`
 
@@ -568,7 +569,7 @@ func validateRoom(cfg *Config) error {
 // validateThroughput checks the settings that set how much the operator does at once: the reconcile workers, the client rate limit
 // and the background digest resolutions.
 func validateThroughput(cfg *Config) error {
-	for name, v := range map[string]int{"LAB_RECONCILE_WORKERS": cfg.LabWorkers, "DEVICE_RECONCILE_WORKERS": cfg.DeviceWorkers, "CONNECTION_RECONCILE_WORKERS": cfg.ConnectionWorkers} {
+	for name, v := range map[string]int{"LAB_RECONCILE_WORKERS": cfg.LabWorkers, "GROUP_RECONCILE_WORKERS": cfg.GroupWorkers, "DEVICE_RECONCILE_WORKERS": cfg.DeviceWorkers, "CONNECTION_RECONCILE_WORKERS": cfg.ConnectionWorkers} {
 		if v < 1 || v > MaxReconcileWorkers {
 			return fmt.Errorf("%s must be between 1 and %d (got %d)", name, MaxReconcileWorkers, v)
 		}

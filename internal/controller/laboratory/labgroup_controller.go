@@ -29,6 +29,7 @@ import (
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -104,6 +105,11 @@ type LabGroupReconciler struct {
 	// rollout lets one group at a time have its VPN and gateway pods replaced because their image, command or resources
 	// differ from the configured ones (see rollout.go).
 	rollout rolloutGuard
+	// Workers is how many groups are reconciled at the same time (at least 1). One group is never worked on twice at once.
+	Workers int
+	// pubKeys makes the routing key of a group unique across the workers; pubKeyIndexed says that the field index of the keys exists.
+	pubKeys       pubKeyClaims
+	pubKeyIndexed bool
 	// SupportEmail is the contact address shown on the VPN probe page.
 	SupportEmail string
 	// LabNodeSelector is applied to VPN and gateway pod specs.
@@ -244,10 +250,14 @@ func (r *LabGroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	// Reject duplicate routing key — demux uses LabGroup.status.vpn.publicKey
 	// as the per-group identity; a collision would silently merge two groups.
-	if dup, dupErr := r.findDuplicatePubKey(ctx, pubKey, lg.Name); dupErr != nil {
+	// The key is claimed (labgroup_pubkey.go), so groups reconciled at the same time cannot both take it.
+	if dup, dupErr := r.claimPubKey(ctx, &lg, pubKey); dupErr != nil {
 		return ctrl.Result{}, dupErr
 	} else if dup != "" {
 		lg.Status.Phase = laboratoryv1alpha1.PhaseFailed
+		if lg.Status.VPN.PublicKey == pubKey { // it published the key before it lost: the demux must not route to it any more
+			lg.Status.VPN.PublicKey, lg.Status.VPN.Registered, lg.Status.VPN.Backend = "", false, ""
+		}
 		_ = r.Status().Update(ctx, &lg)
 		msg := fmt.Sprintf("VPN public key collides with LabGroup %q; refusing to register", dup)
 		r.Recorder.Event(&lg, corev1.EventTypeWarning, labstatus.ReasonPubKeyCollision, msg)
@@ -452,30 +462,6 @@ func (r *LabGroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	return later(ctrl.Result{}), nil
 }
 
-// findDuplicatePubKey returns the name of another LabGroup that already
-// publishes the same pubKey, or "" if pubKey is unique. The reconciler is
-// serialised (MaxConcurrentReconciles=1 + leader election), so the
-// list-then-write window is safe.
-func (r *LabGroupReconciler) findDuplicatePubKey(ctx context.Context, pubKey, self string) (string, error) {
-	if pubKey == "" {
-		return "", nil
-	}
-	var list laboratoryv1alpha1.LabGroupList
-	if err := r.List(ctx, &list); err != nil {
-		return "", err
-	}
-	for i := range list.Items {
-		other := &list.Items[i]
-		if other.Name == self {
-			continue
-		}
-		if other.Status.VPN.PublicKey == pubKey {
-			return other.Name, nil
-		}
-	}
-	return "", nil
-}
-
 func (r *LabGroupReconciler) vpnPort() int32 {
 	return names.WireGuardPort
 }
@@ -497,6 +483,7 @@ func (r *LabGroupReconciler) reconcileDelete(ctx context.Context, lg *laboratory
 	var existing corev1.Namespace
 	if err := r.Get(ctx, types.NamespacedName{Name: ns}, &existing); err != nil {
 		if errors.IsNotFound(err) {
+			r.releasePubKey(lg.Name)
 			controllerutil.RemoveFinalizer(lg, names.FinalizerLabGroup)
 			return ctrl.Result{}, r.Update(ctx, lg)
 		}
@@ -507,6 +494,7 @@ func (r *LabGroupReconciler) reconcileDelete(ctx context.Context, lg *laboratory
 		if r.Recorder != nil {
 			r.Recorder.Eventf(lg, corev1.EventTypeWarning, "ForeignNamespace", "namespace %s does not carry this group's label: left untouched", ns)
 		}
+		r.releasePubKey(lg.Name)
 		controllerutil.RemoveFinalizer(lg, names.FinalizerLabGroup)
 		return ctrl.Result{}, r.Update(ctx, lg)
 	}
@@ -527,6 +515,7 @@ func (r *LabGroupReconciler) reconcileDelete(ctx context.Context, lg *laboratory
 	var namespace corev1.Namespace
 	if err := r.Get(ctx, types.NamespacedName{Name: ns}, &namespace); err != nil {
 		if errors.IsNotFound(err) {
+			r.releasePubKey(lg.Name)
 			controllerutil.RemoveFinalizer(lg, names.FinalizerLabGroup)
 			return ctrl.Result{}, r.Update(ctx, lg)
 		}
@@ -1421,6 +1410,10 @@ func (r *LabGroupReconciler) deleteGroupDeployment(ctx context.Context, ns, name
 }
 
 func (r *LabGroupReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &laboratoryv1alpha1.LabGroup{}, indexLabGroupPubKey, labGroupPubKeyIndex); err != nil {
+		return err
+	}
+	r.pubKeyIndexed = true
 	// Re-reconcile LabGroup when its VPN Pod changes (ready, restart, new IP).
 	vpnPodMap := func(ctx context.Context, obj client.Object) []reconcile.Request {
 		pod, ok := obj.(*corev1.Pod)
@@ -1439,8 +1432,9 @@ func (r *LabGroupReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&laboratoryv1alpha1.LabGroup{}).
+		For(&laboratoryv1alpha1.LabGroup{}, labGroupReconcileWorthy()).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(vpnPodMap)).
+		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Workers, 1)}).
 		Complete(reconcileutil.Quiet(r))
 }
 

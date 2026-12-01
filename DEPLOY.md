@@ -711,9 +711,9 @@ prepull) and the existing `laboratory_nodeagent_vni_orphans_*`.
 
 ## Operator concurrency and API rate
 
-The operator reconciles several labs, devices and connections at the same time: `operator.workers.lab` (8), `operator.workers.device` (16) and
-`operator.workers.connection` (8), each 1 to 64. An object is never worked on by two workers at once; the LabGroup controller always has one
-worker. The device codes of one namespace are drawn one lab after another, and the pools hand out indexes one at a time per process, so a
+The operator reconciles several labs, groups, devices and connections at the same time: `operator.workers.lab` (8), `operator.workers.group` (4),
+`operator.workers.device` (16) and `operator.workers.connection` (8), each 1 to 64. An object is never worked on by two workers at once; the routing
+key of a LabGroup is claimed under a lock before it is published, so groups may be reconciled in parallel. The device codes of one namespace are drawn one lab after another, and the pools hand out indexes one at a time per process, so a
 burst of labs does not race. All workers share the API client of the operator; raise the numbers in steps and watch the API server latency
 and the operator CPU (the operator limit in `operator.resources`, 2 CPU and 512Mi by default, is a starting value: set it from the load run in AWS). The client-side rate limit of
 the operator's API client is `operator.api.qps` and `operator.api.burst` (200 and 400).

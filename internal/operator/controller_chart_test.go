@@ -106,7 +106,7 @@ func TestChartPassesReconcileWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(out)
 	}
-	for _, want := range []string{`LAB_RECONCILE_WORKERS: "8"`, `DEVICE_RECONCILE_WORKERS: "16"`, `CONNECTION_RECONCILE_WORKERS: "8"`} {
+	for _, want := range []string{`LAB_RECONCILE_WORKERS: "8"`, `GROUP_RECONCILE_WORKERS: "4"`, `DEVICE_RECONCILE_WORKERS: "16"`, `CONNECTION_RECONCILE_WORKERS: "8"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("%s missing from the operator settings", want)
 		}
