@@ -13,6 +13,9 @@ bin/*
 # Python bytecode of the CI helpers
 __pycache__/
 
+# Results of the stand checks (hack/stand/*.sh write ./out/stand-<name>-<timestamp>/; they hold measurements, and the load scripts private keys)
+/out/
+
 # Test binary, built with `go test -c`
 *.test
 
