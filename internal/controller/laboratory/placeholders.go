@@ -31,7 +31,7 @@ import (
 // The scheduler owns the pods (this file is called from its tick):
 //   - From (spec.from - lead) until spec.to a reservation is "holding" (reservationHolding): it wants ceil(unused / block) placeholders,
 //     the unused part being its amount less what it has taken (dispatched pods and the gangs admitted in the pass). Before the window
-//     the count follows that number; inside the window it only goes down (status.placeholders.desired is the memory), so a withdrawn
+//     the count follows that number (rounded up; inside the window rounded down, see wantedPlaceholders); inside the window it only goes down (status.placeholders.desired is the memory), so a withdrawn
 //     gang never makes the pods come back and flap.
 //   - A placeholder is a bare pod (the operator picks which one goes), in the release namespace, with the lab pods' scheduler, node
 //     selector and tolerations, the class laboratory-reservation (above the cluster autoscaler's expendable cutoff, below every lab
@@ -111,10 +111,16 @@ func placeholderBlock(a amount, cfg PlaceholderConfig, c *capacitySnapshot) amou
 	return amount{cpu: cpu, mem: mem}
 }
 
-// wantedPlaceholders is how many blocks cover the unused room, in both dimensions.
-func wantedPlaceholders(unused, block amount) int {
+// wantedPlaceholders is how many blocks cover the unused room, in both dimensions. Before the window the blocks are rounded up
+// (ceil(unused / block): the whole room is held). Inside the window they are rounded down: what a gang took is off the unused part,
+// and a rounded-up block that no node has room for any more would stay Pending and only make the autoscaler add a node for nothing;
+// the sub-block rest is still withheld by the simulation, abstractly.
+func wantedPlaceholders(unused, block amount, inWindow bool) int {
 	if block.cpu <= 0 || block.mem <= 0 {
 		return 0
+	}
+	if inWindow {
+		return int(max(min(unused.cpu/block.cpu, unused.mem/block.mem), 0))
 	}
 	return int(max(ceilDiv(unused.cpu, block.cpu), ceilDiv(unused.mem, block.mem)))
 }
@@ -381,7 +387,7 @@ func (s *Scheduler) syncPlaceholders(ctx context.Context, snap *clusterView, env
 		var block amount
 		if cfg.Enabled && (u.active || u.holding) && tenantPresent(snap, r.Spec.Tenant) && u.amount != (amount{}) {
 			block = placeholderBlock(u.amount, cfg, c)
-			desired = wantedPlaceholders(u.amount.sub(plan.taken[r.Name]).floorZero(), block)
+			desired = wantedPlaceholders(u.amount.sub(plan.taken[r.Name]).floorZero(), block, u.active)
 			if u.active && r.Status.Placeholders != nil {
 				desired = min(desired, int(r.Status.Placeholders.Desired))
 			}
