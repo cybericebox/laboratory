@@ -2,6 +2,7 @@ package laboratory
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/names"
@@ -274,4 +276,28 @@ func TestWantedPlaceholders(t *testing.T) {
 	if n := wantedPlaceholders(amount{}, block, false); n != 0 {
 		t.Errorf("nothing unused: %d", n)
 	}
+}
+
+// When a placeholder cannot be deleted the gang that needed its room does not go out in that tick; the next pass sends it.
+func TestFailedReleaseHoldsTheGangBack(t *testing.T) {
+	f := phFixture(t)
+	f.reservationAt("res1", -time.Minute, 4*time.Hour)
+	f.tick()
+	f.bindPlaceholders("n1")
+	failing := true
+	f.s.Client = interceptor.NewClient(f.c.(client.WithWatch), interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*corev1.Pod); ok && failing {
+				return errors.New("boom")
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	})
+	f.addLab("a", "g1", nil, "p1", "p2")
+	f.labUnder("a", "res1", "t1")
+	f.tick()
+	f.wantStates("a/p1=Q a/p2=Q")
+	failing = false
+	f.tick()
+	f.wantStates("a/p1=S a/p2=S")
 }

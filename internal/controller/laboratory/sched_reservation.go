@@ -202,7 +202,7 @@ func (r *reservationPass) take(name string, need amount) {
 // unused is what an active or holding reservation has not taken yet; nothing for one that is neither or reserves nothing.
 func (r *reservationPass) unused(name string) amount {
 	u, ok := r.usage[name]
-	if !ok || !(u.active || u.holding) {
+	if !ok || (!u.active && !u.holding) {
 		return amount{}
 	}
 	return u.amount.sub(r.pending[name]).floorZero()
