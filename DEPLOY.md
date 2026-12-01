@@ -263,13 +263,15 @@ kind: LabGroup
 metadata:
   name: team-alpha
 spec:
-  vpn: { }
+  vpn:
+    enabled: true
 ```
 
 ```bash
 kubectl apply -f labgroup-alpha.yaml
 kubectl get labgroup team-alpha
-# Wait for STATUS=Ready, VPN.REGISTERED=true
+# Wait for status.phase=Ready (the VPN pod is up), then take the namespace the operator made:
+NS=$(kubectl get labgroup team-alpha -o jsonpath='{.status.namespace}')   # lg-team-alpha-<12 hex>
 ```
 
 ### Add VPN clients
@@ -280,17 +282,23 @@ apiVersion: laboratory.cybericebox.com/v1alpha1
 kind: LabGroupClient
 metadata:
   name: alice
-  namespace: team-alpha-ns
-spec: { }
+  namespace: lg-team-alpha-<12 hex>   # the value of $NS above
+spec: {}
 ```
 
 ```bash
 kubectl apply -f lgc-alice.yaml
-# Get WireGuard config:
-kubectl -n team-alpha-ns get secret vpn-client-alice -o jsonpath='{.data.wg\.conf}' | base64 -d
+# The WireGuard config is in the status. It holds the placeholder __PRIVATE_KEY__ where the private key goes:
+# the cluster never keeps the private key, so replace the placeholder with your own (or set spec.publicKey
+# to the public key of a pair you made).
+kubectl -n "$NS" get labgroupclient alice -o jsonpath='{.status.config}'
 ```
 
 ### Create a Lab
+
+A device is a `container` (an image) or an `unmanaged-switch` (also `hub`). Every connection joins two
+endpoints: a container endpoint names an interface declared on the device; a switch endpoint names one of its ports,
+`GigabitEthernet0/1` to `GigabitEthernet0/48`. An interface or a port is used by one connection only.
 
 ```yaml
 # lab-01.yaml
@@ -298,28 +306,40 @@ apiVersion: laboratory.cybericebox.com/v1alpha1
 kind: Lab
 metadata:
   name: lab-01
-  namespace: team-alpha-ns
+  namespace: lg-team-alpha-<12 hex>   # the value of $NS above
 spec:
-  internet:
-    enabled: false
   devices:
     - name: attacker
+      type: container
       image: kalilinux/kali-rolling:latest
-      type: Device
+      securityPreset: extended
+      interfaces:
+        - name: eth0
+          addr: { type: static, ip: 10.0.0.2/24 }
     - name: target
+      type: container
       image: ubuntu:22.04
-      type: Device
+      interfaces:
+        - name: eth0
+          addr: { type: static, ip: 10.0.0.3/24 }
     - name: sw1
-      type: Switch
+      type: unmanaged-switch
   connections:
-    - endpoints: [ attacker, sw1 ]
-    - endpoints: [ target, sw1 ]
+    - endpoints:
+        - { device: attacker, interface: eth0 }
+        - { device: sw1, interface: GigabitEthernet0/1 }
+    - endpoints:
+        - { device: target, interface: eth0 }
+        - { device: sw1, interface: GigabitEthernet0/2 }
 ```
 
 ```bash
 kubectl apply -f lab-01.yaml
-kubectl -n team-alpha-ns get lab,devices,connections
+kubectl -n "$NS" get lab,devices,connections
 ```
+
+A lab reaches the VPN or the Internet through `spec.gateways` (kind `vpn` or `internet`, joined by a connection to endpoint `eth0` of the gateway) and
+a device can be denied the Internet with `internet: deny`; there is no `spec.internet` field.
 
 ---
 
