@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -68,6 +69,17 @@ type ReservationReconciler struct {
 	UsageMaxAge time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// Placeholders is the placeholder policy (the scheduler makes the pods; this reconciler marks the start of the holding, sets
+	// the PlaceholdersReady condition and deletes the pods when the reservation ends or its tenant is gone).
+	Placeholders PlaceholderConfig
+}
+
+// holdsFrom is when the reservation starts to hold its room with placeholders; the zero time when they are off.
+func (r *ReservationReconciler) holdsFrom(res *laboratoryv1alpha1.Reservation) time.Time {
+	if !r.Placeholders.Enabled {
+		return time.Time{}
+	}
+	return res.Spec.From.Add(-r.Placeholders.Lead)
 }
 
 func (r *ReservationReconciler) usageMaxAge() time.Duration {
@@ -186,10 +198,14 @@ func (r *ReservationReconciler) timeline(res *laboratoryv1alpha1.Reservation, te
 func (r *ReservationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var res laboratoryv1alpha1.Reservation
 	if err := r.Get(ctx, req.NamespacedName, &res); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			// deleted: nothing holds room for it any more (the owner reference of the pods removes them too)
+			return ctrl.Result{}, r.deletePlaceholders(ctx, req.Name)
+		}
+		return ctrl.Result{}, err
 	}
 	if res.DeletionTimestamp != nil {
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, r.deletePlaceholders(ctx, res.Name)
 	}
 	now := r.now()
 	gone, err := r.tenantGone(ctx, res.Spec.Tenant)
@@ -209,6 +225,12 @@ func (r *ReservationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, err
 	}
 	next := tl.next
+	for _, m := range []time.Time{r.holdsFrom(&res), r.holdsFrom(&res).Add(2 * r.Placeholders.Lead)} {
+		// the milestones of the placeholders: the holding starts, and the pods that still wait for a node are called late
+		if r.Placeholders.Enabled && m.After(now) && m.Before(next) {
+			next = m
+		}
+	}
 	if up.armed && up.due.After(now) && up.due.Before(next) {
 		next = up.due
 	}
@@ -226,6 +248,12 @@ func (r *ReservationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 // exceeded past its notice (confirmed on the server), then Exceeded turns False (GroupsDeleted). incomplete asks for another
 // look soon; removed: the reservation went.
 func (r *ReservationReconciler) act(ctx context.Context, res *laboratoryv1alpha1.Reservation, tl reservationTimeline, gone, patched, exceededDue bool, now time.Time) (incomplete, removed bool, err error) {
+	if tl.phase == laboratoryv1alpha1.ReservationPhaseEnded || gone {
+		// the end, or the tenant gone: nothing holds room for the reservation any more
+		if err := r.deletePlaceholders(ctx, res.Name); err != nil {
+			return false, false, err
+		}
+	}
 	switch {
 	case tl.phase == laboratoryv1alpha1.ReservationPhaseEnded:
 		// the copy whose end is committed (the patch answered with the server's object) or confirmed on the server
@@ -416,6 +444,11 @@ func (r *ReservationReconciler) writeStatus(ctx context.Context, res *laboratory
 				Message: fmt.Sprintf("the end was called off: the reservation ends at %s", end)})
 		}
 	}
+	if c := placeholdersReadyCondition(res, r.Placeholders.Enabled && tl.reason != laboratoryv1alpha1.ReservationReasonTenantGone, r.Placeholders.Lead, now); c != nil {
+		set(*c)
+	} else if meta.RemoveStatusCondition(&st.Conditions, laboratoryv1alpha1.ReservationConditionPlaceholdersReady) {
+		changed = true
+	}
 	setUsageConditions(res, up, set, func(t string) {
 		if meta.RemoveStatusCondition(&st.Conditions, t) {
 			changed = true
@@ -430,6 +463,28 @@ func (r *ReservationReconciler) writeStatus(ctx context.Context, res *laboratory
 		return false, nil
 	}
 	return true, r.Status().Patch(ctx, res, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{}))
+}
+
+// deletePlaceholders deletes every placeholder pod of the reservation (by name: it may be gone already).
+func (r *ReservationReconciler) deletePlaceholders(ctx context.Context, name string) error {
+	if r.Placeholders.Namespace == "" {
+		return nil
+	}
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(r.Placeholders.Namespace), client.MatchingLabels{names.LabelPlaceholder: name}); err != nil {
+		return err
+	}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.DeletionTimestamp != nil {
+			continue
+		}
+		uid := p.UID
+		if err := r.Delete(ctx, p, client.GracePeriodSeconds(0), client.Preconditions{UID: &uid}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 func noticeEqual(a, b *metav1.Time) bool {
