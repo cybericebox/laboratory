@@ -1,8 +1,6 @@
 package nodeagent
 
 import (
-	"sync"
-
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/nodeagent/ofclient"
 )
@@ -155,36 +153,3 @@ const (
 	macTableOverflow      = "evict"
 	macTableEvictionGroup = "metadata"
 )
-
-// portBindings remembers the VNI each OpenFlow port number is bound to in t0. The MACs learned on a port are keyed by the VNI they were
-// learned in; when the number is bound to another VNI, or is a new port that reuses a number, they must go, or the new owner would
-// receive the old lab's unicast.
-type portBindings struct {
-	mu  sync.Mutex
-	vni map[uint32]uint
-}
-
-// changed says whether binding the port to vni is a new binding (a port not seen, or bound to another VNI before): the learned MACs of
-// the port are to be flushed. It does not record the binding: call set once the flows are in.
-func (b *portBindings) changed(no uint32, vni uint) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	old, ok := b.vni[no]
-	return !ok || old != vni
-}
-
-func (b *portBindings) set(no uint32, vni uint) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.vni == nil {
-		b.vni = map[uint32]uint{}
-	}
-	b.vni[no] = vni
-}
-
-// forget drops the binding of a port number that is unbound, retired or no longer the same port.
-func (b *portBindings) forget(no uint32) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.vni, no)
-}

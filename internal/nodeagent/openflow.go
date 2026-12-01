@@ -58,9 +58,6 @@ type FlowManager struct {
 	// Clear that follows it (write side). Without it a RetireVNI could take the record out between an install's Note and its flows,
 	// leaving flows the ledger does not know.
 	vniMu sync.RWMutex
-
-	// bound is the VNI of each port number in t0, to flush the MACs learned on a port that is rebound (see portBindings).
-	bound portBindings
 }
 
 // VNILedger is the node's record of the VNIs it carries flows of. Note stores before it returns (an error means: install nothing).
@@ -188,7 +185,6 @@ func (f *FlowManager) refreshPorts() error {
 
 // purgePort removes every flow that matches on or outputs to the OpenFlow port number.
 func (f *FlowManager) purgePort(no uint32) error {
-	f.bound.forget(no)
 	if err := f.client.FlowDeleteStrict(0, 90, ofclient.BuildMatch(no, 0, false)); err != nil {
 		return fmt.Errorf("purge t0 of port %d: %w", no, err)
 	}
@@ -312,24 +308,7 @@ func (f *FlowManager) AddT0Port(portName string, vni uint) error {
 	actions = append(actions, ofclient.BuildActionsSetReg0(0)...)
 	actions = append(actions, ofclient.BuildActionsSetMetadata(uint64(vni))...)
 	actions = append(actions, ofclient.BuildActionsResubmitTable(tableDispatch)...)
-	rebound := f.bound.changed(portNo, vni)
-	if rebound {
-		// the MACs learned on this number under another VNI (or by a port that had it before) must not outlive the binding; flushed
-		// before the new flow, so the old binding cannot learn more, and after it
-		if err := f.client.FlowDeleteTableOutPort(tableMACs, portNo); err != nil {
-			return fmt.Errorf("forget the MACs of port %d: %w", portNo, err)
-		}
-	}
-	if err := f.client.FlowAdd(0, 90, match, actions); err != nil {
-		return err
-	}
-	if rebound {
-		if err := f.client.FlowDeleteTableOutPort(tableMACs, portNo); err != nil {
-			return fmt.Errorf("forget the MACs of port %d: %w", portNo, err)
-		}
-	}
-	f.bound.set(portNo, vni)
-	return nil
+	return f.client.FlowAdd(0, 90, match, actions)
 }
 
 // SetVNILearning makes the VNI a learning switch (learn true: t1 sends its frames through the learning tables) or a hub (false: they
@@ -361,7 +340,6 @@ func (f *FlowManager) DelT0Port(portName string) error {
 		return err
 	}
 	// the MACs learned on the port go with its binding: it may be bound to another VNI next
-	f.bound.forget(portNo)
 	return f.client.FlowDeleteTableOutPort(tableMACs, portNo)
 }
 
@@ -381,7 +359,6 @@ func (f *FlowManager) retirePort(name string) error {
 	if err != nil {
 		return reconcileutil.Waiting(fmt.Errorf("port retirement cannot resolve %q: %w", name, err), 0)
 	}
-	f.bound.forget(no)
 	if err := f.client.RetirePort(no); err != nil {
 		return err
 	}
