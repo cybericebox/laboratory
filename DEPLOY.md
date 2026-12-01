@@ -3314,8 +3314,12 @@ ceiling of 64 devices per lab; the chart's `limits.lab.maxDevices`, 32 by defaul
 | Network                | Default         | Usage                                                                                   |
 |------------------------|-----------------|-----------------------------------------------------------------------------------------|
 | `labBaseNetwork`       | `10.128.0.0/9`  | The one address space of the lab networks; advertised as AllowedIPs to WireGuard clients |
-| Client subnet          | `10.128.0.0/24` | /24 number 0; VPN gateway at .1, clients at .2-.254                                      |
-| Subnet of a gateway    | `10.128.N.0/24` | N >= 1: the first free number of the group's pool, for a VPN entry or an Internet exit   |
+| Client subnet          | `10.128.0.0/23` | The first block of `labBaseNetwork` (`vpn.clientPrefixLength`, 22 to 24, default 23); VPN gateway at .1, clients at 10.128.0.2-10.128.1.254 (509) |
+| Subnet of a gateway    | `10.128.N.0/24` | N >= 2 with a /23 client subnet (>= 1 for a /24, >= 4 for a /22): the first free number of the group's pool, for a VPN entry or an Internet exit |
+
+`vpn.clientPrefixLength` applies to the groups created after the change. A group keeps the client subnet it was made with (the size of its
+`vpn-clients` pool says which: 254 is a /24, 510 a /23, 1022 a /22) and the lab networks it already has: a group made as a /24 keeps client
+subnet `10.128.0.0/24` and lab-subnets numbers from 1, and a new one gets `10.128.0.0/23` and numbers from 2. Nothing is renumbered.
 
 A lab declares its gateways in `spec.gateways` (VPN entries and Internet exits); each takes its own number, and the numbers of the gateways
 of one lab are unrelated. At most `maxLabGateways` (10) gateways per lab. The pool of a group is as big as the network (32767 numbers for a
@@ -3328,7 +3332,7 @@ connected to the VPN network (directly or through switches and hubs) needs a rou
 operator adds it, the author writes nothing:
 
 - **static addresses**: the operator adds `<client subnet> via <lab VPN .1>` to the interface routes it renders (the Lab template is
-  not changed). The client subnet is /24 number 0 of `labBaseNetwork` (`10.128.0.0/24`), where the WireGuard clients live. Nothing
+  not changed). The client subnet is the first block of `labBaseNetwork` (`10.128.0.0/23` for a new group, `10.128.0.0/24` for one made before `vpn.clientPrefixLength`), where the WireGuard clients live. Nothing
   is added when the interface already has a route that covers the client subnet or already uses the VPN gateway as its default
   gateway. An existing lab gets the route (and its device pods restart) at the first reconcile after the operator upgrade.
 - **`dhcp-preset`**: the lab VPN DHCP server sends the route as a classless static route (option 121), together with the default

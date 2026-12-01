@@ -145,7 +145,7 @@ var _ = Describe("LabGroup suspension", func() {
 			if err := k8sClient.Get(ctx, types.NamespacedName{Name: "gateway", Namespace: laboratoryv1alpha1.LabGroupNamespace(name)}, &gateway); err != nil {
 				return false
 			}
-			return current.Status.Suspended && current.Status.VPN.ClientSubnet == "10.8.0.0/24" && vpn.Spec.Replicas != nil && *vpn.Spec.Replicas == 1 && gateway.Spec.Replicas != nil && *gateway.Spec.Replicas == 1
+			return current.Status.Suspended && current.Status.VPN.ClientSubnet == "10.8.0.0/23" && vpn.Spec.Replicas != nil && *vpn.Spec.Replicas == 1 && gateway.Spec.Replicas != nil && *gateway.Spec.Replicas == 1
 		}, 15*time.Second, 250*time.Millisecond).Should(BeTrue())
 		var vpn appsv1.Deployment
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "vpn", Namespace: laboratoryv1alpha1.LabGroupNamespace(name)}, &vpn)).To(Succeed())
@@ -182,7 +182,7 @@ var _ = Describe("LabGroup suspension", func() {
 			if err := k8sClient.Get(ctx, types.NamespacedName{Name: "gateway", Namespace: laboratoryv1alpha1.LabGroupNamespace(name)}, &gateway); err != nil {
 				return false
 			}
-			return gateway.Spec.Replicas != nil && *gateway.Spec.Replicas == 1 && !current.Status.VPN.Registered && !current.Status.Suspended && current.Status.VPN.ClientSubnet == "10.8.0.0/24" && current.Status.Phase == laboratoryv1alpha1.PhaseReady
+			return gateway.Spec.Replicas != nil && *gateway.Spec.Replicas == 1 && !current.Status.VPN.Registered && !current.Status.Suspended && current.Status.VPN.ClientSubnet == "10.8.0.0/23" && current.Status.Phase == laboratoryv1alpha1.PhaseReady
 		}, 15*time.Second, 250*time.Millisecond).Should(BeTrue())
 	})
 

@@ -281,6 +281,7 @@ func Run() {
 		PublicVPNEndpoint:           cfg.PublicVPNEndpoint,
 		WGDemuxMode:                 cfg.WGDemuxMode,
 		LabBaseNetwork:              cfg.LabBaseNetwork,
+		ClientPrefixLength:          cfg.VPNClientPrefixLength,
 		VPNFirewall:                 cfg.VPNFirewall,
 		ActivityReports:             cfg.ActivityReports,
 		GatewayMaxConnectionsPerLab: cfg.GatewayMaxConnectionsPerLab, GatewayNewConnectionsPerSecondPerLab: cfg.GatewayNewConnectionsPerSecondPerLab,
@@ -313,12 +314,13 @@ func Run() {
 	}
 	clusterSwitches := cfg.Switches()
 	if err = (&laboratorycontroller.LabGroupClientReconciler{
-		Client:         mgr.GetClient(),
-		Scheme:         mgr.GetScheme(),
-		Recorder:       mgr.GetEventRecorderFor("labgroupclient"),
-		Reader:         mgr.GetAPIReader(),
-		LabBaseNetwork: cfg.LabBaseNetwork,
-		Switches:       &clusterSwitches,
+		Client:             mgr.GetClient(),
+		Scheme:             mgr.GetScheme(),
+		Recorder:           mgr.GetEventRecorderFor("labgroupclient"),
+		Reader:             mgr.GetAPIReader(),
+		LabBaseNetwork:     cfg.LabBaseNetwork,
+		ClientPrefixLength: cfg.VPNClientPrefixLength,
+		Switches:           &clusterSwitches,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LabGroupClient")
 		os.Exit(1)
@@ -366,6 +368,7 @@ func Run() {
 		BaseDomain:                cfg.BaseDomain,
 		ProxySourceCIDRs:          cfg.ProxySourceCIDRs,
 		LabBaseNetwork:            cfg.LabBaseNetwork,
+		ClientPrefixLength:        cfg.VPNClientPrefixLength,
 		MaxLabGateways:            cfg.MaxLabGateways,
 		State:                     statePolicy,
 		Mirror:                    mirror,

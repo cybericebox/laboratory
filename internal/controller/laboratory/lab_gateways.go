@@ -26,17 +26,18 @@ import (
 	"github.com/cybericebox/laboratory/pkg/netutil"
 )
 
-// labSubnetPoolSize is the size of the lab-subnets pool for a lab base network: every /24 of the base but number 0, which belongs to the VPN
-// clients. The pool starts at offset 1, so its indexes are the /24 numbers.
-func labSubnetPoolSize(base string) (uint, error) {
+// labSubnetPoolSize is the size of the lab-subnets pool for a lab base network and the client prefix length of the group: every /24 of the
+// base after the VPN clients' block (the first 2^(24-prefix) /24s). The pool starts at labSubnetOffset, so its indexes are the /24 numbers.
+func labSubnetPoolSize(base string, clientPrefix int) (uint, error) {
 	count, err := netutil.SubnetCount(base, labSubnetPrefixLen)
 	if err != nil {
 		return 0, err
 	}
-	if count < 2 {
+	offset := labSubnetOffset(clientPrefix)
+	if count < offset+1 {
 		return 0, fmt.Errorf("lab base network %s has no room for a lab network", base)
 	}
-	return min(count-1, names.MaxLabNetworkIndex), nil
+	return min(count-offset, names.MaxLabNetworkIndex+1-offset), nil
 }
 
 func (r *LabReconciler) maxLabGateways() int {
@@ -211,7 +212,11 @@ func (r *LabReconciler) ensureSubnetAllocation(ctx context.Context, lab *laborat
 		if st := lab.Status.GatewayStatus(g.Name); st != nil && st.CIDR != "" {
 			continue
 		}
-		size, err := labSubnetPoolSize(r.LabBaseNetwork)
+		prefix, err := groupClientPrefix(ctx, r.Client, lab.Namespace, r.ClientPrefixLength)
+		if err != nil {
+			return updated, fmt.Errorf("read the client subnet of the group: %w", err)
+		}
+		size, err := labSubnetPoolSize(r.LabBaseNetwork, prefix)
 		if err != nil {
 			return updated, fmt.Errorf("size the lab subnet pool: %w", err)
 		}

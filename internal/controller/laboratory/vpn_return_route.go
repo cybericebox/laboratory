@@ -3,23 +3,8 @@ package laboratory
 import (
 	"net/netip"
 
-	"github.com/cybericebox/laboratory/pkg/netutil"
-
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 )
-
-// vpnClientSubnet is the subnet of the participants' WireGuard clients: /24 number 0 of the lab base network. Empty base: none
-// (the lab then gets no return route).
-func vpnClientSubnet(base string) (netip.Prefix, error) {
-	if base == "" {
-		return netip.Prefix{}, nil
-	}
-	cidr, err := netutil.SubnetForIndex(base, labSubnetPrefixLen, 0)
-	if err != nil {
-		return netip.Prefix{}, err
-	}
-	return netip.ParsePrefix(cidr)
-}
 
 // addVPNReturnRoutes gives every static interface connected to the network of a VPN gateway of the lab the route back to the
 // participants: the client subnet via that gateway (host .1 of its /24). Without it the replies of the device have no way to a client and

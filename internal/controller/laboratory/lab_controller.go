@@ -67,9 +67,11 @@ type LabReconciler struct {
 	// newWebCode draws the random code of a web host label; nil means
 	// names.NewWebCode. A field so tests can force collisions.
 	newWebCode func(n int) (string, error)
-	// LabBaseNetwork is the one address space of the lab networks (e.g. "10.128.0.0/9"): /24 number 0 is the VPN clients, every
-	// other /24 goes to a gateway of a lab, VPN or Internet, first free number.
+	// LabBaseNetwork is the one address space of the lab networks (e.g. "10.128.0.0/9"): its first block (the client subnet) is the VPN
+	// clients, every /24 after it goes to a gateway of a lab, VPN or Internet, first free number.
 	LabBaseNetwork string
+	// ClientPrefixLength is the client prefix length of a group that has no vpn-clients pool yet (0 = 23); a group that has one keeps its own.
+	ClientPrefixLength int
 	// MaxLabGateways is the most gateways one lab may have (0 = 10). The agent refuses more at creation; this is the second check.
 	MaxLabGateways int
 	// Switches is what the laboratory serves (the chart's vpn.enabled, inetGateway.enabled, proxy.enabled and its accesses, checks.enabled):
@@ -217,7 +219,7 @@ func (r *LabReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		resolvedInterfaces, validationErr = resolveLabDeviceInterfaces(&lab)
 	}
 	if validationErr == nil {
-		clients, err := vpnClientSubnet(r.LabBaseNetwork)
+		clients, err := r.groupClientSubnet(ctx, lab.Namespace)
 		if err != nil {
 			validationErr = fmt.Errorf("derive VPN client subnet: %w", err)
 		}

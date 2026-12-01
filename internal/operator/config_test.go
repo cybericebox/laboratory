@@ -303,6 +303,20 @@ func TestLoadConfigLabNetwork(t *testing.T) {
 		t.Fatal("a network too small for gateways must stop the start")
 	}
 	t.Setenv("LAB_BASE_NETWORK", "")
+	if cfg, err = LoadConfig(); err != nil || cfg.VPNClientPrefixLength != 23 {
+		t.Fatalf("the client prefix defaults to /23: %+v %v", cfg, err)
+	}
+	for _, bad := range []string{"21", "25", "0"} {
+		t.Setenv("VPN_CLIENT_PREFIX_LENGTH", bad)
+		if _, err = LoadConfig(); err == nil {
+			t.Errorf("VPN_CLIENT_PREFIX_LENGTH=%s must be refused", bad)
+		}
+	}
+	t.Setenv("VPN_CLIENT_PREFIX_LENGTH", "22")
+	if cfg, err = LoadConfig(); err != nil || cfg.VPNClientPrefixLength != 22 {
+		t.Fatalf("a /22 client subnet: %+v %v", cfg, err)
+	}
+	t.Setenv("VPN_CLIENT_PREFIX_LENGTH", "")
 	for _, bad := range []string{"0", "65", "-1"} {
 		t.Setenv("MAX_LAB_GATEWAYS", bad)
 		if _, err = LoadConfig(); err == nil {

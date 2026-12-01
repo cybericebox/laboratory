@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
+	"net/netip"
 	"reflect"
 	"strings"
 	"text/template"
@@ -32,7 +32,6 @@ import (
 	"github.com/cybericebox/laboratory/internal/switches"
 	"github.com/cybericebox/laboratory/internal/vpn"
 	poolpkg "github.com/cybericebox/laboratory/pkg/api/pool"
-	"github.com/cybericebox/laboratory/pkg/netutil"
 )
 
 // LabGroupClientReconciler reconciles a LabGroupClient object.
@@ -44,6 +43,8 @@ type LabGroupClientReconciler struct {
 	Reader client.Reader
 	// LabBaseNetwork is the whole lab address space, advertised to WireGuard clients as their AllowedIPs (e.g. "10.128.0.0/9").
 	LabBaseNetwork string
+	// ClientPrefixLength is the client prefix length of a group that has no vpn-clients pool yet (0 = 23); a group that has one keeps its own.
+	ClientPrefixLength int
 	// Switches is what the laboratory serves (nil: everything). A client needs the VPN: where it is off the object is refused here, for
 	// whatever slipped past the admission policy and the agent.
 	Switches *switches.Cluster
@@ -120,7 +121,11 @@ func (r *LabGroupClientReconciler) reconcileCreate(
 			return ctrl.Result{}, nil
 		}
 
-		allocator := &poolpkg.ForwardAllocator{Client: r.Client, Prefix: names.PoolVPNClients, Namespace: lgc.Namespace, Size: 254, InUse: r.clientIndexesInUse(lgc.Namespace)}
+		prefix, err := groupClientPrefix(ctx, r.Client, lgc.Namespace, r.ClientPrefixLength)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("read the client subnet of the group: %w", err)
+		}
+		allocator := &poolpkg.ForwardAllocator{Client: r.Client, Prefix: names.PoolVPNClients, Namespace: lgc.Namespace, Size: clientPoolSize(prefix), InUse: r.clientIndexesInUse(lgc.Namespace)}
 		idx, err := allocator.AllocateIndex(ctx)
 		if errors.Is(err, poolpkg.ErrFull) {
 			return r.poolExhausted(ctx, lgc, err), nil
@@ -128,7 +133,7 @@ func (r *LabGroupClientReconciler) reconcileCreate(
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("allocate VPN IP: %w", err)
 		}
-		assignedIP, err = r.vpnClientIP(idx)
+		assignedIP, err = r.vpnClientIP(idx, prefix)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("compute client IP: %w", err)
 		}
@@ -335,29 +340,39 @@ func renderWGConf(p wgConfParams) (string, error) {
 	return buf.String(), nil
 }
 
-// vpnClientIP computes the /32 address for pool slot idx within the first /24 of vpnBaseNet.
-// idx=0 → .1 (first client; .0 is the subnet address, VPN gateway uses .1 conventionally).
-func (r *LabGroupClientReconciler) vpnClientIP(idx uint) (string, error) {
-	s, err := netutil.SubnetForIndex(r.LabBaseNetwork, labSubnetPrefixLen, 0)
+// vpnClientIP computes the /32 address for pool slot idx within the client subnet (the first block of the lab base network) of the given
+// prefix length: the address idx+1 hosts after the subnet address (the pool never gives slot 0, so the first client is .2; .1 is the VPN gateway).
+func (r *LabGroupClientReconciler) vpnClientIP(idx uint, prefix int) (string, error) {
+	s, err := clientSubnetCIDR(r.LabBaseNetwork, prefix)
 	if err != nil {
 		return "", fmt.Errorf("derive client subnet: %w", err)
 	}
-	ip, _, _ := net.ParseCIDR(s)
-	base := ip.To4()
-	return fmt.Sprintf("%d.%d.%d.%d/32", base[0], base[1], base[2], int(base[3])+int(idx)+1), nil
+	first, err := netip.ParsePrefix(s)
+	if err != nil {
+		return "", err
+	}
+	if idx+1 >= uint(1)<<(32-prefix)-1 {
+		return "", fmt.Errorf("client slot %d is outside the /%d client subnet", idx, prefix)
+	}
+	a := first.Addr().As4()
+	n := (uint32(a[0])<<24 | uint32(a[1])<<16 | uint32(a[2])<<8 | uint32(a[3])) + uint32(idx) + 1
+	return fmt.Sprintf("%d.%d.%d.%d/32", byte(n>>24), byte(n>>16), byte(n>>8), byte(n)), nil
 }
 
-// ipToIndex extracts the pool index from a CIDR like "10.8.0.5/32".
-// Inverse of the assignment formula "10.8.0.{idx+1}/32" → returns idx = last_octet - 1.
-func ipToIndex(cidr string) (uint, error) {
-	var a, b, c, d uint
-	if n, err := fmt.Sscanf(cidr, "%d.%d.%d.%d/32", &a, &b, &c, &d); err != nil || n != 4 {
+// ipToIndex extracts the pool index from a /32 like "10.8.0.5/32": the inverse of vpnClientIP, idx = hosts after the first address of the
+// client subnet (first, the subnet address) minus one. The address may be anywhere in the base network; one below the subnet address is no index.
+func ipToIndex(cidr string, first netip.Addr) (uint, error) {
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil || !p.Addr().Is4() || p.Bits() != 32 {
 		return 0, fmt.Errorf("invalid CIDR %q", cidr)
 	}
-	if d == 0 {
-		return 0, fmt.Errorf("invalid CIDR %q: last octet is 0", cidr)
+	a, f := p.Addr().As4(), first.As4()
+	at := uint64(a[0])<<24 | uint64(a[1])<<16 | uint64(a[2])<<8 | uint64(a[3])
+	start := uint64(f[0])<<24 | uint64(f[1])<<16 | uint64(f[2])<<8 | uint64(f[3])
+	if at <= start {
+		return 0, fmt.Errorf("invalid CIDR %q: not above the client subnet address", cidr)
 	}
-	return d - 1, nil
+	return uint(at - start - 1), nil
 }
 
 func (r *LabGroupClientReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -417,6 +432,16 @@ func (r *LabGroupClientReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // of the forward-only pool: see poolpkg.ForwardAllocator).
 func (r *LabGroupClientReconciler) clientIndexesInUse(namespace string) func(context.Context) (map[uint]bool, error) {
 	return func(ctx context.Context) (map[uint]bool, error) {
+		// Only the first address of the client subnet matters here, and it is the same for every prefix length.
+		s, err := clientSubnetCIDR(r.LabBaseNetwork, maxClientPrefixLen)
+		if err != nil {
+			return nil, err
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return nil, err
+		}
+		first := p.Addr()
 		var reader client.Reader = r.Client
 		if r.Reader != nil {
 			reader = r.Reader
@@ -428,7 +453,7 @@ func (r *LabGroupClientReconciler) clientIndexesInUse(namespace string) func(con
 		used := map[uint]bool{}
 		for i := range clients.Items {
 			if ip := clients.Items[i].Status.AssignedIP; ip != "" {
-				if idx, err := ipToIndex(ip); err == nil {
+				if idx, err := ipToIndex(ip, first); err == nil {
 					used[idx] = true
 				}
 			}

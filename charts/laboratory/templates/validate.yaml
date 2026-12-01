@@ -91,6 +91,9 @@ at install time instead of shipping a broken deployment.
 {{- if or (lt (int .Values.proxy.wg.publicPort) 1) (gt (int .Values.proxy.wg.publicPort) 65535) }}
 {{- fail (printf "proxy.wg.publicPort %v is not a port (1-65535): the UDP port WireGuard clients connect to, outside the cluster" .Values.proxy.wg.publicPort) }}
 {{- end }}
+{{- if not (has (int .Values.vpn.clientPrefixLength) (list 22 23 24)) }}
+{{- fail (printf "vpn.clientPrefixLength %v is not 22, 23 or 24: the prefix length of the VPN client subnet of a group (the first block of operator.labBaseNetwork)" .Values.vpn.clientPrefixLength) }}
+{{- end }}
 {{- if not .Values.operator.baseDomain }}
 {{- fail "operator.baseDomain is required: the base domain of lab web hosts, e.g. lab.example.com" }}
 {{- end }}

@@ -40,11 +40,15 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 	}
 	c := fake.NewClientBuilder().WithScheme(s).
 		WithStatusSubresource(&laboratoryv1alpha1.Lab{}, &allocationv1alpha1.Pool{}, &laboratoryv1alpha1.LabVPN{}, &laboratoryv1alpha1.LabGateway{}).Build()
-	size, err := labSubnetPoolSize(testLabBase)
+	size, err := labSubnetPoolSize(testLabBase, defaultClientPrefixLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&LabGroupReconciler{Client: c}).ensurePool(context.Background(), "g", names.PoolLabSubnets, poolpkg.PoolTypeLabSubnets, 1, size); err != nil {
+	group := &LabGroupReconciler{Client: c}
+	if err := group.ensurePool(context.Background(), "g", names.PoolVPNClients, poolpkg.PoolTypeVPNClients, 0, clientPoolSize(defaultClientPrefixLen)); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.ensurePool(context.Background(), "g", names.PoolLabSubnets, poolpkg.PoolTypeLabSubnets, labSubnetOffset(defaultClientPrefixLen), size); err != nil {
 		t.Fatal(err)
 	}
 	return &gatewayFixture{c: c, r: &LabReconciler{Client: c, Scheme: s, LabBaseNetwork: testLabBase}}
@@ -76,15 +80,26 @@ func internetGateway(name string) laboratoryv1alpha1.GatewayTemplate {
 }
 
 func TestLabSubnetPoolSizeIsTheSizeOfTheNetwork(t *testing.T) {
-	for base, want := range map[string]uint{"10.128.0.0/9": 32767, "10.0.0.0/8": 65535, "10.128.0.0/10": 16383, "10.128.0.0/18": 63} {
-		if got, err := labSubnetPoolSize(base); err != nil || got != want {
-			t.Errorf("%s: %d, %v; want %d", base, got, err, want)
+	// A /23 client subnet takes two /24s (the pool starts at 2), a /24 one (the pool of a group made before the setting starts at 1).
+	for _, tc := range []struct {
+		base   string
+		prefix int
+		want   uint
+	}{
+		{"10.128.0.0/9", 23, 32766}, {"10.128.0.0/9", 24, 32767}, {"10.128.0.0/9", 22, 32764},
+		{"10.0.0.0/8", 23, 65534}, {"10.0.0.0/8", 24, 65535}, {"10.128.0.0/10", 23, 16382}, {"10.128.0.0/18", 23, 62},
+	} {
+		if got, err := labSubnetPoolSize(tc.base, tc.prefix); err != nil || got != tc.want {
+			t.Errorf("%s /%d: %d, %v; want %d", tc.base, tc.prefix, got, err, tc.want)
 		}
 	}
-	if _, err := labSubnetPoolSize("10.0.0.0/24"); err == nil {
+	if _, err := labSubnetPoolSize("10.0.0.0/24", 24); err == nil {
 		t.Error("a /24 has no room for a gateway network besides the clients")
 	}
-	if _, err := labSubnetPoolSize("junk"); err == nil {
+	if _, err := labSubnetPoolSize("10.0.0.0/23", 23); err == nil {
+		t.Error("a /23 base is all clients")
+	}
+	if _, err := labSubnetPoolSize("junk", 23); err == nil {
 		t.Error("garbage")
 	}
 }
@@ -107,8 +122,8 @@ func TestEveryGatewayGetsItsOwnNumber(t *testing.T) {
 		kind laboratoryv1alpha1.GatewayKind
 		n    uint
 	}{
-		"attack": {laboratoryv1alpha1.GatewayKindVPN, 1}, "out": {laboratoryv1alpha1.GatewayKindInternet, 2},
-		"user": {laboratoryv1alpha1.GatewayKindVPN, 3}, "east": {laboratoryv1alpha1.GatewayKindInternet, 4},
+		"attack": {laboratoryv1alpha1.GatewayKindVPN, 2}, "out": {laboratoryv1alpha1.GatewayKindInternet, 3},
+		"user": {laboratoryv1alpha1.GatewayKindVPN, 4}, "east": {laboratoryv1alpha1.GatewayKindInternet, 5},
 	}
 	if len(got.Status.Gateways) != len(want) {
 		t.Fatalf("gateways: %+v", got.Status.Gateways)
@@ -133,7 +148,7 @@ func TestEveryGatewayGetsItsOwnNumber(t *testing.T) {
 	if _, err := f.r.ensureSubnetAllocation(ctx, m); err != nil {
 		t.Fatal(err)
 	}
-	if g := m.Status.GatewayStatus("only"); g == nil || g.NetworkIndex != 5 {
+	if g := m.Status.GatewayStatus("only"); g == nil || g.NetworkIndex != 6 {
 		t.Fatalf("%+v", m.Status.Gateways)
 	}
 }
@@ -153,7 +168,7 @@ func TestNumbersGoPastTheOldPool(t *testing.T) {
 		}
 		if i == 25 {
 			g := l.Status.GatewayStatus("g9")
-			if g == nil || g.NetworkIndex != 260 || g.CIDR != "10.129.4.0/24" {
+			if g == nil || g.NetworkIndex != 261 || g.CIDR != "10.129.5.0/24" {
 				t.Fatalf("the 260th gateway: %+v", g)
 			}
 		}
@@ -214,14 +229,14 @@ func TestObjectsAndDHCPPoolsPerGateway(t *testing.T) {
 		t.Fatalf("objects: %d LabVPN, %d LabGateway", len(vpns.Items), len(gws.Items))
 	}
 	var first, second laboratoryv1alpha1.LabVPN
-	if err := f.c.Get(ctx, types.NamespacedName{Namespace: "g", Name: "labvpn-a.main"}, &first); err != nil || first.Spec.Device != "main" || first.Spec.LabName != "a" || first.Spec.NetworkIndex != 1 {
+	if err := f.c.Get(ctx, types.NamespacedName{Namespace: "g", Name: "labvpn-a.main"}, &first); err != nil || first.Spec.Device != "main" || first.Spec.LabName != "a" || first.Spec.NetworkIndex != 2 {
 		t.Fatalf("the first gateway: %+v %v", first.Spec, err)
 	}
-	if err := f.c.Get(ctx, types.NamespacedName{Namespace: "g", Name: "labvpn-a.attack"}, &second); err != nil || second.Spec.Device != "attack" || second.Spec.NetworkIndex != 2 {
+	if err := f.c.Get(ctx, types.NamespacedName{Namespace: "g", Name: "labvpn-a.attack"}, &second); err != nil || second.Spec.Device != "attack" || second.Spec.NetworkIndex != 3 {
 		t.Fatalf("a second gateway: %+v %v", second.Spec, err)
 	}
 	var out laboratoryv1alpha1.LabGateway
-	if err := f.c.Get(ctx, types.NamespacedName{Namespace: "g", Name: "labgw-a.out"}, &out); err != nil || out.Spec.Device != "out" || out.Spec.NetworkIndex != 3 {
+	if err := f.c.Get(ctx, types.NamespacedName{Namespace: "g", Name: "labgw-a.out"}, &out); err != nil || out.Spec.Device != "out" || out.Spec.NetworkIndex != 4 {
 		t.Fatalf("a declared Internet gateway: %+v %v", out.Spec, err)
 	}
 	for _, pool := range []string{"dhcp-a.main-0", "dhcp-a.attack-0"} {
@@ -287,7 +302,7 @@ func TestGatewayReadinessIsPerGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.AllReady || len(got.Status) != 3 || got.Status[1].CIDR == "" || got.Status[1].NetworkIndex != 2 {
+	if got.AllReady || len(got.Status) != 3 || got.Status[1].CIDR == "" || got.Status[1].NetworkIndex != 3 {
 		t.Fatalf("nothing is ready yet: %+v", got)
 	}
 	ready := func(name string) {
