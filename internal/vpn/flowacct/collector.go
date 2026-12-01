@@ -148,12 +148,14 @@ type touchKey struct {
 
 // TouchWindow is what one client exchanged with one lab address in one minute (Out: from the client, In: from the lab). Times are Unix ms.
 type TouchWindow struct {
-	MinuteMs        int64
-	Subject, Lab    string
-	Dst, Proto      string
-	BytesOut        int64
-	BytesIn         int64
-	FirstMs, LastMs int64
+	MinuteMs     int64
+	Subject, Lab string
+	Dst, Proto   string
+	BytesOut     int64
+	BytesIn      int64
+	// ConnectionsOut and ConnectionsIn: TCP connections started by the client and by the lab (the nft forwarding only; zero from conntrack).
+	ConnectionsOut, ConnectionsIn int64
+	FirstMs, LastMs               int64
 }
 
 // MaxTouchWindows bounds the finished windows kept until they are taken.
@@ -412,7 +414,7 @@ func (c *Collector) noteTouch(now time.Time, subject, lab string, f Flow, fk flo
 		return
 	}
 	c.rollTouches(now)
-	c.addTouch(now, subject, lab, f.Proto, f.Dst, out, in)
+	c.addTouch(now, subject, lab, f.Proto, f.Dst, out, in, 0, 0)
 }
 
 // touchTopology is the topology the samples of a snapshot are named from (nothing when it has none).
@@ -439,15 +441,15 @@ func (c *Collector) foldTouchSamples(at time.Time, samples []TouchSample, topo T
 				lab = net.Name
 			}
 		}
-		if subject == "" || lab == "" || (s.BytesOut == 0 && s.BytesIn == 0) {
+		if subject == "" || lab == "" || (s.BytesOut == 0 && s.BytesIn == 0 && s.ConnectionsOut == 0 && s.ConnectionsIn == 0) {
 			continue
 		}
-		c.addTouch(at, subject, lab, s.Proto, s.Dst, s.BytesOut, s.BytesIn)
+		c.addTouch(at, subject, lab, s.Proto, s.Dst, s.BytesOut, s.BytesIn, s.ConnectionsOut, s.ConnectionsIn)
 	}
 }
 
 // addTouch adds bytes to the window of (client, lab, address, protocol) of the current minute.
-func (c *Collector) addTouch(now time.Time, subject, lab, proto string, dst netip.Addr, out, in uint64) {
+func (c *Collector) addTouch(now time.Time, subject, lab, proto string, dst netip.Addr, out, in, connOut, connIn uint64) {
 	k := touchKey{subject: subject, lab: lab, proto: proto, dst: dst}
 	w := c.touchBucket[k]
 	if w == nil {
@@ -467,6 +469,8 @@ func (c *Collector) addTouch(now time.Time, subject, lab, proto string, dst neti
 	}
 	add(&w.BytesOut, out)
 	add(&w.BytesIn, in)
+	add(&w.ConnectionsOut, connOut)
+	add(&w.ConnectionsIn, connIn)
 }
 
 // rollTouches moves the finished minute's windows to the done list.

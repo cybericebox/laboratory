@@ -220,7 +220,7 @@ func activityEventProto(e laboratoryv1alpha1.ActivityEvent) *protobuf.ActivityEv
 			SessionId: e.SessionID, Device: e.Device, Client: e.Client, OpenedAtMs: e.OpenedAtMs, ClosedAtMs: e.ClosedAtMs}}
 	case laboratoryv1alpha1.ActivityTouch:
 		out.Fact = &protobuf.ActivityEvent_Touch{Touch: &protobuf.DeviceTouch{
-			Client: e.Client, DstAddress: e.DstAddr, Protocol: e.Protocol, BytesOut: e.BytesUp, BytesIn: e.BytesDown,
+			Client: e.Client, DstAddress: e.DstAddr, Protocol: e.Protocol, BytesOut: e.BytesUp, BytesIn: e.BytesDown, ConnectionsOut: e.ConnectionsOut, ConnectionsIn: e.ConnectionsIn,
 			FirstSeenMs: e.FirstSeenMs, LastSeenMs: e.LastSeenMs}}
 	case laboratoryv1alpha1.ActivityClientAddress:
 		out.Fact = &protobuf.ActivityEvent_ClientAddress{ClientAddress: &protobuf.ClientAddress{

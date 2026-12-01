@@ -52,8 +52,8 @@ func TestObserveCountersFoldsTouchSamples(t *testing.T) {
 	c := New(nil, topo, "boot-1", 5*time.Second)
 	c.EnableTouches()
 	snap := CounterSnapshot{At: t0.Add(10 * time.Second), Touches: []TouchSample{
-		{Client: clientA, Dst: labIP, Proto: "tcp", BytesOut: 100, BytesIn: 300},
-		{Client: clientA, Dst: labIP, Proto: "tcp", BytesOut: 1, BytesIn: 2},
+		{Client: clientA, Dst: labIP, Proto: "tcp", BytesOut: 100, BytesIn: 300, ConnectionsOut: 2, ConnectionsIn: 1},
+		{Client: clientA, Dst: labIP, Proto: "tcp", BytesOut: 1, BytesIn: 2, ConnectionsIn: 3},
 		{Subject: "named", Lab: "c-9", Client: clientB, Dst: netip.MustParseAddr("10.77.0.1"), Proto: "udp", BytesOut: 5},
 		{Client: netip.MustParseAddr("10.8.0.99"), Dst: labIP, Proto: "tcp", BytesOut: 7},
 	}}
@@ -66,7 +66,7 @@ func TestObserveCountersFoldsTouchSamples(t *testing.T) {
 	}
 	byLab := map[string]TouchWindow{got[0].Lab: got[0], got[1].Lab: got[1]}
 	a := byLab["c-1"]
-	if a.Subject != "p-a" || a.Dst != "10.9.1.5" || a.BytesOut != 101 || a.BytesIn != 302 || a.FirstMs != snap.At.UnixMilli() || byLab["c-9"].Subject != "named" {
+	if a.Subject != "p-a" || a.Dst != "10.9.1.5" || a.BytesOut != 101 || a.BytesIn != 302 || a.ConnectionsOut != 2 || a.ConnectionsIn != 4 || a.FirstMs != snap.At.UnixMilli() || byLab["c-9"].Subject != "named" {
 		t.Fatalf("%+v", got)
 	}
 	// without EnableTouches nothing is kept

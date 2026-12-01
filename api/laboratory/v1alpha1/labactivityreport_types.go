@@ -45,8 +45,11 @@ type ActivityEvent struct {
 	BytesUp     int64  `json:"bytesUp,omitempty"`
 	BytesDown   int64  `json:"bytesDown,omitempty"`
 	Connections int64  `json:"connections,omitempty"`
-	FirstSeenMs int64  `json:"firstSeenMs,omitempty"`
-	LastSeenMs  int64  `json:"lastSeenMs,omitempty"`
+	// ConnectionsOut and ConnectionsIn (kind touch): the TCP connections the client and the lab started towards each other (SYN without ACK).
+	ConnectionsOut int64 `json:"connectionsOut,omitempty"`
+	ConnectionsIn  int64 `json:"connectionsIn,omitempty"`
+	FirstSeenMs    int64 `json:"firstSeenMs,omitempty"`
+	LastSeenMs     int64 `json:"lastSeenMs,omitempty"`
 }
 
 // LabActivityReportSpec names the writer of a report; nothing here configures behaviour.

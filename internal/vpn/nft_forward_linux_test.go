@@ -215,6 +215,9 @@ func TestNFTObserveHandsTouchesOverOncePerInterval(t *testing.T) {
 		resets: map[string][]string{
 			"touch_fwd": {touchSetJSON("touch_fwd", touchElem("lab1", "10.8.0.5", "10.9.3.7", `"udp"`, 3, 3000), touchElem("lab1", "10.8.0.5", "10.9.3.8", "6", 0, 0))},
 			"touch_rev": {touchSetJSON("touch_rev", touchElem("lab1", "10.8.0.5", "10.9.3.7", `"udp"`, 1, 500))},
+			// connections the client started (2) and the lab started (1): counted by packets
+			"touch_syn_fwd": {touchSetJSON("touch_syn_fwd", touchElem("lab1", "10.8.0.5", "10.9.3.7", `"udp"`, 2, 120))},
+			"touch_syn_rev": {touchSetJSON("touch_syn_rev", touchElem("lab1", "10.8.0.5", "10.9.3.7", `"udp"`, 1, 60))},
 		},
 	}
 	m := &IPTablesManager{wgIface: "wg0", nft: f, bindings: map[string]ForwardRule{rule.BindingID: rule}}
@@ -233,7 +236,7 @@ func TestNFTObserveHandsTouchesOverOncePerInterval(t *testing.T) {
 		t.Fatalf("one sample (the idle element carries nothing): %+v", got)
 	}
 	s := got[0][0]
-	if s.Iface != "lab1" || s.Client.String() != "10.8.0.5" || s.Dst.String() != "10.9.3.7" || s.Proto != "udp" || s.BytesOut != 3000 || s.BytesIn != 500 {
+	if s.Iface != "lab1" || s.Client.String() != "10.8.0.5" || s.Dst.String() != "10.9.3.7" || s.Proto != "udp" || s.BytesOut != 3000 || s.BytesIn != 500 || s.ConnectionsOut != 2 || s.ConnectionsIn != 1 {
 		t.Fatalf("sample: %+v", s)
 	}
 	if err := m.WithPairCounters(context.Background(), observe); err != nil {

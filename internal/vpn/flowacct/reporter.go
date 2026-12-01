@@ -208,7 +208,7 @@ func (r *Reporter) emitTouches(ctx context.Context, now time.Time) {
 	for _, w := range r.Collector.TakeTouches(now) {
 		r.Activity.Add(r.Namespace, laboratoryv1alpha1.ActivityEvent{
 			AtMs: w.MinuteMs + int64(time.Minute/time.Millisecond), Kind: laboratoryv1alpha1.ActivityTouch, LabName: w.Lab, Client: w.Subject,
-			DstAddr: w.Dst, Protocol: w.Proto, BytesUp: w.BytesOut, BytesDown: w.BytesIn, FirstSeenMs: w.FirstMs, LastSeenMs: w.LastMs,
+			DstAddr: w.Dst, Protocol: w.Proto, BytesUp: w.BytesOut, BytesDown: w.BytesIn, ConnectionsOut: w.ConnectionsOut, ConnectionsIn: w.ConnectionsIn, FirstSeenMs: w.FirstMs, LastSeenMs: w.LastMs,
 		})
 	}
 	// A failed write keeps the ring and is tried again next minute; the hub reports it through OnError.

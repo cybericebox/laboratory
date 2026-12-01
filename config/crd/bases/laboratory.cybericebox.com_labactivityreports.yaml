@@ -90,6 +90,15 @@ spec:
                     connections:
                       format: int64
                       type: integer
+                    connectionsIn:
+                      format: int64
+                      type: integer
+                    connectionsOut:
+                      description: 'ConnectionsOut and ConnectionsIn (kind touch):
+                        the TCP connections the client and the lab started towards
+                        each other (SYN without ACK).'
+                      format: int64
+                      type: integer
                     device:
                       description: Device is the device of a console session.
                       type: string

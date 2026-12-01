@@ -95,6 +95,23 @@ func TestNetnsNFTTouchesAreCountedReadOnceAndRetired(t *testing.T) {
 	if again := read(m); len(again) != 0 {
 		t.Fatalf("a read zeroes what it returned: %+v", again)
 	}
+	// who started a TCP connection is counted per device: one connection by the client, one by the lab (the pair is not tracked)
+	tcpA := nstest.Listen(t, "a", "tcp", "0.0.0.0:7922")
+	tcpP := nstest.Listen(t, "pa", "tcp", "0.0.0.0:7923")
+	if !nstest.Reach(t, "pa", "tcp", "10.8.1.2:7922", tcpA) || !nstest.Reach(t, "a", "tcp", "10.8.0.2:7923", tcpP) {
+		t.Fatal("TCP did not establish in both directions")
+	}
+	time.Sleep(100 * time.Millisecond)
+	var tcp *flowacct.TouchSample
+	for _, s := range read(m) {
+		if s.Proto == "tcp" {
+			s := s
+			tcp = &s
+		}
+	}
+	if tcp == nil || tcp.ConnectionsOut != 1 || tcp.ConnectionsIn != 1 || tcp.BytesOut == 0 || tcp.BytesIn == 0 || tcp.Dst.String() != "10.8.1.2" {
+		t.Fatalf("one connection started by each side: %+v", tcp)
+	}
 	// a restart of the process keeps the kernel's sets: nothing that was handed over is handed over again
 	rows, err := m.ReadPairCounters(context.Background())
 	if err != nil {

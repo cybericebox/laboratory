@@ -43,15 +43,18 @@ func TestTouchPendingMergesDirections(t *testing.T) {
 	p.add(0, fwd)
 	p.add(1, rev)
 	p.add(1, rev) // a second read adds to what was not handed over yet
+	// connections started: 3 by the client, 1 by the lab, for the tcp key; counted by packets, not bytes
+	p.add(2, []nftTouchElem{{key: nftTouchKey{"lab1", "10.8.0.5", "10.9.3.7", "6"}, packets: 3, size: 180}})
+	p.add(3, []nftTouchElem{{key: nftTouchKey{"lab1", "10.8.0.5", "10.9.3.7", "6"}, packets: 1, size: 60}})
 	s := p.samples(func(iface, client string) (string, string) { return "p1", "a" })
-	if len(s) != 2 || s[0].Dst.String() != "10.9.3.4" || s[0].Proto != "udp" || s[1].Proto != "tcp" || s[1].BytesOut != 200 || s[1].BytesIn != 80 || s[1].Subject != "p1" {
+	if len(s) != 2 || s[0].Dst.String() != "10.9.3.4" || s[0].Proto != "udp" || s[1].Proto != "tcp" || s[1].BytesOut != 200 || s[1].BytesIn != 80 || s[1].Subject != "p1" || s[1].ConnectionsOut != 3 || s[1].ConnectionsIn != 1 || s[0].ConnectionsOut != 0 {
 		t.Fatalf("%+v", s)
 	}
 }
 
 func TestNFTTouchCleanupDeletesOnlyPairsThatLeft(t *testing.T) {
 	rules := []ForwardRule{{LabInterface: "lab1", ClientCIDR: "10.8.0.5/32", LabCIDR: "10.9.3.0/24"}}
-	elems := [2][]nftTouchElem{
+	elems := [4][]nftTouchElem{
 		{
 			{key: nftTouchKey{"lab1", "10.8.0.5", "10.9.3.7", "udp"}, text: "keep"},
 			{key: nftTouchKey{"lab1", "10.8.0.5", "10.9.4.7", "udp"}, text: "other-prefix"},
@@ -107,6 +110,11 @@ func TestNFTBaseScriptTouchSets(t *testing.T) {
 		"add set ip cicevpn touch_rev { type ifname . ipv4_addr . ipv4_addr . inet_proto; size 262144; flags dynamic; counter; }",
 		"add rule ip cicevpn count_fwd update @touch_fwd { oifname . ip saddr . ip daddr . meta l4proto counter }",
 		"add rule ip cicevpn count_rev update @touch_rev { iifname . ip daddr . ip saddr . meta l4proto counter }",
+		// who started the TCP connection, per device: SYN without ACK, per direction, same keys, same lifecycle
+		"add set ip cicevpn touch_syn_fwd { type ifname . ipv4_addr . ipv4_addr . inet_proto; size 262144; flags dynamic; counter; }",
+		"add set ip cicevpn touch_syn_rev { type ifname . ipv4_addr . ipv4_addr . inet_proto; size 262144; flags dynamic; counter; }",
+		"add rule ip cicevpn count_fwd tcp flags & (syn | ack) == syn update @touch_syn_fwd { oifname . ip saddr . ip daddr . meta l4proto counter }",
+		"add rule ip cicevpn count_rev tcp flags & (syn | ack) == syn update @touch_syn_rev { iifname . ip daddr . ip saddr . meta l4proto counter }",
 	} {
 		if !strings.Contains(on, want) {
 			t.Errorf("touches on lack %q", want)
@@ -119,7 +127,7 @@ func TestNFTBaseScriptTouchSets(t *testing.T) {
 	if strings.Index(on, "update @touch_fwd") > strings.Index(on, "@acct_fwd meta mark set") {
 		t.Error("the touch update must come before the accepting rule of the chain")
 	}
-	if strings.Contains(off, "update @") || !strings.Contains(off, "flush set ip cicevpn touch_fwd") {
+	if strings.Contains(off, "update @") || !strings.Contains(off, "flush set ip cicevpn touch_fwd") || !strings.Contains(off, "flush set ip cicevpn touch_syn_rev") {
 		t.Errorf("touches off: no rules, stale elements emptied:\n%s", off)
 	}
 }

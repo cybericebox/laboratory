@@ -50,6 +50,9 @@ func nftBaseScriptTouch(wgIface string, touches bool) string {
 		// only what the permission set let through reaches these chains; a full set breaks the rule, not the packet
 		fmt.Fprintf(&b, "add rule ip %s count_fwd update @touch_fwd { oifname . ip saddr . ip daddr . meta l4proto counter }\n", nftTable)
 		fmt.Fprintf(&b, "add rule ip %s count_rev update @touch_rev { iifname . ip daddr . ip saddr . meta l4proto counter }\n", nftTable)
+		// who started the TCP connection, per device: the first packets (SYN without ACK) in each direction, with the same keys
+		fmt.Fprintf(&b, "add rule ip %s count_fwd tcp flags & (syn | ack) == syn update @touch_syn_fwd { oifname . ip saddr . ip daddr . meta l4proto counter }\n", nftTable)
+		fmt.Fprintf(&b, "add rule ip %s count_rev tcp flags & (syn | ack) == syn update @touch_syn_rev { iifname . ip daddr . ip saddr . meta l4proto counter }\n", nftTable)
 	}
 	fmt.Fprintf(&b, "add rule ip %s count_fwd oifname . ip saddr . ip daddr @acct_fwd meta mark set %s accept\n", nftTable, nftAcceptMark)
 	fmt.Fprintf(&b, "add rule ip %s count_rev tcp flags & (syn | ack) == syn iifname . ip saddr . ip daddr @new_rev\n", nftTable)

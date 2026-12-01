@@ -37,6 +37,8 @@ type TouchSample struct {
 	Subject, Lab string
 	BytesOut     uint64 // from the client
 	BytesIn      uint64 // from the lab
+	// ConnectionsOut and ConnectionsIn are the TCP connections (SYN without ACK) the client and the lab started towards each other.
+	ConnectionsOut, ConnectionsIn uint64
 }
 
 type CounterReader interface {

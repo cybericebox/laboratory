@@ -30,7 +30,9 @@ import (
 // the new (client, address, protocol) is not counted; the reader logs it. Permission never depends on these sets.
 const nftTouchSetSize = 1 << 18
 
-var nftTouchSets = [2]string{"touch_fwd", "touch_rev"}
+// The sets, by index: 0 and 1 count bytes (client to lab, lab to client); 2 and 3 count the first packets of TCP connections (SYN without ACK)
+// in the same two directions with the same keys: the connections the client started and the connections the lab started, per device.
+var nftTouchSets = [4]string{"touch_fwd", "touch_rev", "touch_syn_fwd", "touch_syn_rev"}
 
 type nftElem struct {
 	Val     json.RawMessage `json:"val"`
@@ -113,9 +115,9 @@ func parseNFTTouchSet(list []byte) ([]nftTouchElem, error) {
 
 // touchPending is what was taken out of the kernel (by reset) and not yet handed to the collector: both directions of a key together.
 // It is kept across a failed hand-over, so a reset read is never lost to a failure after it.
-type touchPending map[nftTouchKey]*[2]uint64
+type touchPending map[nftTouchKey]*[4]uint64
 
-// add folds the elements of one touch set (0 = fwd, 1 = rev) into the pending bytes.
+// add folds the elements of one touch set (index of nftTouchSets) into the pending counts: bytes for 0 and 1, connections (packets) for 2 and 3.
 func (p touchPending) add(dir int, elems []nftTouchElem) {
 	for _, e := range elems {
 		if e.size == 0 && e.packets == 0 {
@@ -123,10 +125,14 @@ func (p touchPending) add(dir int, elems []nftTouchElem) {
 		}
 		acc := p[e.key]
 		if acc == nil {
-			acc = &[2]uint64{}
+			acc = &[4]uint64{}
 			p[e.key] = acc
 		}
-		acc[dir] += e.size
+		if dir < 2 {
+			acc[dir] += e.size
+		} else {
+			acc[dir] += e.packets
+		}
 	}
 }
 
@@ -137,7 +143,7 @@ func (p touchPending) samples(name func(iface, client string) (subject, lab stri
 	for k, acc := range p {
 		client, _ := netip.ParseAddr(k.client)
 		dst, _ := netip.ParseAddr(k.dst)
-		s := flowacct.TouchSample{Iface: k.iface, Client: client, Dst: dst, Proto: nftProtoName(k.proto), BytesOut: acc[0], BytesIn: acc[1]}
+		s := flowacct.TouchSample{Iface: k.iface, Client: client, Dst: dst, Proto: nftProtoName(k.proto), BytesOut: acc[0], BytesIn: acc[1], ConnectionsOut: acc[2], ConnectionsIn: acc[3]}
 		if name != nil {
 			s.Subject, s.Lab = name(k.iface, k.client)
 		}
@@ -206,7 +212,7 @@ func (w touchWanted) has(k nftTouchKey) bool {
 }
 
 // nftTouchCleanup deletes the elements of the pairs that left the plan. Call it only after their last read was handed over.
-func nftTouchCleanup(elems [2][]nftTouchElem, wanted touchWanted) string {
+func nftTouchCleanup(elems [4][]nftTouchElem, wanted touchWanted) string {
 	var b strings.Builder
 	for dir, list := range elems {
 		for _, e := range list {

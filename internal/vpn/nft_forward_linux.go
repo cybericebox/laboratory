@@ -357,7 +357,7 @@ func (m *IPTablesManager) nftRetire(ctx context.Context, wanted map[string]Forwa
 	}
 	// The per-address counters of every pair are taken now (reset on read): the gate is closed for the pairs that left, so what they sent
 	// is complete, and the elements of the pairs that are gone can be deleted once the facts are handed over.
-	var touchElems [2][]nftTouchElem
+	var touchElems [4][]nftTouchElem
 	if m.touchOn {
 		var err error
 		if touchElems, err = m.nftTouchRead(ctx); err != nil {
@@ -495,8 +495,8 @@ func (m *IPTablesManager) touchNamer() func(iface, client string) (string, strin
 }
 
 // nftTouchRead resets and reads both touch sets into the pending bytes and returns the elements it saw. A set that is full is logged.
-func (m *IPTablesManager) nftTouchRead(ctx context.Context) ([2][]nftTouchElem, error) {
-	var elems [2][]nftTouchElem
+func (m *IPTablesManager) nftTouchRead(ctx context.Context) ([4][]nftTouchElem, error) {
+	var elems [4][]nftTouchElem
 	if m.touchPending == nil {
 		m.touchPending = touchPending{}
 	}

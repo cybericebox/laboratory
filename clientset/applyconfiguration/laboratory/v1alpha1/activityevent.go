@@ -51,8 +51,11 @@ type ActivityEventApplyConfiguration struct {
 	BytesUp     *int64  `json:"bytesUp,omitempty"`
 	BytesDown   *int64  `json:"bytesDown,omitempty"`
 	Connections *int64  `json:"connections,omitempty"`
-	FirstSeenMs *int64  `json:"firstSeenMs,omitempty"`
-	LastSeenMs  *int64  `json:"lastSeenMs,omitempty"`
+	// ConnectionsOut and ConnectionsIn (kind touch): the TCP connections the client and the lab started towards each other (SYN without ACK).
+	ConnectionsOut *int64 `json:"connectionsOut,omitempty"`
+	ConnectionsIn  *int64 `json:"connectionsIn,omitempty"`
+	FirstSeenMs    *int64 `json:"firstSeenMs,omitempty"`
+	LastSeenMs     *int64 `json:"lastSeenMs,omitempty"`
 }
 
 // ActivityEventApplyConfiguration constructs a declarative configuration of the ActivityEvent type for use with
@@ -202,6 +205,22 @@ func (b *ActivityEventApplyConfiguration) WithBytesDown(value int64) *ActivityEv
 // If called multiple times, the Connections field is set to the value of the last call.
 func (b *ActivityEventApplyConfiguration) WithConnections(value int64) *ActivityEventApplyConfiguration {
 	b.Connections = &value
+	return b
+}
+
+// WithConnectionsOut sets the ConnectionsOut field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ConnectionsOut field is set to the value of the last call.
+func (b *ActivityEventApplyConfiguration) WithConnectionsOut(value int64) *ActivityEventApplyConfiguration {
+	b.ConnectionsOut = &value
+	return b
+}
+
+// WithConnectionsIn sets the ConnectionsIn field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ConnectionsIn field is set to the value of the last call.
+func (b *ActivityEventApplyConfiguration) WithConnectionsIn(value int64) *ActivityEventApplyConfiguration {
+	b.ConnectionsIn = &value
 	return b
 }
 

@@ -13712,16 +13712,20 @@ func (x *ConsoleSession) GetClosedAtMs() int64 {
 
 // DeviceTouch: what one VPN client exchanged with one lab address (the address is of a lab device, or any address of the lab's network).
 type DeviceTouch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Client        string                 `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
-	DstAddress    string                 `protobuf:"bytes,2,opt,name=dst_address,json=dstAddress,proto3" json:"dst_address,omitempty"`
-	Protocol      string                 `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	BytesOut      int64                  `protobuf:"varint,4,opt,name=bytes_out,json=bytesOut,proto3" json:"bytes_out,omitempty"` // from the client
-	BytesIn       int64                  `protobuf:"varint,5,opt,name=bytes_in,json=bytesIn,proto3" json:"bytes_in,omitempty"`    // from the lab
-	FirstSeenMs   int64                  `protobuf:"varint,6,opt,name=first_seen_ms,json=firstSeenMs,proto3" json:"first_seen_ms,omitempty"`
-	LastSeenMs    int64                  `protobuf:"varint,7,opt,name=last_seen_ms,json=lastSeenMs,proto3" json:"last_seen_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Client      string                 `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	DstAddress  string                 `protobuf:"bytes,2,opt,name=dst_address,json=dstAddress,proto3" json:"dst_address,omitempty"`
+	Protocol    string                 `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	BytesOut    int64                  `protobuf:"varint,4,opt,name=bytes_out,json=bytesOut,proto3" json:"bytes_out,omitempty"` // from the client
+	BytesIn     int64                  `protobuf:"varint,5,opt,name=bytes_in,json=bytesIn,proto3" json:"bytes_in,omitempty"`    // from the lab
+	FirstSeenMs int64                  `protobuf:"varint,6,opt,name=first_seen_ms,json=firstSeenMs,proto3" json:"first_seen_ms,omitempty"`
+	LastSeenMs  int64                  `protobuf:"varint,7,opt,name=last_seen_ms,json=lastSeenMs,proto3" json:"last_seen_ms,omitempty"`
+	// TCP connections (SYN without ACK) in the window: the ones the client started, and the ones a lab device started towards the client.
+	// Counted only with vpn.firewall nft; zero (not reported per device) with iptables.
+	ConnectionsOut int64 `protobuf:"varint,8,opt,name=connections_out,json=connectionsOut,proto3" json:"connections_out,omitempty"`
+	ConnectionsIn  int64 `protobuf:"varint,9,opt,name=connections_in,json=connectionsIn,proto3" json:"connections_in,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DeviceTouch) Reset() {
@@ -13799,6 +13803,20 @@ func (x *DeviceTouch) GetFirstSeenMs() int64 {
 func (x *DeviceTouch) GetLastSeenMs() int64 {
 	if x != nil {
 		return x.LastSeenMs
+	}
+	return 0
+}
+
+func (x *DeviceTouch) GetConnectionsOut() int64 {
+	if x != nil {
+		return x.ConnectionsOut
+	}
+	return 0
+}
+
+func (x *DeviceTouch) GetConnectionsIn() int64 {
+	if x != nil {
+		return x.ConnectionsIn
 	}
 	return 0
 }
@@ -15031,7 +15049,7 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\fopened_at_ms\x18\x04 \x01(\x03R\n" +
 	"openedAtMs\x12 \n" +
 	"\fclosed_at_ms\x18\x05 \x01(\x03R\n" +
-	"closedAtMs\"\xe0\x01\n" +
+	"closedAtMs\"\xb0\x02\n" +
 	"\vDeviceTouch\x12\x16\n" +
 	"\x06client\x18\x01 \x01(\tR\x06client\x12\x1f\n" +
 	"\vdst_address\x18\x02 \x01(\tR\n" +
@@ -15041,7 +15059,9 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\bbytes_in\x18\x05 \x01(\x03R\abytesIn\x12\"\n" +
 	"\rfirst_seen_ms\x18\x06 \x01(\x03R\vfirstSeenMs\x12 \n" +
 	"\flast_seen_ms\x18\a \x01(\x03R\n" +
-	"lastSeenMs*\xb7\x01\n" +
+	"lastSeenMs\x12'\n" +
+	"\x0fconnections_out\x18\b \x01(\x03R\x0econnectionsOut\x12%\n" +
+	"\x0econnections_in\x18\t \x01(\x03R\rconnectionsIn*\xb7\x01\n" +
 	"\tItemState\x12\x1a\n" +
 	"\x16ITEM_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ITEM_STATE_CREATED\x10\x01\x12\x15\n" +

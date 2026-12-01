@@ -44,7 +44,7 @@ type IPTablesManager struct {
 	touchEvery   time.Duration
 	touchLast    time.Time
 	touchPending touchPending
-	touchFull    [2]bool
+	touchFull    [4]bool
 	// dropBase holds the packets the block rules dropped before the last rewrite of the access rules, by lab interface (a rewrite
 	// starts the kernel counters again); with the counters now in the kernel it is the total since the process started.
 	dropBase map[string]uint64
