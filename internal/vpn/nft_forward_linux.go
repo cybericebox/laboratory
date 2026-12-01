@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -44,6 +45,8 @@ type NFTCommand interface {
 	Apply(ctx context.Context, script []byte) error
 	// List returns the JSON of the whole table, or an empty answer when the table does not exist.
 	List(ctx context.Context) ([]byte, error)
+	// Reset returns the elements of one dynamic touch set (JSON) and zeroes their counters in the same step.
+	Reset(ctx context.Context, set string) ([]byte, error)
 }
 
 type nativeNFT struct{}
@@ -57,14 +60,38 @@ func (nativeNFT) Apply(ctx context.Context, script []byte) error {
 	return nil
 }
 
+// nftListedSets are the sets List returns: the accounting sets and blocked_labs. The touch sets are left out on purpose (they can hold
+// many thousands of elements and are read by Reset); the permission sets are not read by anybody.
+var nftListedSets = []string{"blocked_labs", "acct_fwd", "acct_rev", "new_fwd", "new_rev"}
+
 func (nativeNFT) List(ctx context.Context) ([]byte, error) {
-	c := exec.CommandContext(ctx, "nft", "-j", "list", "table", "ip", nftTable)
-	b, err := c.CombinedOutput()
+	var items []json.RawMessage
+	for _, set := range nftListedSets {
+		b, err := exec.CommandContext(ctx, "nft", "-j", "list", "set", "ip", nftTable, set).CombinedOutput()
+		if err != nil {
+			if strings.Contains(string(b), "No such file or directory") {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("list VPN nft set %s: %w: %s", set, err, b)
+		}
+		var doc struct {
+			Nftables []json.RawMessage `json:"nftables"`
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return nil, fmt.Errorf("parse nft list: %w", err)
+		}
+		items = append(items, doc.Nftables...)
+	}
+	return json.Marshal(map[string]any{"nftables": items})
+}
+
+func (nativeNFT) Reset(ctx context.Context, set string) ([]byte, error) {
+	b, err := exec.CommandContext(ctx, "nft", "-j", "reset", "set", "ip", nftTable, set).CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(b), "No such file or directory") {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("list VPN nft table: %w: %s", err, b)
+		return nil, fmt.Errorf("reset VPN nft set %s: %w: %s", set, err, b)
 	}
 	return b, nil
 }
@@ -85,7 +112,7 @@ func (m *IPTablesManager) nftSetupForward() error {
 	if err := m.ipt.ClearChain("filter", "FORWARD"); err != nil {
 		return err
 	}
-	if err := m.nft.Apply(context.Background(), []byte(nftBaseScript(m.wgIface))); err != nil {
+	if err := m.nft.Apply(context.Background(), []byte(nftBaseScriptTouch(m.wgIface, m.touchOn))); err != nil {
 		return err
 	}
 	return m.ipt.AppendUnique("filter", "FORWARD", "-m", "mark", "--mark", nftAcceptMark+"/"+nftAcceptMark, "-j", "ACCEPT")
@@ -96,15 +123,6 @@ type nftState struct {
 	epochs   map[string]string
 	// elements per binding for the deletion of a retired one: set name -> keys
 	keys map[string]map[string][]string
-}
-
-type nftElem struct {
-	Val     json.RawMessage `json:"val"`
-	Comment string          `json:"comment"`
-	Counter struct {
-		Packets uint64 `json:"packets"`
-		Bytes   uint64 `json:"bytes"`
-	} `json:"counter"`
 }
 
 var nftComment = regexp.MustCompile(`^cibacct:([0-9a-f]{16}):([0-9a-f]{16})$`)
@@ -337,26 +355,49 @@ func (m *IPTablesManager) nftRetire(ctx context.Context, wanted map[string]Forwa
 			retired.Rows = append(retired.Rows, row)
 		}
 	}
-	if (len(ids) > 0 || retired.Partial) && m.BeforeRetire != nil {
-		if err := m.BeforeRetire(retired); err != nil {
+	// The per-address counters of every pair are taken now (reset on read): the gate is closed for the pairs that left, so what they sent
+	// is complete, and the elements of the pairs that are gone can be deleted once the facts are handed over.
+	var touchElems [4][]nftTouchElem
+	if m.touchOn {
+		var err error
+		if touchElems, err = m.nftTouchRead(ctx); err != nil {
+			return ApplyResult{Changed: true}, fmt.Errorf("read touch sets: %w", err)
+		}
+		retired.Touches = m.touchPending.samples(m.touchNamer())
+	}
+	if len(ids) > 0 || retired.Partial || len(retired.Touches) > 0 {
+		var err error
+		if m.BeforeRetire != nil {
+			err = m.BeforeRetire(retired)
+		}
+		// the callback has folded the touches (before anything that can fail): they are never handed over twice
+		clear(m.touchPending)
+		if err != nil {
 			return ApplyResult{Changed: true}, fmt.Errorf("capture retired traffic: %w", err)
 		}
 	}
-	if len(ids) > 0 {
-		var cleanup strings.Builder
-		for _, id := range ids {
-			for set, keys := range final.keys[id] {
-				for _, key := range keys {
-					fmt.Fprintf(&cleanup, "delete element ip %s %s { %s }\n", nftTable, set, key)
-				}
+	var cleanup strings.Builder
+	for _, id := range ids {
+		for set, keys := range final.keys[id] {
+			for _, key := range keys {
+				fmt.Fprintf(&cleanup, "delete element ip %s %s { %s }\n", nftTable, set, key)
 			}
 		}
+	}
+	if m.touchOn {
+		rules := make([]ForwardRule, 0, len(wanted))
+		for _, r := range wanted {
+			rules = append(rules, r)
+		}
+		cleanup.WriteString(nftTouchCleanup(touchElems, newTouchWanted(rules)))
+	}
+	if cleanup.Len() > 0 {
 		if err := m.nft.Apply(ctx, []byte(cleanup.String())); err != nil {
 			return ApplyResult{Changed: true}, err
 		}
-		if m.AfterRetire != nil {
-			m.AfterRetire(ids)
-		}
+	}
+	if len(ids) > 0 && m.AfterRetire != nil {
+		m.AfterRetire(ids)
 	}
 	forgot := []string{}
 	for id := range m.bindings {
@@ -431,4 +472,81 @@ func parseNFTDrops(list []byte) (map[string]uint64, error) {
 		}
 	}
 	return out, nil
+}
+
+// UseNFTTouches turns on the per-address activity counting (the DeviceTouch facts) of the nft forwarding. Call it before
+// SetupForwardPolicy, which installs the rules. every is how often the touch sets are read (zero: flowacct.DefaultTouchEvery).
+func (m *IPTablesManager) UseNFTTouches(every time.Duration) {
+	m.touchOn = true
+	m.touchEvery = every
+	m.touchPending = touchPending{}
+}
+
+// touchNamer names the client and lab of a (lab interface, client) from the pairs the manager knows; an unknown one is named by the collector.
+func (m *IPTablesManager) touchNamer() func(iface, client string) (string, string) {
+	byPair := map[string]ForwardRule{}
+	for _, r := range m.bindings {
+		byPair[r.LabInterface+"|"+strings.TrimSuffix(r.ClientCIDR, "/32")] = r
+	}
+	return func(iface, client string) (string, string) {
+		r := byPair[iface+"|"+client]
+		return r.ClientName, r.LabName
+	}
+}
+
+// nftTouchRead resets and reads both touch sets into the pending bytes and returns the elements it saw. A set that is full is logged.
+func (m *IPTablesManager) nftTouchRead(ctx context.Context) ([4][]nftTouchElem, error) {
+	var elems [4][]nftTouchElem
+	if m.touchPending == nil {
+		m.touchPending = touchPending{}
+	}
+	for dir, set := range nftTouchSets {
+		raw, err := m.nft.Reset(ctx, set)
+		if err != nil {
+			return elems, err
+		}
+		list, err := parseNFTTouchSet(raw)
+		if err != nil {
+			return elems, err
+		}
+		elems[dir] = list
+		m.touchPending.add(dir, list)
+		if full := len(list) >= nftTouchSetSize; full != m.touchFull[dir] {
+			m.touchFull[dir] = full
+			if full {
+				log.Printf("VPN nft set %s is full (%d elements): new (client, address, protocol) keys are not counted until pairs are retired", set, len(list))
+			} else {
+				log.Printf("VPN nft set %s has room again", set)
+			}
+		}
+	}
+	return elems, nil
+}
+
+// nftObserve reads the pair counters and, at the touch cadence (always once the pod is quiescing), the touch sets, and hands both to observe.
+// Called with forwardMu held. A failed touch read never fails the pair counters: the facts stay in the kernel for the next read.
+func (m *IPTablesManager) nftObserve(ctx context.Context, observe func(flowacct.CounterSnapshot) error) error {
+	st, err := m.nftRead(ctx, m.bindings)
+	if err != nil {
+		return err
+	}
+	if m.touchOn {
+		every := m.touchEvery
+		if every <= 0 {
+			every = flowacct.DefaultTouchEvery
+		}
+		if m.quiesced || m.touchLast.IsZero() || time.Since(m.touchLast) >= every {
+			if _, err := m.nftTouchRead(ctx); err != nil {
+				log.Printf("read VPN touch sets: %v", err)
+			} else {
+				m.touchLast = time.Now()
+			}
+		}
+		if len(m.touchPending) > 0 {
+			st.snapshot.Touches = m.touchPending.samples(m.touchNamer())
+		}
+	}
+	err = observe(st.snapshot)
+	clear(m.touchPending) // folded by observe before anything that can fail
+	return err
 }

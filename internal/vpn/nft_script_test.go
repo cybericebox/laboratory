@@ -67,7 +67,7 @@ func TestNFTSwitchIsPerLabForTheSameClient(t *testing.T) {
 	if !strings.Contains(s, `reply_rev { "lab2" . 10.9.2.0/24 . 10.8.0.5 }`) || !strings.Contains(s, `allow_rev { "lab1" . 10.9.1.0/24 . 10.8.0.5 }`) {
 		t.Errorf("per-lab sets:\n%s", s)
 	}
-	base := nftBaseScript("wg0")
+	base := nftBaseScriptTouch("wg0", false)
 	if !strings.Contains(base, `prerouting iifname . ip daddr @open_clients notrack`) {
 		t.Errorf("the lab-to-client notrack must be keyed by lab interface and client:\n%s", base)
 	}
@@ -84,7 +84,7 @@ func TestNFTPlanReplacesAllSetsAtOnce(t *testing.T) {
 }
 
 func TestNFTBaseScriptGate(t *testing.T) {
-	base := nftBaseScript("wg0")
+	base := nftBaseScriptTouch("wg0", false)
 	for _, want := range []string{
 		"ct state invalid drop",
 		`oifname "wg0" iifname . ip saddr . ip daddr @reply_rev ct state established,related ct direction reply jump count_rev`,
@@ -107,7 +107,7 @@ func TestNFTCountsWhatABlockedLabSendsAndNothingAcceptedIt(t *testing.T) {
 	if strings.Count(s, `add element ip cicevpn blocked_labs { "lab1" counter }`) != 1 || strings.Contains(s, `blocked_labs { "lab2"`) {
 		t.Errorf("blocked_labs holds the default labs once each:\n%s", s)
 	}
-	base := nftBaseScript("wg0")
+	base := nftBaseScriptTouch("wg0", false)
 	drop := `forward oifname "wg0" iifname @blocked_labs drop`
 	accept := "@reply_rev ct state established,related"
 	if !strings.Contains(base, drop) || strings.Index(base, drop) < strings.Index(base, accept) {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/cybericebox/laboratory/internal/activity"
+	"github.com/cybericebox/laboratory/internal/vpn/flowacct"
 	"github.com/cybericebox/laboratory/pkg/netutil"
 	"github.com/cybericebox/laboratory/pkg/vpnprobe"
 )
@@ -34,6 +36,9 @@ func InitServer(cfg *Config) (*Server, error) {
 	case "", "iptables":
 	case "nft":
 		ipt.UseNFT(nativeNFT{})
+		if activity.Enabled() {
+			ipt.UseNFTTouches(flowacct.DefaultTouchEvery)
+		}
 	default:
 		return nil, fmt.Errorf("VPN_FIREWALL %q is neither iptables nor nft", cfg.Firewall)
 	}

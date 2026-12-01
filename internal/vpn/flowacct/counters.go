@@ -3,6 +3,7 @@ package flowacct
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"time"
 )
 
@@ -18,6 +19,26 @@ type CounterSnapshot struct {
 	Rows    []PairCounters
 	At      time.Time
 	Partial bool
+	// Touches are the bytes exchanged with single lab addresses since the previous snapshot that carried any (the nft forwarding, which has
+	// no conntrack to read them from). They are deltas, not totals, already zeroed in the kernel: the collector folds them before it looks at anything else, so the sender hands
+	// them over once, whatever the callback returns.
+	Touches []TouchSample
+}
+
+// DefaultTouchEvery is how often the nft forwarding reads the per-address sets (they are bigger than the pair counters).
+const DefaultTouchEvery = 30 * time.Second
+
+// TouchSample is what one client exchanged with one lab address (and protocol) since the last sample. Subject and Lab are filled by the
+// reader when it knows the pair; otherwise the collector resolves them from its topology as it does for conntrack flows.
+type TouchSample struct {
+	Iface        string
+	Client, Dst  netip.Addr
+	Proto        string
+	Subject, Lab string
+	BytesOut     uint64 // from the client
+	BytesIn      uint64 // from the lab
+	// ConnectionsOut and ConnectionsIn are the TCP connections (SYN without ACK) the client and the lab started towards each other.
+	ConnectionsOut, ConnectionsIn uint64
 }
 
 type CounterReader interface {

@@ -164,7 +164,7 @@ profileLabels:
   enabled: false
 # Activity reports (off by default). When on, the laboratory keeps, for a short time (at most 1000 events and one hour per writer), the RAW facts
 # of what happened in a lab group: the internet egress of its labs (source and destination address, port, bytes, per minute), the console
-# sessions (when each opened and closed), and the lab addresses the VPN clients reached (bytes per minute; needs vpn.firewall iptables). The
+# sessions (when each opened and closed), and the lab addresses the VPN clients reached (bytes per minute; both vpn.firewall modes give them). The
 # management agent hands them to your own platform when it calls GetLabGroupActivity. They are data handed only to your own platform through the
 # agent API; the laboratory sends nothing anywhere by itself, aggregates nothing and stores nothing longer. When off, nothing is collected and
 # the call answers FailedPrecondition "activity reports disabled". The egress facts also need internetEgress.monitor.enabled. The VPN and gateway
@@ -357,7 +357,7 @@ vpn:
   # How the VPN pod forwards between the participants and the labs. iptables: the relation chains with connection tracking. nft: nftables sets
   # without connection tracking for the labs that may start connections towards participants (reverseConnections of a VPN gateway); the other labs, the
   # default, are tracked, because only conntrack tells a reply from a new connection (a pair is allowed in both directions at once, statelessly, in an open lab; one lookup per packet whatever the number of pairs;
-  # a revoked pair stops with its next packet; the counters of the pair's set elements are the accounting). Only the VPN pods created after the
+  # a revoked pair stops with its next packet; the counters of the pair's set elements are the accounting; the per-address activity of activityReports comes from dynamic counter sets read every 30 s). Only the VPN pods created after the
   # change use it; a pod that exists keeps its firewall.
   firewall: iptables
   # Resources of the VPN pod of a NEW LabGroup made with no size of its own (requests = limits: a Guaranteed pod): the sizing formula

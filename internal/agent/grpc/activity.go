@@ -36,7 +36,7 @@ func (h *Handler) activityFeature() *protobuf.ActivityFeature {
 	f := h.features
 	out := &protobuf.ActivityFeature{Enabled: f.ActivityReports, MaxEvents: activity.MaxEvents, RingMinutes: int32(activity.MaxAge / time.Minute),
 		// no console, no console sessions
-		DeviceTouch: f.ActivityReports && f.VPNFirewall != "nft"}
+		DeviceTouch: f.ActivityReports}
 	if f.TerminalEnabled && f.TerminalServed {
 		out.ConsoleMaxLifetimeS = int32(f.TerminalMaxLifetime / time.Second)
 	}
@@ -220,7 +220,7 @@ func activityEventProto(e laboratoryv1alpha1.ActivityEvent) *protobuf.ActivityEv
 			SessionId: e.SessionID, Device: e.Device, Client: e.Client, OpenedAtMs: e.OpenedAtMs, ClosedAtMs: e.ClosedAtMs}}
 	case laboratoryv1alpha1.ActivityTouch:
 		out.Fact = &protobuf.ActivityEvent_Touch{Touch: &protobuf.DeviceTouch{
-			Client: e.Client, DstAddress: e.DstAddr, Protocol: e.Protocol, BytesOut: e.BytesUp, BytesIn: e.BytesDown,
+			Client: e.Client, DstAddress: e.DstAddr, Protocol: e.Protocol, BytesOut: e.BytesUp, BytesIn: e.BytesDown, ConnectionsOut: e.ConnectionsOut, ConnectionsIn: e.ConnectionsIn,
 			FirstSeenMs: e.FirstSeenMs, LastSeenMs: e.LastSeenMs}}
 	case laboratoryv1alpha1.ActivityClientAddress:
 		out.Fact = &protobuf.ActivityEvent_ClientAddress{ClientAddress: &protobuf.ClientAddress{

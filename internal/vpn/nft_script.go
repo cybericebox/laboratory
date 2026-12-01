@@ -19,13 +19,15 @@ var accountingSets = []struct{ name, direction, kind string }{
 	{"acct_fwd", "F", "T"}, {"acct_rev", "R", "T"}, {"new_fwd", "F", "N"}, {"new_rev", "R", "N"},
 }
 
-// nftBaseScript installs the table closed: the permission sets are emptied (the accounting sets survive). Permission to forward from a
+// nftBaseScriptTouch installs the table closed: the permission sets are emptied (the accounting sets survive). Permission to forward from a
 // lab to a client is in one of two sets, by the switch of the lab:
 //
 //	allow_rev   the lab may start connections towards the client: forwarded as it is, untracked (the lab's traffic is in the notrack sets)
 //	reply_rev   the lab may not: forwarded only when conntrack says it is an established or related packet in the REPLY direction, that
 //	            is a reply to a connection the client started. The traffic of such a lab is therefore tracked, in both directions.
-func nftBaseScript(wgIface string) string {
+//
+// touches switches the per-address activity counting (nft_touch.go) on or off.
+func nftBaseScriptTouch(wgIface string, touches bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "add table ip %s\n", nftTable)
 	for _, set := range []string{"allow_fwd", "allow_rev", "reply_rev"} {
@@ -34,6 +36,7 @@ func nftBaseScript(wgIface string) string {
 	for _, s := range accountingSets {
 		fmt.Fprintf(&b, "add set ip %s %s { type ifname . ipv4_addr . ipv4_addr; flags interval; counter; }\n", nftTable, s.name)
 	}
+	b.WriteString(nftTouchDeclarations(touches))
 	// notrack: the lab prefixes and the (lab interface, client) pairs of the labs that may start connections. Every other pair is tracked.
 	fmt.Fprintf(&b, "add set ip %s labnets { type ipv4_addr; flags interval; }\nflush set ip %s labnets\n", nftTable, nftTable)
 	fmt.Fprintf(&b, "add set ip %s open_clients { type ifname . ipv4_addr; }\nflush set ip %s open_clients\n", nftTable, nftTable)
@@ -43,6 +46,14 @@ func nftBaseScript(wgIface string) string {
 		fmt.Fprintf(&b, "add chain ip %s %s\nflush chain ip %s %s\n", nftTable, chain, nftTable, chain)
 	}
 	fmt.Fprintf(&b, "add rule ip %s count_fwd tcp flags & (syn | ack) == syn oifname . ip saddr . ip daddr @new_fwd\n", nftTable)
+	if touches {
+		// only what the permission set let through reaches these chains; a full set breaks the rule, not the packet
+		fmt.Fprintf(&b, "add rule ip %s count_fwd update @touch_fwd { oifname . ip saddr . ip daddr . meta l4proto counter }\n", nftTable)
+		fmt.Fprintf(&b, "add rule ip %s count_rev update @touch_rev { iifname . ip daddr . ip saddr . meta l4proto counter }\n", nftTable)
+		// who started the TCP connection, per device: the first packets (SYN without ACK) in each direction, with the same keys
+		fmt.Fprintf(&b, "add rule ip %s count_fwd tcp flags & (syn | ack) == syn update @touch_syn_fwd { oifname . ip saddr . ip daddr . meta l4proto counter }\n", nftTable)
+		fmt.Fprintf(&b, "add rule ip %s count_rev tcp flags & (syn | ack) == syn update @touch_syn_rev { iifname . ip daddr . ip saddr . meta l4proto counter }\n", nftTable)
+	}
 	fmt.Fprintf(&b, "add rule ip %s count_fwd oifname . ip saddr . ip daddr @acct_fwd meta mark set %s accept\n", nftTable, nftAcceptMark)
 	fmt.Fprintf(&b, "add rule ip %s count_rev tcp flags & (syn | ack) == syn iifname . ip saddr . ip daddr @new_rev\n", nftTable)
 	fmt.Fprintf(&b, "add rule ip %s count_rev iifname . ip saddr . ip daddr @acct_rev meta mark set %s accept\n", nftTable, nftAcceptMark)

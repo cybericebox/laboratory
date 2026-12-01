@@ -46,6 +46,36 @@ func findRow(t *testing.T, r Report, subject string, _ uint16) Touch {
 	return Touch{}
 }
 
+// The nft forwarding hands per-address deltas in the counter snapshot: they land in the windows of the minute, are named from the topology
+// when the reader could not name them, and a client that is unknown is dropped.
+func TestObserveCountersFoldsTouchSamples(t *testing.T) {
+	c := New(nil, topo, "boot-1", 5*time.Second)
+	c.EnableTouches()
+	snap := CounterSnapshot{At: t0.Add(10 * time.Second), Touches: []TouchSample{
+		{Client: clientA, Dst: labIP, Proto: "tcp", BytesOut: 100, BytesIn: 300, ConnectionsOut: 2, ConnectionsIn: 1},
+		{Client: clientA, Dst: labIP, Proto: "tcp", BytesOut: 1, BytesIn: 2, ConnectionsIn: 3},
+		{Subject: "named", Lab: "c-9", Client: clientB, Dst: netip.MustParseAddr("10.77.0.1"), Proto: "udp", BytesOut: 5},
+		{Client: netip.MustParseAddr("10.8.0.99"), Dst: labIP, Proto: "tcp", BytesOut: 7},
+	}}
+	if err := c.ObserveCounters(snap); err != nil {
+		t.Fatal(err)
+	}
+	got := c.TakeTouches(t0.Add(3 * time.Minute))
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	byLab := map[string]TouchWindow{got[0].Lab: got[0], got[1].Lab: got[1]}
+	a := byLab["c-1"]
+	if a.Subject != "p-a" || a.Dst != "10.9.1.5" || a.BytesOut != 101 || a.BytesIn != 302 || a.ConnectionsOut != 2 || a.ConnectionsIn != 4 || a.FirstMs != snap.At.UnixMilli() || byLab["c-9"].Subject != "named" {
+		t.Fatalf("%+v", got)
+	}
+	// without EnableTouches nothing is kept
+	off := New(nil, topo, "boot-1", 5*time.Second)
+	if err := off.ObserveCounters(snap); err != nil || len(off.TakeTouches(t0.Add(3*time.Minute))) != 0 {
+		t.Fatal("touches off must keep nothing")
+	}
+}
+
 func TestMetadataOnlyEnrichesPermittedClientOrigin(t *testing.T) {
 	src := &fakeSource{flows: []Flow{flow(1, clientA, labIP, 80), flow(2, labIP, clientA, 80), flow(3, netip.MustParseAddr("203.0.113.1"), clientA, 51820)}}
 	c := newCollector(src)

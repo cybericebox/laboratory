@@ -134,11 +134,7 @@ func (m *IPTablesManager) WithPairCounters(ctx context.Context, observe func(flo
 	m.forwardMu.Lock()
 	defer m.forwardMu.Unlock()
 	if m.nftOn() {
-		st, err := m.nftRead(ctx, m.bindings)
-		if err != nil {
-			return err
-		}
-		return observe(st.snapshot)
+		return m.nftObserve(ctx, observe)
 	}
 	saved, err := m.commands.Save(ctx)
 	if err != nil {
