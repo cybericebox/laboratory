@@ -16,7 +16,7 @@ ARG DISTROLESS=gcr.io/distroless/static:nonroot@sha256:e2e927ec666bae08560abb3c5
 
 # The Go stage always runs on the build host and cross-compiles, so multi-arch builds
 # do not go through QEMU.
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /workspace
