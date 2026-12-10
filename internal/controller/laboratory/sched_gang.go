@@ -172,6 +172,10 @@ type reservationUsage struct {
 	tenant       string
 	active       bool
 	groups       int32
+	// holding: the window opens within the placeholder lead (see reservationHolding); active is false then, but the room is kept.
+	holding bool
+	// held is the room the bound placeholders of the reservation hold, by node.
+	held map[string]amount
 }
 
 // share is the satisfied share of a reservation, used/amount, for memory and CPU. A reservation that reserves nothing of a

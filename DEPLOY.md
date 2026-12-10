@@ -864,6 +864,58 @@ mirror pods count in neither.
 |---|---|---|
 | `budget.cpu` / `budget.memory` | `""` | room for labs the autoscaled nodes (label `cybericebox.com/node-group`) may give at most; both or neither; empty: no budget |
 | `nodeTimeoutSeconds` | `900` | the gang commit: every sent pod of a group must have a node this long after the group's last dispatch |
+| `placeholders.enabled` | `false` | hold the room of a Reservation with placeholder pods (below) |
+| `placeholders.lead` | `10m` | how long before `spec.from` a reservation starts to hold its room: set it to the measured time a new lab node needs to join the cluster (`hack/stand` node join timing) plus a margin |
+| `placeholders.block.memory` | `256Mi` | the memory of one placeholder; its CPU follows the cpu:memory ratio of the reservation |
+| `placeholders.image.repository` / `tag` | `registry.k8s.io/pause` / `3.10` | the pause image the lab nodes pull directly (an exact tag); its registry is added to `registry.allowedRegistries` |
+
+### Reservation placeholders
+
+A Reservation says what a tenant will need; placeholders make it physically real, so that a node autoscaler adds the nodes **before** the
+window opens. The laboratory stays autoscaler- and cloud-agnostic: a placeholder is a plain pod, and on a cluster without an autoscaler
+it simply holds room that exists. (A cluster-autoscaler ProvisioningRequest was rejected: it works with that autoscaler only, a pod
+template times a count does not fit real lab pods, and the booking expires.)
+
+- **When.** From `spec.from - placeholders.lead` the reservation is *holding*: the other gangs stay off its room (as they do during the
+  window). Nothing is admitted and nothing is evicted before `from` (the admission gate and the shortfall stay on the active window).
+- **Pods.** Bare pods named `ph-<reservation>-<random>` in the release namespace, label `laboratory.cybericebox.com/placeholder=<reservation>`
+  and no lab label, owned by the Reservation (garbage collected with it), the lab scheduler (`laboratory-binpack`), the lab node selector and
+  tolerations, class `laboratory-reservation`, `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`, `terminationGracePeriodSeconds: 0`,
+  requests = limits of one block (Guaranteed), no service account token, non-root, read-only root file system, all capabilities dropped,
+  seccomp RuntimeDefault. The image is pulled directly (not through the image cache: the registry gate serves the pods of lab and group
+  namespaces only); set `placeholders.image` to the sandbox image of your nodes and nothing is pulled.
+- **Count.** Before the window `ceil(unused / block)`, inside it `floor(unused / block)`, never more than the count of the moment
+  before (`status.placeholders.desired` is the memory): a withdrawn gang gives its room back to the reservation but no placeholder comes back,
+  so nothing flaps. `unused` is the amount less what the reservation has taken (dispatched pods, gangs admitted now).
+- **Pod slots.** A node runs at most `allocatable.pods` pods (kubelet `max-pods`: 110 by default, 512 on infra nodes), the platform's and the lab
+  pods among them. The operator never makes a block smaller than the largest lab node's memory divided by half of the free slots (slots
+  less the most pods any lab node runs besides placeholders), so a full node of placeholders never runs out of pod slots before it
+  runs out of memory, and half of the free slots are left for the lab pods that replace blocks. With 512 slots, 20 pods and a 64Gi node the 256Mi block
+  becomes 267Mi; with 110 slots it becomes about 1.4Gi. The autoscaler is never asked for a node only to get pod slots.
+- **Room accounting.** A placeholder is no foreign load: `nodecap.FreeForLabs` (the scheduler and the agent alike) does not take it off the node.
+  The room it holds belongs to its reservation: the withheld room of a reservation comes from its bound placeholders on their real nodes
+  first, the rest is withheld abstractly on the emptiest nodes as before; what placeholders hold beyond the unused part is nobody's.
+  Other gangs and the remainders of admitted gangs never place on room that another reservation's placeholders hold.
+- **Release before dispatch.** In the tick that sends a gang of the reservation the scheduler deletes the reservation's placeholders on the nodes
+  the simulation placed the gang on (enough blocks to cover what the gang needs beyond the room that is physically free there) and the
+  reservation's pending placeholders, then writes the dispatch. The pods are deleted with a grace period of 0, so the objects are gone from the
+  API (and the kube-scheduler's cache) when the delete returns; the pods of the gang are created later by the device reconciler, from the status this tick writes.
+  Same tick, not one tick later: a one-tick wait would only add 2 s without making it safer. If a delete fails the gang is not sent in that tick.
+  While a pod of the reservation is sent and not on a node yet no placeholder is made for it (it could take the room the pod waits for).
+- **End.** The reservation controller deletes every placeholder of the reservation when it ends, when its tenant is gone and when it is
+  deleted (the scheduler also deletes those of a reservation that no longer exists and, with the switch off, all of them).
+- **Status.** `status.placeholders` (`desired`, `bound`, `pending`) and the condition `PlaceholdersReady`: True when none is pending,
+  False/`PlaceholdersStarting` while some wait for a node, False/`PlaceholdersPending` when some stay Pending longer than twice the lead (the
+  autoscaler reached its limit or adds no node). Metric `laboratory_reservation_placeholders{state=desired|bound|pending}`.
+- **Needs** `scheduler.enabled`, `scheduler.resourceCheck` and `priorityClasses.create`; the chart refuses the switch without them.
+  `lead` is a duration of 1s to 24h and `block.memory` a quantity of at least 1Mi.
+
+**To verify on a stand** (the kube-scheduler and the autoscaler cannot be tested without a cluster): (1) the autoscaler adds the nodes
+for the pending placeholders within the lead and counts `laboratory-reservation` pods (priority 10 > the cutoff); (2) the kube-scheduler
+binds placeholders to the lab nodes like lab pods (selector, tolerations, `node-agent-ready`, the startup taint) and the pause image
+starts there; (3) a gang's pods bind right after the release, also with pending placeholders of other reservations around; (4) the
+time from the delete to the free room in the kube-scheduler's cache, under load; (5) scale-down after the window: placeholders gone, the nodes
+leave after `scale-down-unneeded-time`; (6) no `Too many pods` with a full node of blocks; (7) the node join time, to set `lead`.
 
 **Smoke test (AWS, desired 0 → 1 → 0).**
 
@@ -3301,10 +3353,15 @@ system for a lab:
 | operator, agent, L7 proxy, wg-demux, registry | `laboratory-platform` | 1000000 |
 | VPN and gateway of a group | `laboratory-group` | 10000 |
 | device | `laboratory-device`, `preemptionPolicy: Never` | 100 |
+| reservation placeholder (only with `capacity.placeholders.enabled`) | `laboratory-reservation`, `preemptionPolicy: Never` | 10 |
 
-A VPN or a gateway may evict a device, never the other way round: a device never evicts anything. The operator sets the group and device
-classes on the pods it creates (env `PRIORITY_CLASS_GROUP`, `PRIORITY_CLASS_DEVICE`, from the same values), and its admission policy lets it
-create a pod only with one of these two. The chart refuses values that do not satisfy device < group < platform. `priorityClasses.create=false`
+A VPN or a gateway may evict a device or a placeholder, never the other way round: a device never evicts anything, and a placeholder is
+removed by the operator, never by preemption of a device. The operator sets the group and device
+classes on the pods it creates (env `PRIORITY_CLASS_GROUP`, `PRIORITY_CLASS_DEVICE`, from the same values; `PRIORITY_CLASS_RESERVATION` with the
+placeholders on), and its admission policy lets it
+create a pod only with one of these (the reservation class only with the placeholders on). The chart refuses values that do not satisfy
+reservation < device < group < platform, and a reservation value of -10 or below: the cluster autoscaler ignores such pods
+(`--expendable-pods-priority-cutoff`, -10 by default), so it would never add a node for a placeholder. `priorityClasses.create=false`
 leaves the creation to you (the same names must exist). Group pods that were made before the classes existed keep running without one until
 they are recreated: the operator does not roll them for this.
 

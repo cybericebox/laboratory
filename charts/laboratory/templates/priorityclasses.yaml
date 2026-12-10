@@ -30,4 +30,17 @@ value: {{ .Values.priorityClasses.device.value }}
 globalDefault: false
 preemptionPolicy: Never
 description: "Device pods of a lab: the lowest, and they never evict anything."
+{{- if .Values.capacity.placeholders.enabled }}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ include "laboratory.priorityClass.reservation" . }}
+  labels:
+    {{- include "laboratory.labels" . | nindent 4 }}
+value: {{ .Values.priorityClasses.reservation.value }}
+globalDefault: false
+preemptionPolicy: Never
+description: "Placeholder pods that hold the room of a reservation: below every lab pod, above the cluster autoscaler's expendable cutoff."
+{{- end }}
 {{- end }}

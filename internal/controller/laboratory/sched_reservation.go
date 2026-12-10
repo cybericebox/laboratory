@@ -50,6 +50,14 @@ func reservationProblem(r *laboratoryv1alpha1.Reservation) string {
 	return ""
 }
 
+// reservationHolding says the reservation holds its room now: it is active, or its window opens within lead (the placeholders
+// are being put on nodes, so a node autoscaler has the time to add them). Nothing is admitted before the window opens and nothing
+// is evicted for it (shortfall and the admission gate stay on active); holding only keeps the others off the room. lead <= 0: the
+// same as active.
+func reservationHolding(r *laboratoryv1alpha1.Reservation, now time.Time, lead time.Duration) bool {
+	return r.DeletionTimestamp == nil && r.Status.Phase != laboratoryv1alpha1.ReservationPhaseEnded && !now.Before(r.Spec.From.Add(-max(lead, 0))) && now.Before(r.Spec.To.Time)
+}
+
 // reservationActive says the window of the reservation is open: from <= now < to, it is not being deleted and it has not
 // ended early (status.phase Ended inside the window: its tenant is gone).
 func reservationActive(r *laboratoryv1alpha1.Reservation, now time.Time) bool {
@@ -144,8 +152,11 @@ type reservationPass struct {
 	// pending is what each reservation has taken in the pass: its dispatched pods, the remainders held for its admitted gangs
 	// and the gangs admitted now.
 	pending map[string]amount
-	// withheld is the room kept for the unused part of each active reservation, by node; the others never place on it.
+	// withheld is the room kept for the unused part of each active or holding reservation, by node; the others never place on it.
 	withheld map[string]map[string]amount
+	// strays is the room the placeholders of a reservation hold beyond what the reservation still needs (rounding, a window that
+	// ended, a reservation made smaller), by node: it belongs to nobody until the placeholders are gone, so nobody places on it.
+	strays map[string]amount
 	// shortfall is what of the unused part of a reservation found no room on the nodes.
 	shortfall map[string]amount
 	// order is, for each reservation, the nodes in the order its room was withheld on them (the emptiest first).
@@ -154,7 +165,7 @@ type reservationPass struct {
 
 func newReservationPass(usage map[string]reservationUsage) *reservationPass {
 	r := &reservationPass{usage: usage, pending: map[string]amount{}, withheld: map[string]map[string]amount{}, shortfall: map[string]amount{},
-		order: map[string][]string{}}
+		order: map[string][]string{}, strays: map[string]amount{}}
 	for name, u := range usage {
 		r.pending[name] = u.used
 	}
@@ -188,10 +199,10 @@ func (r *reservationPass) take(name string, need amount) {
 	}
 }
 
-// unused is what an active reservation has not taken yet; nothing for one that is not active or reserves nothing.
+// unused is what an active or holding reservation has not taken yet; nothing for one that is neither or reserves nothing.
 func (r *reservationPass) unused(name string) amount {
 	u, ok := r.usage[name]
-	if !ok || !u.active {
+	if !ok || (!u.active && !u.holding) {
 		return amount{}
 	}
 	return u.amount.sub(r.pending[name]).floorZero()
@@ -220,8 +231,49 @@ func (r *reservationPass) withhold(rooms []nodeRoom, order []string) {
 	names = append(names, rest...)
 
 	left := append([]nodeRoom(nil), rooms...)
+	// The room the placeholders of a reservation hold on the nodes is its own first: they are on those nodes whatever the
+	// simulation would choose. What it still needs comes from them (the node with the most of them first), the rest of them
+	// are strays; only then the rest of what it needs is placed abstractly, as before.
+	rest0 := map[string]amount{}
 	for _, name := range names {
 		rem := r.unused(name)
+		held := r.usage[name].held
+		var hn []string
+		for n := range held {
+			hn = append(hn, n)
+		}
+		sort.Slice(hn, func(a, b int) bool {
+			if held[hn[a]].mem != held[hn[b]].mem {
+				return held[hn[a]].mem > held[hn[b]].mem
+			}
+			return hn[a] < hn[b]
+		})
+		kept := map[string]amount{}
+		for _, n := range hn {
+			h := held[n]
+			i := roomIndex(left, n)
+			take := amount{}
+			if i >= 0 && rem != (amount{}) {
+				take = proportional(rem, amount{cpu: min(h.cpu, left[i].CPU), mem: min(h.mem, left[i].Memory)})
+				left[i].CPU -= take.cpu
+				left[i].Memory -= take.mem
+				kept[n] = take
+				rem = rem.sub(take)
+			}
+			if stray := h.sub(take).floorZero(); stray != (amount{}) {
+				r.strays[n] = r.strays[n].add(stray)
+				if i >= 0 {
+					left[i].CPU, left[i].Memory = max(left[i].CPU-stray.cpu, 0), max(left[i].Memory-stray.mem, 0)
+				}
+			}
+		}
+		if len(kept) > 0 {
+			r.withheld[name] = kept
+		}
+		rest0[name] = rem
+	}
+	for _, name := range names {
+		rem := rest0[name]
 		if rem == (amount{}) {
 			continue
 		}
@@ -236,7 +288,10 @@ func (r *reservationPass) withhold(rooms []nodeRoom, order []string) {
 			}
 			return x.CPU > y.CPU
 		})
-		kept := map[string]amount{}
+		kept := r.withheld[name]
+		if kept == nil {
+			kept = map[string]amount{}
+		}
 		for _, i := range byRoom {
 			r.order[name] = append(r.order[name], left[i].Name)
 			if rem == (amount{}) {
@@ -252,10 +307,35 @@ func (r *reservationPass) withhold(rooms []nodeRoom, order []string) {
 			rem = rem.sub(t)
 		}
 		r.withheld[name] = kept
-		if rem != (amount{}) {
+		if rem != (amount{}) && r.usage[name].active {
 			r.shortfall[name] = rem
 		}
 	}
+}
+
+// roomIndex is the index of the room of the node, -1 when there is none.
+func roomIndex(rooms []nodeRoom, node string) int {
+	for i := range rooms {
+		if rooms[i].Name == node {
+			return i
+		}
+	}
+	return -1
+}
+
+// heldExcept is the room the placeholders hold, by node, of every reservation but the one named (all of them for ""): room a gang
+// that is not under that reservation must not be placed on, since the pods that hold it are not its own to remove.
+func (r *reservationPass) heldExcept(name string) map[string]amount {
+	out := map[string]amount{}
+	for n, u := range r.usage {
+		if n == name {
+			continue
+		}
+		for node, a := range u.held {
+			out[node] = out[node].add(a)
+		}
+	}
+	return out
 }
 
 // proportional is the part of want a room holds with the CPU to memory ratio of want kept (rounded down); a resource want does

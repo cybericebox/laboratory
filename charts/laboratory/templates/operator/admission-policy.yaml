@@ -189,11 +189,11 @@ spec:
       reason: Forbidden
 {{- end }}
     # Every pod the operator creates carries the group or the device class (an older Deployment without one may still be updated).
-    - expression: "request.operation == 'UPDATE' || (has(variables.podSpec.priorityClassName) && variables.podSpec.priorityClassName in ['{{ include "laboratory.priorityClass.group" . }}', '{{ include "laboratory.priorityClass.device" . }}'])"
-      message: the operator may create only pods of the group or the device priority class
+    - expression: "request.operation == 'UPDATE' || (has(variables.podSpec.priorityClassName) && variables.podSpec.priorityClassName in ['{{ include "laboratory.priorityClass.group" . }}', '{{ include "laboratory.priorityClass.device" . }}'{{ if .Values.capacity.placeholders.enabled }}, '{{ include "laboratory.priorityClass.reservation" . }}'{{ end }}])"
+      message: the operator may create only pods of the group, the device or (with capacity.placeholders) the reservation priority class
       reason: Forbidden
-    - expression: "!has(variables.podSpec.priorityClassName) || variables.podSpec.priorityClassName in ['', '{{ include "laboratory.priorityClass.group" . }}', '{{ include "laboratory.priorityClass.device" . }}']"
-      message: the operator may not use another priority class than the group or the device one
+    - expression: "!has(variables.podSpec.priorityClassName) || variables.podSpec.priorityClassName in ['', '{{ include "laboratory.priorityClass.group" . }}', '{{ include "laboratory.priorityClass.device" . }}'{{ if .Values.capacity.placeholders.enabled }}, '{{ include "laboratory.priorityClass.reservation" . }}'{{ end }}]"
+      message: the operator may not use another priority class than the group, the device or the reservation one
       reason: Forbidden
     - expression: "variables.podUpdate || !has(variables.podSpec.nodeName) || variables.podSpec.nodeName == ''"
       message: the operator may not place a pod on a node by name (the scheduler does)
