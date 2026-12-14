@@ -90,7 +90,7 @@ func (r *LabReconciler) validateDeviceMemory(ctx context.Context, lab *laborator
 		if d.Type != laboratoryv1alpha1.DeviceTypeContainer {
 			continue
 		}
-		e := limits.CheckDeviceMemory(d.Name, d.Resources, r.Defaults)
+		e := limits.CheckProfileDeviceMemory(d.Profile, d.Name, d.Resources, r.Defaults)
 		if e == nil {
 			continue
 		}
