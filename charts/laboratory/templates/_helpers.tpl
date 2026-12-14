@@ -237,6 +237,9 @@ VM_DEFAULT_CPUS: {{ .Values.vm.defaultCPUs | quote }}
 VM_DEFAULT_MEMORY: {{ .Values.vm.defaultMemory | quote }}
 VM_DEFAULT_DISK_SIZE_GI: {{ .Values.vm.defaultDiskSizeGi | quote }}
 VM_ALLOW_TCG: {{ .Values.vm.allowTCG | quote }}
+VM_SNAPSHOT_MAX_DEPTH: {{ .Values.vm.statePersistence.maxDepth | quote }}
+VM_TERMINATION_GRACE_SECONDS: {{ .Values.vm.statePersistence.terminationGraceSeconds | quote }}
+VM_EXIT_TIMEOUT: {{ .Values.vm.statePersistence.exitTimeout | quote }}
 SCALE_UP_PROFILES: {{ join "," .Values.scaleUpProfiles | quote }}
 GROUP_MAX_USERS: {{ .Values.groupLimits.maxUsers | quote }}
 GROUP_MAX_LABS: {{ .Values.groupLimits.maxLabs | quote }}
