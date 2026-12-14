@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	eventtypes "github.com/containerd/containerd/api/events"
@@ -472,6 +473,19 @@ func (r *ContainerdRuntime) TaskAlive(ctx context.Context, c Container) (bool, e
 		return false, err
 	}
 	return status.Status != containerd.Stopped, nil
+}
+
+// Signal sends a signal to the main process of the container's task (the launcher of a vm device is asked for a capture this way).
+func (r *ContainerdRuntime) Signal(ctx context.Context, containerID string, sig syscall.Signal) error {
+	cont, err := r.client.LoadContainer(r.ctx(ctx), containerID)
+	if err != nil {
+		return err
+	}
+	task, err := cont.Task(r.ctx(ctx), nil)
+	if err != nil {
+		return err
+	}
+	return task.Kill(r.ctx(ctx), sig)
 }
 
 // Thaw verifies the task's current cgroup identity; callers own API fencing.

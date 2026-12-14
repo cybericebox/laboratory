@@ -28,7 +28,9 @@ var ErrStale = errors.New("pod is not the current incarnation of its device")
 const (
 	defaultResync      = 5 * time.Second
 	defaultExitTimeout = 25 * time.Second
-	defaultLiveTimeout = 3 * time.Minute
+	// defaultVMExitTimeout: the last disk layer of a VM is saved before its pod ends, but it is also the largest thing to read and push.
+	defaultVMExitTimeout = 120 * time.Second
+	defaultLiveTimeout   = 3 * time.Minute
 	// maxWaitFactor: a layer written without pause is snapshotted at the latest
 	// after this many debounce periods.
 	maxWaitFactor = 6
@@ -73,6 +75,8 @@ type Engine struct {
 	// ExitTimeout bounds the exit snapshot so it ends before the controller
 	// stops waiting for it (25s when zero).
 	ExitTimeout time.Duration
+	// VMExitTimeout is ExitTimeout for the device that runs a VM (120s when zero).
+	VMExitTimeout time.Duration
 	// MaxConcurrentDiffs is how many layers the node diffs at once (DefaultMaxConcurrentDiffs when zero); TempBudgetBytes is how many bytes
 	// of temporary files in WorkDir all the running diffs may hold together (each reserves the write quota of its device; zero: no budget
 	// beyond the number of diffs). PrescanTime caps the look at a layer before its diff (DefaultPrescanTime when zero).
@@ -221,6 +225,14 @@ func (t *tracked) failedWith() string {
 	t.e.mu.Lock()
 	defer t.e.mu.Unlock()
 	return t.broken
+}
+
+// inspect finds the container of a pod; a runtime that knows the kinds of devices (VMRuntime) is told the pod.
+func (e *Engine) inspect(ctx context.Context, p PodInfo) (Container, error) {
+	if pi, ok := e.Runtime.(PodInspector); ok {
+		return pi.InspectPod(ctx, p)
+	}
+	return e.Runtime.Inspect(ctx, p.ContainerID)
 }
 
 // diffGate is the node-wide limit on diffs, made on first use.
@@ -388,7 +400,7 @@ func (e *Engine) ensureTracked(ctx context.Context, p PodInfo) {
 		return
 	}
 	e.mu.Unlock()
-	c, err := e.Runtime.Inspect(ctx, p.ContainerID)
+	c, err := e.inspect(ctx, p)
 	if err != nil {
 		e.Log.Error(err, "inspect device container", "pod", p.Pod, "container", p.ContainerID)
 		e.warnOnce(ctx, p, "state persistence unavailable: "+err.Error())
@@ -556,7 +568,7 @@ func (e *Engine) endOf(ctx context.Context, p PodInfo) {
 	t := e.tracked[p.ContainerID]
 	e.mu.Unlock()
 	if t == nil {
-		c, err := e.Runtime.Inspect(ctx, p.ContainerID)
+		c, err := e.inspect(ctx, p)
 		if err != nil {
 			// The container is gone (removed before we got here): nothing to snapshot.
 			e.Log.Info("ended device container not found; giving up its exit snapshot", "pod", p.Pod, "err", err.Error())
@@ -585,16 +597,27 @@ func (e *Engine) finish(ctx context.Context, t *tracked) {
 	t.mu.Unlock()
 	t.cancel() // no more live snapshots
 
-	timeout := e.ExitTimeout
-	if timeout <= 0 {
-		timeout = defaultExitTimeout
-	}
+	timeout := e.exitTimeout(t.pod)
 	sctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := t.exitSnapshot(ctx, sctx); err != nil && !errors.Is(err, ErrSnapshotsBlocked) {
 		e.Log.Error(err, "exit snapshot", "device", t.pod.Device, "pod", t.pod.Pod)
 	}
 	e.markExit(ctx, t.pod)
+}
+
+// exitTimeout is how long the exit snapshot of the pod may take.
+func (e *Engine) exitTimeout(p PodInfo) time.Duration {
+	if p.VM {
+		if e.VMExitTimeout > 0 {
+			return e.VMExitTimeout
+		}
+		return defaultVMExitTimeout
+	}
+	if e.ExitTimeout > 0 {
+		return e.ExitTimeout
+	}
+	return defaultExitTimeout
 }
 
 // maxExitAttempts bounds how many times the exit snapshot is tried when the gate says to wait.
@@ -781,6 +804,16 @@ func (t *tracked) takeLayer(ctx context.Context, freeze, required bool, pol snap
 	}
 	rc, err := e.Runtime.Diff(ctx, t.c, freeze, pol)
 	diffTook := e.now().Sub(started)
+	if errors.Is(err, ErrVMDepth) {
+		// Like the write quota: the last good snapshot stays, the state is not asked for again for a while, and the status says why.
+		ticket.release()
+		t.holdUntil = e.now().Add(quotaHold)
+		t.warn(ctx, snapshot.TruncateWarning(err.Error()))
+		if required {
+			return nil, true, err
+		}
+		return nil, true, nil
+	}
 	if err != nil {
 		ticket.release()
 		return nil, true, fmt.Errorf("diff writable layer: %w", err)
