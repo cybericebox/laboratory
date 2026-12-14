@@ -175,12 +175,21 @@ func (d Disk) Prepare(ctx context.Context, cfg Config) ([]Image, error) {
 	return chain, nil
 }
 
-// PrepareVars copies the OVMF variable store into the overlay volume once, so the guest's boot entries survive a reboot.
+// VarsName is the name of the UEFI variable store inside a saved state: a capture puts it next to the disk layers, and a device restored
+// from the state starts from it instead of the firmware's empty store.
+const VarsName = "OVMF_VARS.fd"
+
+// PrepareVars copies the OVMF variable store into the overlay volume once, so the guest's boot entries survive a reboot. A store the
+// image carries (a saved state) is the source; else the firmware's own empty one.
 func (d Disk) PrepareVars() error {
 	if Exists(d.VarsFile) {
 		return nil
 	}
-	src, err := os.Open(d.VarsImage)
+	from := d.VarsImage
+	if saved := path.Join(d.DiskDir, VarsName); d.checkFile(saved) == nil {
+		from = saved
+	}
+	src, err := os.Open(from)
 	if err != nil {
 		return fmt.Errorf("cannot read the OVMF variables: %w", err)
 	}

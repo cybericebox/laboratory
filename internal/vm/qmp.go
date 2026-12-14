@@ -57,8 +57,15 @@ func NewQMP(ctx context.Context, conn net.Conn) (*QMP, error) {
 }
 
 // Execute sends one command and returns its "return" value; events in between are skipped.
-func (q *QMP) Execute(cmd string) (json.RawMessage, error) {
-	if err := q.enc.Encode(map[string]string{"execute": cmd}); err != nil {
+func (q *QMP) Execute(cmd string) (json.RawMessage, error) { return q.ExecuteArgs(cmd, nil) }
+
+// ExecuteArgs is Execute with the arguments of the command.
+func (q *QMP) ExecuteArgs(cmd string, args map[string]any) (json.RawMessage, error) {
+	msg := map[string]any{"execute": cmd}
+	if args != nil {
+		msg["arguments"] = args
+	}
+	if err := q.enc.Encode(msg); err != nil {
 		return nil, err
 	}
 	for {
