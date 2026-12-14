@@ -339,6 +339,14 @@ vm:
     # The most disk images a saved chain may have (the image's own chain and one layer per capture). A capture past it is refused, the last saved
     # state is kept and the device shows a warning until it is reset. Up to 128.
     maxDepth: 32
+    # The write quota of a vm device and the largest file of its snapshot (a disk layer is one file; a layer over it is refused, not skipped), in place
+    # of devices.statePersistence.writeQuota and maxFileSize for the devices of the vm profile; a tenant may still be given less. Empty maxFileBytes is
+    # the quota. The node-state engine keeps a layer in its work directory while it pushes it, and reserves the quota of the device there.
+    writeQuota: 8Gi
+    maxFileBytes: ""
+    # The least time between two captures of a vm device's disk that make a layer (the first one, a capture at the stop and a required capture are
+    # not held back): every capture is one more disk layer of the chain, which maxDepth limits.
+    minInterval: 10m
     # How long the node-state engine may take for the exit snapshot of a vm device (the last layer is saved before the pod ends and is pushed after).
     exitTimeout: 120s
     # terminationGracePeriodSeconds of a vm device with saved state: the guest powers down (20s at most), QEMU quits and the last layer is saved

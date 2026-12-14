@@ -269,3 +269,56 @@ func TestExitTimeoutForVM(t *testing.T) {
 		t.Errorf("vm: %v", got)
 	}
 }
+
+func TestVMSnapshotStuck(t *testing.T) {
+	const img = "localhost:5035/lab/x@sha256:aa"
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	pod := func(phase corev1.PodPhase, ref string, age time.Duration, ready corev1.ConditionStatus) *corev1.Pod {
+		p := &corev1.Pod{}
+		p.CreationTimestamp.Time = now.Add(-age)
+		p.Status.Phase = phase
+		p.Spec.Volumes = []corev1.Volume{{Name: "vm-disk", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: ref}}}}
+		if ready != "" {
+			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReadyToStartContainers, Status: ready}}
+		}
+		return p
+	}
+	for name, tc := range map[string]struct {
+		pod  *corev1.Pod
+		want bool
+	}{
+		"pending past the grace, volumes not ready": {pod(corev1.PodPending, img, 3*time.Minute, corev1.ConditionFalse), true},
+		"pending past the grace, no condition yet":  {pod(corev1.PodPending, img, 3*time.Minute, ""), true},
+		"still inside the grace":                    {pod(corev1.PodPending, img, time.Minute, corev1.ConditionFalse), false},
+		"volumes ready (the guest is booting)":      {pod(corev1.PodPending, img, 3*time.Minute, corev1.ConditionTrue), false},
+		"running":                                   {pod(corev1.PodRunning, img, 3*time.Minute, corev1.ConditionTrue), false},
+		"a pod of the base disk":                    {pod(corev1.PodPending, "registry/disk:1", 3*time.Minute, corev1.ConditionFalse), false},
+	} {
+		if got := vmSnapshotStuck(tc.pod, img, now); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if vmSnapshotStuck(pod(corev1.PodPending, img, time.Hour, ""), "", now) {
+		t.Error("a device with no snapshot has nothing to wait for")
+	}
+}
+
+func TestVMStateQuotaDefaults(t *testing.T) {
+	r := &LabReconciler{State: StatePolicy{Enabled: true, WriteQuotaBytes: 512 << 20, MaxFileBytes: 256 << 20, VMWriteQuotaBytes: 8 << 30, VMMaxFileBytes: 8 << 30}}
+	tmpl := laboratoryv1alpha1.DeviceTemplate{Type: laboratoryv1alpha1.DeviceTypeContainer, Persistence: &laboratoryv1alpha1.DevicePersistence{Enabled: true}}
+	if s := r.deviceStateSpec(nil, tmpl); s.WriteQuotaBytes != 512<<20 || s.MaxFileBytes != 256<<20 {
+		t.Errorf("container: %+v", s)
+	}
+	tmpl.Profile = laboratoryv1alpha1.DeviceProfileVM
+	if s := r.deviceStateSpec(nil, tmpl); s.WriteQuotaBytes != 8<<30 || s.MaxFileBytes != 8<<30 {
+		t.Errorf("vm: %+v", s)
+	}
+	r.State.VMMaxFileBytes = 0 // the file limit is the quota when none is set
+	if s := r.deviceStateSpec(nil, tmpl); s.MaxFileBytes != 8<<30 {
+		t.Errorf("vm file limit: %+v", s)
+	}
+	r.State.VMWriteQuotaBytes = 0 // no vm setting at all: the container values
+	if s := r.deviceStateSpec(nil, tmpl); s.WriteQuotaBytes != 512<<20 {
+		t.Errorf("no vm values: %+v", s)
+	}
+}
