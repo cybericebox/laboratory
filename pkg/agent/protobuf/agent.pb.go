@@ -7757,7 +7757,7 @@ type CapacityResponse struct {
 	HasCurrent           bool  `protobuf:"varint,20,opt,name=has_current,json=hasCurrent,proto3" json:"has_current,omitempty"`
 	CurrentCpuMillicores int64 `protobuf:"varint,21,opt,name=current_cpu_millicores,json=currentCpuMillicores,proto3" json:"current_cpu_millicores,omitempty"`
 	CurrentMemoryBytes   int64 `protobuf:"varint,22,opt,name=current_memory_bytes,json=currentMemoryBytes,proto3" json:"current_memory_bytes,omitempty"`
-	// The device profiles this laboratory offers and whether they can run (container, microvm; never vm for now). A profile
+	// The device profiles this laboratory offers and whether they can run (container, microvm, vm). A profile
 	// that is switched off is absent; an empty list is an older agent (the caller takes container as available).
 	NodeProfiles  []*NodeProfileCapacity `protobuf:"bytes,23,rep,name=node_profiles,json=nodeProfiles,proto3" json:"node_profiles,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -7944,7 +7944,7 @@ func (x *CapacityResponse) GetNodeProfiles() []*NodeProfileCapacity {
 // One device profile as the nodes of this laboratory can run it. No node names or counts: the cluster layout stays private.
 type NodeProfileCapacity struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Profile               string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`                                                               // "container" | "microvm"
+	Profile               string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`                                                               // "container" | "microvm" | "vm"
 	AvailableNow          bool                   `protobuf:"varint,2,opt,name=available_now,json=availableNow,proto3" json:"available_now,omitempty"`                                // a running, schedulable node can run it
 	ScaleUpKnown          bool                   `protobuf:"varint,3,opt,name=scale_up_known,json=scaleUpKnown,proto3" json:"scale_up_known,omitempty"`                              // the chart told which profiles its autoscaler node groups can add
 	AvailableAfterScaleUp bool                   `protobuf:"varint,4,opt,name=available_after_scale_up,json=availableAfterScaleUp,proto3" json:"available_after_scale_up,omitempty"` // meaningful only with scale_up_known
