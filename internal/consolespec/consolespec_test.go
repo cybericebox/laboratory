@@ -195,3 +195,39 @@ func TestKernelLogOnlyFromAMicroVM(t *testing.T) {
 		t.Fatal("kernel_log must be left out when off")
 	}
 }
+
+// A vm device has one console, the guest's first serial port, and the keeper bridges it as the TCP port QEMU serves.
+func TestVMSerialConsole(t *testing.T) {
+	vmLab := func() *laboratoryv1alpha1.LabSpec {
+		return &laboratoryv1alpha1.LabSpec{Devices: []laboratoryv1alpha1.DeviceTemplate{{
+			Name: "win", Type: laboratoryv1alpha1.DeviceTypeContainer, Profile: laboratoryv1alpha1.DeviceProfileVM, Image: "disk",
+			ConsolePorts: []laboratoryv1alpha1.ConsolePortSpec{{Name: "console0", Native: &laboratoryv1alpha1.NativeConsoleSpec{Kind: laboratoryv1alpha1.NativeConsoleVMSerial}}},
+		}}}
+	}
+	if err := Validate(vmLab()); err != nil {
+		t.Fatalf("console0 vm-serial on a vm device, with no service command: %v", err)
+	}
+	ks := KeeperSpec(&laboratoryv1alpha1.DeviceSpec{Type: laboratoryv1alpha1.DeviceTypeContainer, Profile: laboratoryv1alpha1.DeviceProfileVM, ConsolePorts: vmLab().Devices[0].ConsolePorts})
+	if len(ks.Console) != 1 || ks.Console[0].Name != "console0" || ks.Console[0].Native != "tcp" || ks.Console[0].Port != 5000 {
+		t.Fatalf("keeper spec %+v", ks)
+	}
+	if err := ks.Validate(); err != nil {
+		t.Fatalf("the keeper must accept it: %v", err)
+	}
+	for name, mod := range map[string]func(*laboratoryv1alpha1.LabSpec){
+		"a command console": func(l *laboratoryv1alpha1.LabSpec) { l.Devices[0].ConsolePorts[0].Native = nil },
+		"a tcp console": func(l *laboratoryv1alpha1.LabSpec) {
+			l.Devices[0].ConsolePorts[0].Native = &laboratoryv1alpha1.NativeConsoleSpec{Kind: "tcp", Port: 23}
+		},
+		"a serial port": func(l *laboratoryv1alpha1.LabSpec) {
+			l.Devices[0].SerialPorts = []laboratoryv1alpha1.SerialPortSpec{{Name: "serial0"}}
+		},
+		"vm-serial on a container": func(l *laboratoryv1alpha1.LabSpec) { l.Devices[0].Profile = laboratoryv1alpha1.DeviceProfileContainer },
+	} {
+		l := vmLab()
+		mod(l)
+		if err := Validate(l); err == nil {
+			t.Errorf("%s must be refused", name)
+		}
+	}
+}
