@@ -49,7 +49,14 @@ type Config struct {
 	DiskSizeGi int
 	Ifaces     []string
 	AllowTCG   bool
+	// Persist turns on the capture of the guest's writes into the writable layer of the container (state persistence, capture.go);
+	// SnapshotMaxDepth is the most images a backing chain may have after a capture (VM_SNAPSHOT, VM_SNAPSHOT_MAX_DEPTH).
+	Persist          bool
+	SnapshotMaxDepth int
 }
+
+// DefaultSnapshotMaxDepth is the chain length a capture may reach when the controller names none.
+const DefaultSnapshotMaxDepth = 32
 
 // ConfigFromEnv reads VM_OS, VM_FIRMWARE, VM_CPUS, VM_MEMORY_MIB, VM_DISK_SIZE_GI, VM_IFACES and VM_ALLOW_TCG with the given getenv.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
@@ -78,6 +85,21 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		c.AllowTCG = true
 	default:
 		return Config{}, fmt.Errorf("VM_ALLOW_TCG must be true or false, got %q", getenv("VM_ALLOW_TCG"))
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv("VM_SNAPSHOT"))) {
+	case "", "false":
+	case "true":
+		c.Persist = true
+	default:
+		return Config{}, fmt.Errorf("VM_SNAPSHOT must be true or false, got %q", getenv("VM_SNAPSHOT"))
+	}
+	c.SnapshotMaxDepth = DefaultSnapshotMaxDepth
+	if v := strings.TrimSpace(getenv("VM_SNAPSHOT_MAX_DEPTH")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 2 || n > MaxChainDepth {
+			return Config{}, fmt.Errorf("VM_SNAPSHOT_MAX_DEPTH must be a number from 2 to %d, got %q", MaxChainDepth, v)
+		}
+		c.SnapshotMaxDepth = n
 	}
 	return c, c.Validate()
 }
