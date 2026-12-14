@@ -284,7 +284,7 @@ func TestRunningAllocationDefaultsClampsAndStorage(t *testing.T) {
 	if a.ConfiguredRequests.CPUMillicores != 2000 || a.ConfiguredLimits.MemoryBytes != 100<<30 {
 		t.Fatalf("a device that ran is configured at its declared size: %+v", a)
 	}
-	if !deviceRan(d) || refusedForMemory(d, "web", l.Spec.Devices[0].Resources, r.Defaults) || !refusedForMemory(nil, "web", l.Spec.Devices[0].Resources, r.Defaults) {
+	if !deviceRan(d) || refusedForMemory(d, "", "web", l.Spec.Devices[0].Resources, r.Defaults) || !refusedForMemory(nil, "", "web", l.Spec.Devices[0].Resources, r.Defaults) {
 		t.Fatal("refusedForMemory: a device that ran is never refused, one that does not exist yet is")
 	}
 }

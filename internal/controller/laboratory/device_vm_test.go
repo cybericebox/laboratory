@@ -176,6 +176,25 @@ func TestVMDeviceConsoleStartsTheKeeper(t *testing.T) {
 	if len(spec.InitContainers) != 1 || spec.InitContainers[0].Name != names.ProbeInitContainer {
 		t.Errorf("init containers: %+v", spec.InitContainers)
 	}
+	// the launcher keeps what /vm needs: NET_ADMIN only, root, the VM_* environment, the disk and the overlay, the readiness probe
+	if caps := c.SecurityContext.Capabilities; len(caps.Add) != 1 || caps.Add[0] != "NET_ADMIN" || *c.SecurityContext.RunAsUser != 0 {
+		t.Errorf("security context with console ports: %+v", c.SecurityContext)
+	}
+	if envOf(c)["VM_OS"] != "windows" || envOf(c)["VM_IFACES"] != "eth0,eth1" || c.ReadinessProbe == nil {
+		t.Errorf("env and probe with console ports: %v", c.Env)
+	}
+	mounts := map[string]corev1.VolumeMount{}
+	for _, m := range c.VolumeMounts {
+		mounts[m.Name] = m
+	}
+	for _, name := range []string{"vm-disk", "vm-overlay", "vm-run", names.PortsSpecVolume, names.PortsSocketVolume, names.ProbeVolume} {
+		if _, ok := mounts[name]; !ok {
+			t.Errorf("no mount %s: %+v", name, c.VolumeMounts)
+		}
+	}
+	if !mounts[names.ProbeVolume].ReadOnly || mounts[names.ProbeVolume].MountPath != names.ProbeDir || mounts[names.PortsSocketVolume].MountPath != portkeeper.SocketDir {
+		t.Errorf("probe and keeper mounts: %+v", mounts)
+	}
 	r.NetConfigImage = ""
 	if err := r.refuseUnbootstrappable(d); err == nil {
 		t.Error("a console with no node image to start the keeper from is refused")

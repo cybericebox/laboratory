@@ -735,7 +735,7 @@ func (s *Scheduler) devicePod(snap *clusterView, lab *laboratoryv1alpha1.Lab, t 
 	// A device refused for its memory (above limits.device.maxMemory, and it never ran) never starts: like a failed lab's, it waits for
 	// nothing and counts nothing, at a clamped size or any other (limits.LabNeed skips it the same way). One that ran is sent again and
 	// counted at its declared size, the size the device controller recreates it with.
-	if (lab.Status.Phase == laboratoryv1alpha1.PhaseFailed || refusedForMemory(snap.devices[key], t.Name, t.Resources, s.Defaults)) && !p.dispatched() {
+	if (lab.Status.Phase == laboratoryv1alpha1.PhaseFailed || refusedForMemory(snap.devices[key], t.Profile, t.Name, t.Resources, s.Defaults)) && !p.dispatched() {
 		return nil
 	}
 	return p
