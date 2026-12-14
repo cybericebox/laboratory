@@ -235,7 +235,7 @@ func (r *LabReconciler) observeConfiguredRunningAllocation(ctx context.Context, 
 		refused := refusedForMemory(d, template.Name, template.Resources, r.Defaults)
 		configured := corev1.ResourceRequirements{}
 		if !refused {
-			configured = deviceResources(&lab.Device{Spec: lab.DeviceSpec{Resources: template.Resources}}, r.Defaults)
+			configured = deviceResources(&lab.Device{Spec: lab.DeviceSpec{Resources: template.Resources, Profile: template.Profile}}, r.Defaults)
 		}
 		request, limit := allocationPodResources([]corev1.Container{{Resources: configured}})
 		o.allocation.ConfiguredRequests = allocationSum(o.allocation.ConfiguredRequests, request)

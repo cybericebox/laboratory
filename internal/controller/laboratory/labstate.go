@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -186,8 +187,8 @@ const pinningRecheck = 5 * time.Second
 
 // sourceOf is the credential source a tag is resolved with: the lab's own, except the netconfig image, which is the platform's and is
 // resolved with the operator's pull secrets whatever credentials the lab has.
-func sourceOf(labSource, ref, netConfig string) string {
-	if ref == netConfig {
+func sourceOf(labSource, ref string, platform ...string) string {
+	if slices.Contains(platform, ref) {
 		return imagecache.OperatorSource
 	}
 	return labSource
@@ -266,18 +267,23 @@ func (r *LabReconciler) pinImages(ctx context.Context, lab *laboratoryv1alpha1.L
 			refs = append(refs, ref)
 		}
 	}
+	vms := false
 	for _, d := range lab.Spec.Devices {
 		if d.Type == laboratoryv1alpha1.DeviceTypeContainer {
 			add(d.Image)
+			vms = vms || d.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM
 		}
 	}
 	if len(refs) > 0 {
 		add(r.NetConfigImage)
 	}
+	if vms {
+		add(r.VMLauncherImage)
+	}
 	waiter := lab.Namespace + "/" + lab.Name
 	answers := make([]imagecache.Lookup, len(refs))
 	for i, ref := range refs {
-		answers[i] = r.Pinner.Lookup(ctx, sourceOf(source, ref, r.NetConfigImage), ref, waiter)
+		answers[i] = r.Pinner.Lookup(ctx, sourceOf(source, ref, r.NetConfigImage, r.VMLauncherImage), ref, waiter)
 		if answers[i].Pending {
 			pending = true
 		}
@@ -295,7 +301,7 @@ func (r *LabReconciler) pinImages(ctx context.Context, lab *laboratoryv1alpha1.L
 		digests[ref] = answers[i].Digest
 	}
 	for _, ref := range refs {
-		r.Pinner.Done(ctx, sourceOf(source, ref, r.NetConfigImage), waiter, ref)
+		r.Pinner.Done(ctx, sourceOf(source, ref, r.NetConfigImage, r.VMLauncherImage), waiter, ref)
 	}
 	if len(digests) > 0 {
 		lab.Status.ImageDigests = digests
@@ -321,7 +327,11 @@ func (r *LabReconciler) deviceDigests(lab *laboratoryv1alpha1.Lab, tmpl laborato
 		return nil
 	}
 	out := map[string]string{}
-	for _, ref := range []string{tmpl.Image, r.NetConfigImage} {
+	refs := []string{tmpl.Image, r.NetConfigImage}
+	if tmpl.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM {
+		refs = append(refs, r.VMLauncherImage)
+	}
+	for _, ref := range refs {
 		if d, ok := lab.Status.ImageDigests[ref]; ok {
 			out[ref] = d
 		}

@@ -20,7 +20,7 @@ func deviceRequests(spec *laboratoryv1alpha1.DeviceResources, defaults DeviceDef
 // deviceResources builds the container resource requirements of a device: memory requests equal limits, CPU may burst
 // above its request (see limits.DevicePodResources), so the pod is Burstable.
 func deviceResources(device *laboratoryv1alpha1.Device, defaults DeviceDefaults) corev1.ResourceRequirements {
-	requests, lims := limits.DevicePodResources(device.Spec.Resources, defaults)
+	requests, lims := limits.ProfilePodResources(device.Spec.Profile, device.Spec.Resources, defaults)
 	if requests == nil {
 		return corev1.ResourceRequirements{}
 	}
