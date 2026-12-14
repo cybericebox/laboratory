@@ -563,6 +563,7 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 				Type:           tmpl.Type,
 				Image:          tmpl.Image,
 				Profile:        tmpl.Profile,
+				VM:             tmpl.VM,
 				SecurityPreset: tmpl.SecurityPreset,
 				Interfaces:     resolvedInterfaces[tmpl.Name],
 				Access:         tmpl.Access,

@@ -111,6 +111,8 @@ type DHCPRange struct {
 // +kubebuilder:validation:XValidation:rule="self.type == 'container' || (!has(self.consolePorts) && !has(self.serialPorts))",message="only a container device has console and serial ports"
 // +kubebuilder:validation:XValidation:rule="!has(self.consolePorts) || !self.consolePorts.exists(c, has(c.kernelLog) && c.kernelLog) || (has(self.profile) && self.profile == 'microvm')",message="kernelLog is only for a microvm device: a container device shares the node's kernel, whose log is never shown"
 // +kubebuilder:validation:XValidation:rule="!has(self.consolePorts) || self.consolePorts.filter(c, has(c.kernelLog) && c.kernelLog).size() <= 1",message="at most one console port of a device has kernelLog"
+// +kubebuilder:validation:XValidation:rule="has(self.vm) == (has(self.profile) && self.profile == 'vm')",message="vm settings are given exactly for a vm-profile device"
+// +kubebuilder:validation:XValidation:rule="!has(self.profile) || self.profile != 'vm' || (has(self.image) && size(self.image) > 0)",message="a vm-profile device needs an image: it carries the disk"
 type DeviceTemplate struct {
 	// Name becomes part of the lab's web address (<name>-<code>.<domain>), so
 	// it is a DNS label of at most 35 characters (names.MaxDeviceNameLen).
@@ -123,9 +125,13 @@ type DeviceTemplate struct {
 	// +kubebuilder:validation:Required
 	Type  DeviceType `json:"type"`
 	Image string     `json:"image,omitempty"`
-	// Profile is how the device runs: container (the default when empty) or microvm. vm is reserved and refused.
+	// Profile is how the device runs: container (the default when empty), microvm, or vm (a full VM booted from the disk in the image;
+	// refused by a laboratory that does not offer it).
 	// +optional
 	Profile DeviceProfile `json:"profile,omitempty"`
+	// VM holds the settings of a vm-profile device; set exactly when the profile is vm.
+	// +optional
+	VM *DeviceVMSpec `json:"vm,omitempty"`
 	// SecurityPreset names a device security profile (standard or extended). Only the name is exposed here; the concrete Linux capabilities behind it
 	// are an internal platform decision. Empty means standard.
 	SecurityPreset SecurityPreset `json:"securityPreset,omitempty"`

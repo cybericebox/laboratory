@@ -10,6 +10,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="self.type == 'container' || (!has(self.consolePorts) && !has(self.serialPorts))",message="only a container device has console and serial ports"
 // +kubebuilder:validation:XValidation:rule="!has(self.consolePorts) || !self.consolePorts.exists(c, has(c.kernelLog) && c.kernelLog) || (has(self.profile) && self.profile == 'microvm')",message="kernelLog is only for a microvm device: a container device shares the node's kernel, whose log is never shown"
 // +kubebuilder:validation:XValidation:rule="!has(self.consolePorts) || self.consolePorts.filter(c, has(c.kernelLog) && c.kernelLog).size() <= 1",message="at most one console port of a device has kernelLog"
+// +kubebuilder:validation:XValidation:rule="has(self.vm) == (has(self.profile) && self.profile == 'vm')",message="vm settings are given exactly for a vm-profile device"
+// +kubebuilder:validation:XValidation:rule="!has(self.profile) || self.profile != 'vm' || (has(self.image) && size(self.image) > 0)",message="a vm-profile device needs an image: it carries the disk"
 type DeviceSpec struct {
 	// LabRef is the name of the parent Lab.
 	// +kubebuilder:validation:Required
@@ -23,6 +25,9 @@ type DeviceSpec struct {
 	// Profile is how the device runs (see DeviceTemplate.Profile); empty is container.
 	// +optional
 	Profile DeviceProfile `json:"profile,omitempty"`
+	// VM holds the settings of a vm-profile device (see DeviceTemplate.VM).
+	// +optional
+	VM *DeviceVMSpec `json:"vm,omitempty"`
 	// SecurityPreset names a device security profile (standard or extended); the concrete capabilities are resolved internally by the operator.
 	SecurityPreset SecurityPreset `json:"securityPreset,omitempty"`
 	// +kubebuilder:validation:MaxItems=48
