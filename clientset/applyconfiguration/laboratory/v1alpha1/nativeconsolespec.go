@@ -22,8 +22,8 @@ package v1alpha1
 //
 // NativeConsoleSpec is where the device already puts its console.
 type NativeConsoleSpecApplyConfiguration struct {
-	// Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is reserved
-	// with the vm profile and not in the enum yet, like the profile itself.
+	// Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is set by the
+	// platform for console0 of a vm-profile device (the guest's first serial port); consolespec.Validate refuses it anywhere else.
 	Kind *string `json:"kind,omitempty"`
 	// Port on 127.0.0.1 inside the device (tcp only).
 	Port *int32 `json:"port,omitempty"`
