@@ -149,6 +149,13 @@ func (e *MemoryAboveMaximumError) Reason() string { return ReasonDeviceMemoryAbo
 // CheckDeviceMemory refuses a container device whose memory is above defaults.MaxMemory: nil, or a *MemoryAboveMaximumError
 // naming the requested and the maximum amounts. No maximum (empty or "0") refuses nothing.
 func CheckDeviceMemory(name string, spec *laboratoryv1alpha1.DeviceResources, defaults DeviceDefaults) error {
+	return CheckProfileDeviceMemory(laboratoryv1alpha1.DeviceProfileContainer, name, spec, defaults)
+}
+
+// CheckProfileDeviceMemory is CheckDeviceMemory for a device of the profile: a vm device that declares no memory is measured at the
+// guest default (vm.defaultMemory), so a default guest above the maximum is refused like an explicit one.
+func CheckProfileDeviceMemory(profile laboratoryv1alpha1.DeviceProfile, name string, spec *laboratoryv1alpha1.DeviceResources, defaults DeviceDefaults) error {
+	defaults = defaults.For(profile)
 	if _, err := DeviceQuantity(defaults.MaxMemory, false); err != nil {
 		return nil
 	}
@@ -174,7 +181,7 @@ func CheckLabDeviceMemory(spec *laboratoryv1alpha1.LabSpec, defaults DeviceDefau
 		if d.Type != laboratoryv1alpha1.DeviceTypeContainer {
 			continue
 		}
-		if err := CheckDeviceMemory(d.Name, d.Resources, defaults); err != nil {
+		if err := CheckProfileDeviceMemory(d.Profile, d.Name, d.Resources, defaults); err != nil {
 			return err
 		}
 	}
@@ -255,7 +262,7 @@ func DeviceRequests(spec *laboratoryv1alpha1.DeviceResources, defaults DeviceDef
 func LabNeed(spec *laboratoryv1alpha1.LabSpec, defaults DeviceDefaults) (cpu, mem int64) {
 	for i := range spec.Devices {
 		d := &spec.Devices[i]
-		if d.Type != laboratoryv1alpha1.DeviceTypeContainer || CheckDeviceMemory(d.Name, d.Resources, defaults) != nil {
+		if d.Type != laboratoryv1alpha1.DeviceTypeContainer || CheckProfileDeviceMemory(d.Profile, d.Name, d.Resources, defaults) != nil {
 			continue
 		}
 		if r := DeviceRequests(d.Resources, defaults.For(d.Profile)); r != nil {
