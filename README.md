@@ -468,7 +468,7 @@ Every setting, upgrade rule and operating procedure is described in [DEPLOY.md](
 
 ## Images
 
-Images are published for `linux/amd64` and `linux/arm64` (`laboratory-vm` for `linux/amd64` only). One `Dockerfile` builds all of them.
+Images are published for `linux/amd64` and `linux/arm64` (`laboratory-vm` and `laboratory-guestagent` for `linux/amd64` only). One `Dockerfile` builds all of them.
 
 | Image | Contents |
 |---|---|
@@ -478,6 +478,7 @@ Images are published for `linux/amd64` and `linux/arm64` (`laboratory-vm` for `l
 | `cybericebox/laboratory-node` | The node-agent, the checker, the device access service, Open vSwitch and the network plugins |
 | `cybericebox/laboratory-lab` | The VPN server and the internet gateway |
 | `cybericebox/laboratory-vm` | The launcher of a full virtual machine (QEMU with KVM, in an ordinary pod) |
+| `cybericebox/laboratory-guestagent` | Files only: the guest agent (Linux and Windows) for the authors of VM disk images; never run |
 
 The chart uses the image tag of its own version. It refuses the tag `latest`. The release cycle is described in
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -501,7 +502,7 @@ mise run test-bpf        # the eBPF tests of the WireGuard demultiplexer (Docker
 mise run cluster-up      # the kind cluster of the end-to-end tests
 mise run e2e             # end-to-end tests on that cluster
 mise run cluster-down   # delete that cluster
-mise run image:build     # build all six images (or name some: mise run image:build proxy node)
+mise run image:build     # build all seven images (or name some: mise run image:build proxy node)
 mise run run             # run the operator from this machine against the current kubectl context
 mise tasks               # every task, with its description and the environment variables it reads
 ```
