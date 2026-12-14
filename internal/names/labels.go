@@ -67,7 +67,11 @@ const (
 	// laboratory; the microVM RuntimeClass selects it.
 	LabelProfileContainer = "cybericebox.com/profile-container"
 	LabelProfileMicroVM   = "cybericebox.com/profile-microvm"
-	LabelRuntimeKataCLH   = "cybericebox.com/runtime-kata-clh"
+	// VMSerialPort is the TCP port on the loopback of a vm pod where QEMU serves the first serial port of the guest (console0).
+	VMSerialPort = 5000
+	// LabelProfileVM is set on a node that can run a full-VM device: /dev/kvm is there, the CPU is amd64 and the chart offers the profile.
+	LabelProfileVM      = "cybericebox.com/profile-vm"
+	LabelRuntimeKataCLH = "cybericebox.com/runtime-kata-clh"
 
 	// AnnotationStatePersistence and AnnotationRuntimeObservation are set on a node with the result of the check made at
 	// start (state persistence by its node-state, runtime observation by its node-agent): "ready", "disabled" (not asked for) or "unavailable: <reason>". The management agent reports what the cluster really

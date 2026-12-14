@@ -27,20 +27,106 @@ type DeviceDefaults struct {
 	// device of that profile wherever the platform sums them (scheduler, quotas, reservations). Empty: none.
 	MicroVMOverheadCPU    string
 	MicroVMOverheadMemory string
+	// VMOverheadCPU and VMOverheadMemory are what the launcher and QEMU of a vm pod cost on top of the guest: they are part of the pod's
+	// own requests and limits (ProfilePodResources) and are counted by the scheduler and the reservations (ProfileOverhead). Empty: none.
+	VMOverheadCPU    string
+	VMOverheadMemory string
+	// VMCPU and VMMemory are the guest size (vCPUs, memory) of a vm device that declares none: they replace CPU and Memory for the vm
+	// profile (For). VMDiskSizeGi is the writable layer of a vm device that names no size.
+	VMCPU        string
+	VMMemory     string
+	VMDiskSizeGi int32
+}
+
+// For is the defaults a device of the profile is sized with: for a vm device the guest size replaces the container default; any other
+// profile gets d unchanged.
+func (d DeviceDefaults) For(profile laboratoryv1alpha1.DeviceProfile) DeviceDefaults {
+	if profile.Effective() != laboratoryv1alpha1.DeviceProfileVM {
+		return d
+	}
+	if d.VMCPU != "" {
+		d.CPU = d.VMCPU
+	}
+	if d.VMMemory != "" {
+		d.Memory = d.VMMemory
+	}
+	return d
 }
 
 // ProfileOverhead is the CPU (millicores) and memory (bytes) the profile adds to a device pod on top of its own requests.
 func ProfileOverhead(profile laboratoryv1alpha1.DeviceProfile, defaults DeviceDefaults) (cpu, mem int64) {
-	if profile != laboratoryv1alpha1.DeviceProfileMicroVM {
+	var c, m string
+	switch profile {
+	case laboratoryv1alpha1.DeviceProfileMicroVM:
+		c, m = defaults.MicroVMOverheadCPU, defaults.MicroVMOverheadMemory
+	case laboratoryv1alpha1.DeviceProfileVM:
+		c, m = defaults.VMOverheadCPU, defaults.VMOverheadMemory
+	default:
 		return 0, 0
 	}
-	if q, err := resource.ParseQuantity(defaults.MicroVMOverheadCPU); err == nil {
+	if q, err := resource.ParseQuantity(c); err == nil {
 		cpu = q.MilliValue()
 	}
-	if q, err := resource.ParseQuantity(defaults.MicroVMOverheadMemory); err == nil {
+	if q, err := resource.ParseQuantity(m); err == nil {
 		mem = q.Value()
 	}
 	return cpu, mem
+}
+
+// ProfilePodResources is DevicePodResources for a device of the profile: sized with the defaults of the profile (For) and, for a vm
+// device, with the overhead of the launcher and QEMU added to the requests and to the limits that exist (the guest gets what the
+// device declares; the pod costs that and the overhead). The microVM overhead is the RuntimeClass's, not the container's.
+func ProfilePodResources(profile laboratoryv1alpha1.DeviceProfile, spec *laboratoryv1alpha1.DeviceResources, defaults DeviceDefaults) (requests, limits corev1.ResourceList) {
+	requests, limits = DevicePodResources(spec, defaults.For(profile))
+	if profile.Effective() != laboratoryv1alpha1.DeviceProfileVM {
+		return requests, limits
+	}
+	oc, om := ProfileOverhead(profile.Effective(), defaults)
+	if requests == nil {
+		requests, limits = corev1.ResourceList{}, corev1.ResourceList{}
+	}
+	bump := func(list corev1.ResourceList, name corev1.ResourceName, q resource.Quantity) {
+		if cur, ok := list[name]; ok {
+			cur.Add(q)
+			list[name] = cur
+		}
+	}
+	if oc > 0 {
+		cpu := *resource.NewMilliQuantity(oc, resource.DecimalSI)
+		if _, ok := requests[corev1.ResourceCPU]; !ok {
+			requests[corev1.ResourceCPU] = *resource.NewMilliQuantity(0, resource.DecimalSI)
+		}
+		bump(requests, corev1.ResourceCPU, cpu)
+		bump(limits, corev1.ResourceCPU, cpu)
+	}
+	if om > 0 {
+		mem := *resource.NewQuantity(om, resource.BinarySI)
+		if _, ok := requests[corev1.ResourceMemory]; !ok {
+			requests[corev1.ResourceMemory] = *resource.NewQuantity(0, resource.BinarySI)
+			limits[corev1.ResourceMemory] = *resource.NewQuantity(0, resource.BinarySI)
+		}
+		bump(requests, corev1.ResourceMemory, mem)
+		bump(limits, corev1.ResourceMemory, mem)
+	}
+	return requests, limits
+}
+
+// VMGuest is the size of the guest of a vm device: its vCPUs (the CPU limit, else the request, else the default, rounded up, at least
+// one; clamped to the chart maximum) and its memory in MiB (the memory limit, else the request, else the default, rounded down).
+func VMGuest(spec *laboratoryv1alpha1.DeviceResources, defaults DeviceDefaults) (cpus, memMiB int64) {
+	d := defaults.For(laboratoryv1alpha1.DeviceProfileVM)
+	var cpuReq, cpuLim, memReq, memLim string
+	if spec != nil {
+		cpuReq, cpuLim, memReq, memLim = spec.CPURequest, spec.CPULimit, spec.MemoryRequest, spec.MemoryLimit
+	}
+	cpus = 1
+	if q, ok := pick(true, d.MaxCPU, cpuLim, cpuReq, d.CPU); ok {
+		cpus = max(1, (q.MilliValue()+999)/1000)
+	}
+	if q, ok := pick(false, "", memLim, memReq, d.Memory); ok {
+		memMiB = q.Value() >> 20
+	}
+	return cpus, memMiB
 }
 
 // ReasonDeviceMemoryAboveMaximum is the coded reason of a device refused because its memory is above limits.device.maxMemory.
@@ -172,7 +258,7 @@ func LabNeed(spec *laboratoryv1alpha1.LabSpec, defaults DeviceDefaults) (cpu, me
 		if d.Type != laboratoryv1alpha1.DeviceTypeContainer || CheckDeviceMemory(d.Name, d.Resources, defaults) != nil {
 			continue
 		}
-		if r := DeviceRequests(d.Resources, defaults); r != nil {
+		if r := DeviceRequests(d.Resources, defaults.For(d.Profile)); r != nil {
 			cpu, mem = cpu+r.Cpu().MilliValue(), mem+r.Memory().Value()
 		}
 		oc, om := ProfileOverhead(d.Profile, defaults)
