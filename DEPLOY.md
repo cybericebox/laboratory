@@ -624,6 +624,18 @@ only in a room that runs it; `scaleUpProfiles` tells which profiles the autoscal
 (running now, after scale-up, overhead) in `GetCapacity.node_profiles` and refuses a lab with `PROFILE_UNSUPPORTED` / `PROFILE_UNAVAILABLE`. The guest
 kernel is built by `.github/workflows/guest-kernel.yml` from `kernel/microvm/cybericebox.fragment`. A microVM pod sets no `hostUsers: false` and no TUN resource.
 
+**The vm profile (full virtual machine).** `vm.enabled` (off by default) offers `profile: vm`: the pod of the device is an ordinary pod whose one container is the
+launcher image `vm.launcherImage` (QEMU, `/vm run`), pulled through the image cache and pinned like the node-agent image. The disk is not delivered by
+the node-agent: it ships inside the device's own OCI image (files under `/disk/`, `/disk/top` names the qcow2 to boot) and is mounted read-only at
+`/disk` as a Kubernetes image volume (Kubernetes 1.35, containerd 2.1 or newer). The team's writes go to an overlay on an emptyDir (the device's
+`vm.diskSizeGi`, else `vm.defaultDiskSizeGi`, plus 1 GiB), kept over container restarts and guest reboots and lost with the pod. The guest gets the device's
+`cpuLimit` (rounded up) and `memoryLimit`, else `vm.defaultCPUs` and `vm.defaultMemory`; the pod requests and limits that plus `vm.overhead`, and the
+scheduler, the quotas and the reservations count the overhead too. The pod asks for the extended resources `devices.cybericebox.com/kvm` and
+`cybericebox.com/tun` (both from the node-agent's device plugin), carries only the capability NET_ADMIN, has no RuntimeClass and no user namespace, and
+runs only on nodes labelled `cybericebox.com/profile-vm=true` (the node-agent sets it where `/dev/kvm` exists on an amd64 node). The pod is Ready when
+QEMU runs the guest (`/vm ready`). `console0` of a vm device is `native: {kind: vm-serial}`, the guest's first serial port, served by QEMU as TCP 5000 of the
+pod's loopback and bridged by the port keeper. `vm.allowTCG` lets a guest run without KVM (tests only).
+
 **Maintenance of a node.** The `lab-group` budget blocks every voluntary eviction in a group namespace, the VPN and gateway pods included, so
 `kubectl drain`, an autopilot upgrade or the autoscaler's scale-down wait on a node that still has lab pods. That is intended: a running lab is
 never cut for maintenance (a cluster autoscaler too: lab pods also carry `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`,

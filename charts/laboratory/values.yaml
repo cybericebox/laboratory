@@ -310,7 +310,29 @@ microvm:
   overhead:
     cpu: 50m
     memory: 120Mi
-# The device profiles the autoscaler node groups can add a node for (container, microvm); empty = not known, so the agent reports no
+vm:
+  # Offer the vm profile: a full virtual machine (QEMU on KVM) in an ordinary pod, booted from the disk the device image carries (files under
+  # /disk/ of the image, /disk/top names the qcow2 to boot). It runs only on nodes labelled cybericebox.com/profile-vm=true (the node-agent sets
+  # it where /dev/kvm exists on an amd64 node) and asks the node-agent's device plugin for /dev/kvm (devices.cybericebox.com/kvm) and /dev/net/tun.
+  # The disk is an image volume: needs Kubernetes 1.35 (on by default) and containerd 2.1 or newer.
+  enabled: false
+  # The launcher in the pod (QEMU, qemu-img, firmware, iproute2; amd64 only). Pulled like the node-agent image, through the image cache.
+  launcherImage:
+    repository: cybericebox/laboratory-vm
+    tag: ""
+  # The guest of a device that declares no size: vCPUs and memory (the device's cpuLimit and memoryLimit set them otherwise).
+  defaultCPUs: 2
+  defaultMemory: 2Gi
+  # The writable layer over the image disk, in GiB, of a device that names no size (the overlay volume is this plus 1 GiB).
+  defaultDiskSizeGi: 20
+  # What the launcher and QEMU cost on top of the guest: added to the pod's requests and limits, and counted by the scheduler and the
+  # reservations like the microVM overhead.
+  overhead:
+    cpu: 100m
+    memory: 256Mi
+  # Let the guest run without KVM (software emulation, very slow). Only for tests on a cluster with no /dev/kvm; the pods still select the profile label.
+  allowTCG: false
+# The device profiles the autoscaler node groups can add a node for (container, microvm, vm); empty = not known, so the agent reports no
 # "available after scale-up" and refuses a profile that no running node can run.
 scaleUpProfiles: []
 

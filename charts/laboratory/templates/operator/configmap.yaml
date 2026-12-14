@@ -32,6 +32,9 @@ data:
   GATEWAY_IMAGE: {{ $gateway | quote }}
   {{- end }}
   NETCONFIG_IMAGE: {{ include "laboratory.imageRef" (dict "image" .Values.nodeAgent.image "root" $) | quote }}
+  {{- if .Values.vm.enabled }}
+  VM_LAUNCHER_IMAGE: {{ include "laboratory.imageRef" (dict "image" .Values.vm.launcherImage "root" $) | quote }}
+  {{- end }}
   PRIORITY_CLASS_GROUP: {{ include "laboratory.priorityClass.group" . | quote }}
   PRIORITY_CLASS_DEVICE: {{ include "laboratory.priorityClass.device" . | quote }}
 {{- if .Values.labScheduler.enabled }}
