@@ -444,7 +444,7 @@ func LoadConfig() (*Config, error) {
 	if err := cfg.resolveLabNetwork(); err != nil {
 		return nil, err
 	}
-	for name, image := range map[string]string{"VPN_IMAGE": cfg.VPNImage, "GATEWAY_IMAGE": cfg.GatewayImage, "NETCONFIG_IMAGE": cfg.NetConfigImage} {
+	for name, image := range exactImages(cfg) {
 		if err := checkExactImage(image); err != nil {
 			return nil, fmt.Errorf("%s %q: %w", name, image, err)
 		}
@@ -586,4 +586,14 @@ func validateThroughput(cfg *Config) error {
 // Switches is what the laboratory serves, from the chart: the rule that says what a Lab may ask for (package switches).
 func (c *Config) Switches() switches.Cluster {
 	return switches.Cluster{VPN: c.VPNEnabled, Internet: c.InternetEnabled, L7: c.ProxyL7Enabled, Terminal: c.TerminalEnabled, RDP: c.ProxyRDPEnabled, VNC: c.ProxyVNCEnabled, Checks: c.ChecksEnabled, ConsoleCables: c.ConsoleCablesEnabled}
+}
+
+// exactImages are the images the operator puts in pods, by the variable that names them: each must carry an exact tag. The vm launcher
+// is one of them when the vm profile is offered.
+func exactImages(cfg *Config) map[string]string {
+	images := map[string]string{"VPN_IMAGE": cfg.VPNImage, "GATEWAY_IMAGE": cfg.GatewayImage, "NETCONFIG_IMAGE": cfg.NetConfigImage}
+	if cfg.Profiles.VMEnabled {
+		images["VM_LAUNCHER_IMAGE"] = cfg.Profiles.VMLauncherImage
+	}
+	return images
 }

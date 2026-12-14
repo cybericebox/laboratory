@@ -51,6 +51,29 @@ func TestMicroVMRuntimeClass(t *testing.T) {
 	}
 }
 
+// The vm profile is off by default; enabled, the operator and the agent get the same settings and the operator the launcher image.
+func TestVMProfileConfig(t *testing.T) {
+	off := operatorConfig(t)
+	if off["VM_ENABLED"] != "false" || off["VM_LAUNCHER_IMAGE"] != "" {
+		t.Errorf("off by default: VM_ENABLED=%q VM_LAUNCHER_IMAGE=%q", off["VM_ENABLED"], off["VM_LAUNCHER_IMAGE"])
+	}
+	cfg := operatorConfig(t, "--set", "vm.enabled=true", "--set", "vm.overhead.memory=300Mi", "--set", "scaleUpProfiles={container,vm}")
+	for k, want := range map[string]string{
+		"VM_ENABLED": "true", "VM_OVERHEAD_CPU": "100m", "VM_OVERHEAD_MEMORY": "300Mi", "VM_DEFAULT_CPUS": "2", "VM_DEFAULT_MEMORY": "2Gi",
+		"VM_DEFAULT_DISK_SIZE_GI": "20", "VM_ALLOW_TCG": "false", "SCALE_UP_PROFILES": "container,vm",
+	} {
+		if cfg[k] != want {
+			t.Errorf("%s = %q, want %q", k, cfg[k], want)
+		}
+	}
+	if !strings.HasPrefix(cfg["VM_LAUNCHER_IMAGE"], "cybericebox/laboratory-vm:") {
+		t.Errorf("VM_LAUNCHER_IMAGE = %q", cfg["VM_LAUNCHER_IMAGE"])
+	}
+	if _, err := helmTemplate(t, "--set", "vm.enabled=true", "--set", "vm.launcherImage.tag=latest"); err == nil {
+		t.Error("a moving tag of the launcher image must fail the install")
+	}
+}
+
 // The bandwidth protection with the proxy off must not name the proxy namespace: it does not exist, and the Role there fails the install.
 func TestBandwidthWithoutTheProxyNamesNoProxyNamespace(t *testing.T) {
 	out, err := helmTemplate(t, "--set", "bandwidth.enabled=true", "--set", "proxy.enabled=false", "-s", "templates/operator/role-bandwidth.yaml")
