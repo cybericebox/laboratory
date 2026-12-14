@@ -389,3 +389,47 @@ func TestEngineVMExitTimeout(t *testing.T) {
 		t.Fatal("default")
 	}
 }
+
+// Live captures of a VM are held back for MinInterval after one that made a layer; a capture that made none, a required one and the exit
+// snapshot are not.
+func TestVMRuntimeMinInterval(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	l := newLauncher(t)
+	l.answer = func(st *vm.CaptureState) { st.Layers++ }
+	rt := &fakeRuntime{upper: l.upper, diff: tarOf(nil)}
+	r := vmRuntimeOf(rt, l)
+	r.MinInterval, r.Now = 10*time.Minute, func() time.Time { return now }
+	c := Container{ID: "c1", UpperDir: l.upper, VM: true}
+	pol := snapshot.NewPolicy(time.Hour, nil, 1<<20, 10)
+	drain := func(rc io.ReadCloser, err error) error {
+		if err == nil {
+			_, _ = io.Copy(io.Discard, rc)
+			_ = rc.Close()
+		}
+		return err
+	}
+	if err := drain(r.Diff(ctx, c, true, pol)); err != nil || len(l.signals) != 1 {
+		t.Fatalf("the first capture is not held back: %v %v", err, l.signals)
+	}
+	now = now.Add(4 * time.Minute)
+	var def *errDeferred
+	err := drain(r.Diff(ctx, c, true, pol))
+	if !errors.As(err, &def) || def.after != 6*time.Minute || len(l.signals) != 1 {
+		t.Fatalf("held back for the rest of the interval: %v %v", err, l.signals)
+	}
+	if err := r.PrepareCapture(ctx, c); err != nil || len(l.signals) != 2 {
+		t.Fatalf("a required capture is never held back: %v %v", err, l.signals)
+	}
+	if err := drain(r.Diff(ctx, c, false, pol)); err != nil || len(l.signals) != 2 {
+		t.Fatalf("the exit snapshot asks for nothing: %v %v", err, l.signals)
+	}
+	now = now.Add(11 * time.Minute)
+	l.answer = nil // a capture that makes no layer does not start the interval
+	if err := drain(r.Diff(ctx, c, true, pol)); err != nil || len(l.signals) != 3 {
+		t.Fatalf("%v %v", err, l.signals)
+	}
+	if err := drain(r.Diff(ctx, c, true, pol)); err != nil || len(l.signals) != 4 {
+		t.Fatalf("no layer, no interval: %v %v", err, l.signals)
+	}
+}

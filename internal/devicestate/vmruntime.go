@@ -11,6 +11,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -60,6 +61,43 @@ type VMRuntime struct {
 	Signaler Signaler
 	// Wait is how long a request for a capture may take (90s when zero); Poll is how often the answer is looked at (100ms when zero).
 	Wait, Poll time.Duration
+	// MinInterval is the least time between two live captures of one VM that made a layer (zero: none). Every capture is one more disk layer of
+	// the chain, so a busy guest must not make one per debounce. A required capture and the exit snapshot are never held back.
+	MinInterval time.Duration
+	// Now is the clock (time.Now when nil).
+	Now func() time.Time
+
+	mu   sync.Mutex
+	last map[string]time.Time // the container id, and when its last layer was captured
+}
+
+func (r *VMRuntime) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+// untilNext is how long a live capture of the container must still wait.
+func (r *VMRuntime) untilNext(id string) time.Duration {
+	if r.MinInterval <= 0 {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if at, ok := r.last[id]; ok {
+		return at.Add(r.MinInterval).Sub(r.now())
+	}
+	return 0
+}
+
+func (r *VMRuntime) captured(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.last == nil {
+		r.last = map[string]time.Time{}
+	}
+	r.last[id] = r.now()
 }
 
 func (r *VMRuntime) wait() time.Duration {
@@ -136,6 +174,9 @@ func (r *VMRuntime) Diff(ctx context.Context, c Container, freeze bool, pol snap
 		return r.Runtime.Diff(ctx, c, freeze, pol)
 	}
 	if freeze {
+		if wait := r.untilNext(c.ID); wait > 0 {
+			return nil, &errDeferred{after: wait, reason: fmt.Sprintf("the disk of a VM is saved at most every %s", r.MinInterval)}
+		}
 		if err := r.requestCapture(ctx, c); err != nil {
 			return nil, err
 		}
@@ -171,6 +212,7 @@ func (r *VMRuntime) requestCapture(ctx context.Context, c Container) error {
 	if st.Code == vm.CodeDisabled {
 		return stateError("the disk of the VM cannot be saved", st)
 	}
+	layersBefore := st.Layers
 	target := st.Seq + 1
 	if st.Busy {
 		target++ // the capture that runs started before this request: the next one is for it
@@ -196,6 +238,9 @@ func (r *VMRuntime) requestCapture(ctx context.Context, c Container) error {
 		}
 		if !now.OK {
 			return stateError("the VM could not save its disk", now)
+		}
+		if now.Layers > layersBefore {
+			r.captured(c.ID)
 		}
 		return nil
 	}
