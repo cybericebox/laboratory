@@ -62,11 +62,12 @@ const (
 	// node-agent (a pod there would have no cni-gate and no OVS wiring).
 	LabelNodeAgentReady = LabelPrefix + "node-agent-ready"
 
-	// LabelProfileContainer and LabelProfileMicroVM are set on a node for every device profile it can run (a KVM node usually
-	// carries both). LabelRuntimeKataCLH is the implementation label: the node has Kata with Cloud Hypervisor. It stays inside the
+	// LabelProfileContainer, LabelProfileMicroVM and LabelProfileVM are set on a node for every device profile it can run (a KVM node
+	// usually carries all three; the node-agent sets LabelProfileVM itself, from /dev/kvm). LabelRuntimeKataCLH is the implementation label: the node has Kata with Cloud Hypervisor. It stays inside the
 	// laboratory; the microVM RuntimeClass selects it.
 	LabelProfileContainer = "cybericebox.com/profile-container"
 	LabelProfileMicroVM   = "cybericebox.com/profile-microvm"
+	LabelProfileVM        = "cybericebox.com/profile-vm"
 	LabelRuntimeKataCLH   = "cybericebox.com/runtime-kata-clh"
 
 	// AnnotationStatePersistence and AnnotationRuntimeObservation are set on a node with the result of the check made at
