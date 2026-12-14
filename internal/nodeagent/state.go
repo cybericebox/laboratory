@@ -65,7 +65,9 @@ func SetupStateEngine(mgr ctrl.Manager, cfg *Config) error {
 	}
 	engine := &devicestate.Engine{
 		NodeAgentEpoch: uuid.NewString(),
-		Runtime:        rt,
+		// A vm device's snapshots grow its disk image from the layers its launcher saves (devicestate.VMRuntime); every other device is the containerd runtime's.
+		Runtime:       &devicestate.VMRuntime{Runtime: rt, Signaler: rt},
+		VMExitTimeout: cfg.StateVMExitTimeout,
 		Cluster: &devicestate.KubeCluster{
 			Client:   mgr.GetClient(),
 			Reader:   mgr.GetAPIReader(),

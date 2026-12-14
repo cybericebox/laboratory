@@ -101,6 +101,8 @@ type Config struct {
 	// how many bytes of temporary layer files in StateWorkDir all the running diffs may hold together.
 	StateMaxConcurrentDiffs int    `env:"STATE_MAX_CONCURRENT_DIFFS" envDefault:"2"`
 	StateTempBudget         string `env:"STATE_TEMP_BUDGET"`
+	// StateVMExitTimeout bounds the exit snapshot of a vm device (the last disk layer is the largest thing to read and push).
+	StateVMExitTimeout time.Duration `env:"STATE_VM_EXIT_TIMEOUT" envDefault:"120s"`
 	// StateWorkDir holds the temporary layer files of a snapshot.
 	StateWorkDir string `env:"STATE_WORK_DIR" envDefault:"/var/cache/cybericebox/state"`
 }

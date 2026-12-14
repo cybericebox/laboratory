@@ -76,7 +76,7 @@ func (e *Engine) captureRequired(ctx context.Context, p PodInfo, req api.DeviceC
 	sctx, cancel := context.WithTimeout(ctx, time.Duration(req.DeadlineSeconds)*time.Second)
 	defer cancel()
 	deadline, _ := sctx.Deadline()
-	c, err := e.Runtime.Inspect(sctx, p.ContainerID)
+	c, err := e.inspect(sctx, p)
 	if err != nil {
 		result, _ = fail(err)
 		failureCtx, failureCancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -145,7 +145,7 @@ func (e *Engine) captureRequired(ctx context.Context, p PodInfo, req api.DeviceC
 		err = aliveErr
 	} else if !alive {
 		err = errors.New("required capture task is not alive")
-	} else {
+	} else if err = e.prepareCapture(sctx, c); err == nil {
 		h.thaw, err = rt.Quiesce(sctx, c)
 	}
 	if err == nil {
@@ -354,7 +354,7 @@ func (e *Engine) RecoverCaptureHolds(ctx context.Context) (map[string]bool, erro
 		if err = json.Unmarshal([]byte(p.Guard), &h.Result); err != nil {
 			return nil, err
 		}
-		c, err := e.Runtime.Inspect(ctx, p.ContainerID)
+		c, err := e.inspect(ctx, p)
 		if err != nil {
 			return nil, err
 		}
@@ -466,4 +466,12 @@ func (e *Engine) readCaptureHolds() (map[string]*requiredHold, error) {
 		holds[h.Container.ID] = h
 	}
 	return holds, nil
+}
+
+// prepareCapture lets the runtime make the container ready before it is frozen (a VM saves its disk: a frozen launcher could not).
+func (e *Engine) prepareCapture(ctx context.Context, c Container) error {
+	if p, ok := e.Runtime.(CapturePreparer); ok {
+		return p.PrepareCapture(ctx, c)
+	}
+	return nil
 }
