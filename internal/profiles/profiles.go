@@ -15,6 +15,10 @@ const (
 // /dev/net/tun and nothing else from the host.
 const TUNResource = "cybericebox.com/tun"
 
+// KVMResource is the extended resource a device plugin of the node-agent advertises where /dev/kvm exists; a pod that requests it gets
+// /dev/kvm and nothing else from the host. Only the pod of a vm-profile device asks for it.
+const KVMResource = "devices.cybericebox.com/kvm"
+
 // PingGroupRange is the value of net.ipv4.ping_group_range of every device: unprivileged ICMP echo sockets for the groups 0 to 65535, so
 // `ping` works without NET_RAW. The upper bound must lie inside the group mapping of the pod: with hostUsers: false (a user namespace
 // of 65536 ids) a larger bound makes runc fail the sysctl write ("invalid argument") and the pod never starts. It is the same range
