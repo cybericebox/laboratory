@@ -219,9 +219,7 @@ func features(cfg *config.Config) (f grpcserver.Features, err error) {
 		return f, err
 	}
 	f.DeviceDefaults = limits.DeviceDefaults{CPU: cfg.Limits.DeviceDefaultCPU, Memory: cfg.Limits.DeviceDefaultMemory, MaxCPU: cfg.Limits.DeviceMaxCPU, MaxMemory: cfg.Limits.DeviceMaxMemory}
-	if f.Profiles.MicroVM {
-		f.DeviceDefaults.MicroVMOverheadCPU, f.DeviceDefaults.MicroVMOverheadMemory = cfg.Profiles.MicroVMOverheadCPU, cfg.Profiles.MicroVMOverheadMemory
-	}
+	cfg.Profiles.ApplyTo(&f.DeviceDefaults)
 	if f.GroupPods.Sizing, err = cfg.GroupSizing.Parse(); err != nil {
 		return f, err
 	}

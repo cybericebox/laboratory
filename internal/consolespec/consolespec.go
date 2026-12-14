@@ -61,7 +61,8 @@ func Validate(spec *laboratoryv1alpha1.LabSpec) error {
 		if d.Type != laboratoryv1alpha1.DeviceTypeContainer {
 			return refuse(d.Name, "", "has console or serial ports: only a container device has them")
 		}
-		if s := d.Service; s == nil || len(s.Command)+len(s.Args) == 0 || s.User == "" {
+		isVM := d.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM
+		if s := d.Service; !isVM && (s == nil || len(s.Command)+len(s.Args) == 0 || s.User == "") {
 			return refuse(d.Name, "", "has console or serial ports, so it starts through the launcher and needs a service command and its user (service.command, service.user)")
 		}
 		ifaces := map[string]bool{}
@@ -88,12 +89,18 @@ func Validate(spec *laboratoryv1alpha1.LabSpec) error {
 			if c.Native != nil && c.Native.Kind == laboratoryv1alpha1.NativeConsoleVMSerial && d.Profile.Effective() != laboratoryv1alpha1.DeviceProfileVM {
 				return refuse(d.Name, c.Name, "is vm-serial, which the platform sets for console0 of a vm-profile device only")
 			}
+			if isVM && (c.Native == nil || c.Native.Kind != laboratoryv1alpha1.NativeConsoleVMSerial) {
+				return refuse(d.Name, c.Name, "is not vm-serial: a vm-profile device has no program to run a console on, its console is the guest's serial port")
+			}
 			mine[c.Name] = port{}
 		}
 		if kernelLogs > 1 {
 			return refuse(d.Name, "", "has more than one console port with the kernel log (kernelLog): at most one")
 		}
 		for _, s := range d.SerialPorts {
+			if isVM {
+				return refuse(d.Name, s.Name, "is a serial port, which a vm-profile device does not have: its only port is the console on the guest's serial port")
+			}
 			if ifaces[s.Name] {
 				return refuse(d.Name, s.Name, "has the name of an interface of the device: ports and interfaces share one name space")
 			}
@@ -147,8 +154,9 @@ func deviceSpecOf(d *laboratoryv1alpha1.DeviceTemplate) *laboratoryv1alpha1.Devi
 	return &laboratoryv1alpha1.DeviceSpec{Type: d.Type, Profile: d.Profile, ConsolePorts: d.ConsolePorts, SerialPorts: d.SerialPorts}
 }
 
-// KeeperSpec is the port list the keeper of the device gets (serial paths resolved to /dev/ttyCON<n> when not declared). vm-serial
-// ports are not the keeper's: the line owner opens the hypervisor's socket (6.4), so they are left out. The kernel log reaches the keeper
+// KeeperSpec is the port list the keeper of the device gets (serial paths resolved to /dev/ttyCON<n> when not declared). A vm-serial
+// port is the guest's first serial port, which QEMU serves as TCP names.VMSerialPort on the loopback of the pod: the keeper bridges
+// it like a native tcp console. The kernel log reaches the keeper
 // only from a microvm device: the keeper cannot be sure by itself which kernel it runs on, so this is the gate that keeps the node's
 // kernel log off every line (the keeper's own guest check is the second one).
 func KeeperSpec(d *laboratoryv1alpha1.DeviceSpec) portkeeper.Spec {
@@ -158,10 +166,10 @@ func KeeperSpec(d *laboratoryv1alpha1.DeviceSpec) portkeeper.Spec {
 		p := portkeeper.ConsolePort{Name: c.Name, Command: append([]string(nil), c.Command...), User: c.User,
 			KernelLog: c.KernelLog && microVM && c.Native == nil}
 		if c.Native != nil {
-			if c.Native.Kind == laboratoryv1alpha1.NativeConsoleVMSerial {
-				continue
-			}
 			p.Native, p.Port = c.Native.Kind, int(c.Native.Port)
+			if c.Native.Kind == laboratoryv1alpha1.NativeConsoleVMSerial {
+				p.Native, p.Port = portkeeper.NativeTCP, names.VMSerialPort
+			}
 		}
 		out.Console = append(out.Console, p)
 	}

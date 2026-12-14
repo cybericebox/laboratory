@@ -15,8 +15,8 @@ const (
 // /dev/net/tun and nothing else from the host.
 const TUNResource = "cybericebox.com/tun"
 
-// KVMResource is the extended resource the node-agent device plugin advertises where /dev/kvm exists; a vm device pod requests it
-// and gets /dev/kvm and nothing else from the host.
+// KVMResource is the extended resource a device plugin of the node-agent advertises where /dev/kvm exists; a pod that requests it gets
+// /dev/kvm and nothing else from the host. Only the pod of a vm-profile device asks for it.
 const KVMResource = "devices.cybericebox.com/kvm"
 
 // PingGroupRange is the value of net.ipv4.ping_group_range of every device: unprivileged ICMP echo sockets for the groups 0 to 65535, so

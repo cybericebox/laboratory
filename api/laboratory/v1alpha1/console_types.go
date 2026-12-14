@@ -19,7 +19,7 @@ const (
 	// NativeConsoleTCP: the device puts its console on a TCP port of its own loopback (the "telnet to the console port" of emulators).
 	NativeConsoleTCP = "tcp"
 	// NativeConsoleVMSerial is set by the platform for console0 of a vm-profile device (the hypervisor's serial device); never by an
-	// author. The vm profile is reserved, so it is not in the CRD enum and is refused today.
+	// author. Only a vm-profile device may carry it (consolespec.Validate); the pod serves it as TCP port 5000 of its loopback.
 	NativeConsoleVMSerial = "vm-serial"
 )
 
@@ -61,10 +61,10 @@ type ConsolePortSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.kind != 'tcp' || (has(self.port) && self.port > 0)",message="tcp needs a port"
 // +kubebuilder:validation:XValidation:rule="self.kind == 'tcp' || !has(self.port)",message="only a tcp console has a port"
 type NativeConsoleSpec struct {
-	// Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is reserved
-	// with the vm profile and not in the enum yet, like the profile itself.
+	// Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is set by the
+	// platform for console0 of a vm-profile device (the guest's first serial port); consolespec.Validate refuses it anywhere else.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Enum=stdio;tcp
+	// +kubebuilder:validation:Enum=stdio;tcp;vm-serial
 	Kind string `json:"kind"`
 	// Port on 127.0.0.1 inside the device (tcp only).
 	// +kubebuilder:validation:Minimum=1

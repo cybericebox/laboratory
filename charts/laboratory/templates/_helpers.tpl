@@ -230,6 +230,13 @@ MICROVM_RUNTIME_CLASS: {{ .Values.microvm.runtimeClassName | quote }}
 MICROVM_IMPLEMENTATION_LABEL: {{ .Values.microvm.implementationLabel | quote }}
 MICROVM_OVERHEAD_CPU: {{ .Values.microvm.overhead.cpu | quote }}
 MICROVM_OVERHEAD_MEMORY: {{ .Values.microvm.overhead.memory | quote }}
+VM_ENABLED: {{ .Values.vm.enabled | quote }}
+VM_OVERHEAD_CPU: {{ .Values.vm.overhead.cpu | quote }}
+VM_OVERHEAD_MEMORY: {{ .Values.vm.overhead.memory | quote }}
+VM_DEFAULT_CPUS: {{ .Values.vm.defaultCPUs | quote }}
+VM_DEFAULT_MEMORY: {{ .Values.vm.defaultMemory | quote }}
+VM_DEFAULT_DISK_SIZE_GI: {{ .Values.vm.defaultDiskSizeGi | quote }}
+VM_ALLOW_TCG: {{ .Values.vm.allowTCG | quote }}
 SCALE_UP_PROFILES: {{ join "," .Values.scaleUpProfiles | quote }}
 GROUP_MAX_USERS: {{ .Values.groupLimits.maxUsers | quote }}
 GROUP_MAX_LABS: {{ .Values.groupLimits.maxLabs | quote }}
