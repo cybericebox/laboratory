@@ -63,6 +63,12 @@ func (OS) Sleep(d time.Duration)                      { time.Sleep(d) }
 func (OS) Exec(path string, argv, env []string) error { return syscall.Exec(path, argv, env) }
 
 func (OS) Drop(id Identity) error {
+	// Already this user: nothing to change, and nothing may be asked of the kernel. A container that runs the launcher as root with a
+	// minimal capability set (the vm launcher pod holds NET_ADMIN only) has no CAP_SETGID, and setgroups would fail even for the groups
+	// root already has.
+	if groups, err := os.Getgroups(); err == nil && sameIdentity(id, os.Getuid(), os.Getgid(), groups) {
+		return nil
+	}
 	if err := syscall.Setgroups(id.Groups); err != nil {
 		return fmt.Errorf("setgroups: %w", err)
 	}
@@ -141,4 +147,28 @@ func (OS) RunScript(ctx context.Context, interpreter, script string, env []strin
 		return &ScriptExitError{Code: ee.ExitCode()}
 	}
 	return err
+}
+
+// sameIdentity says the process already is the identity: the user and the group ids, and the same set of supplementary groups.
+func sameIdentity(id Identity, uid, gid int, groups []int) bool {
+	if id.UID != uid || id.GID != gid {
+		return false
+	}
+	want := map[int]bool{}
+	for _, g := range id.Groups {
+		want[g] = true
+	}
+	have := map[int]bool{}
+	for _, g := range groups {
+		have[g] = true
+	}
+	if len(want) != len(have) {
+		return false
+	}
+	for g := range want {
+		if !have[g] {
+			return false
+		}
+	}
+	return true
 }
