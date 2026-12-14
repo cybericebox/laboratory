@@ -35,6 +35,9 @@ type StatePolicy struct {
 	MaxEntries      int32
 	TenantQuota     int64
 	MaxLayers       int32
+	// VMWriteQuotaBytes and VMMaxFileBytes replace WriteQuotaBytes and MaxFileBytes for a vm device (zero: the container values).
+	VMWriteQuotaBytes int64
+	VMMaxFileBytes    int64
 }
 
 // ensureModes decides, once, whether the lab's images are pulled through the image
@@ -116,7 +119,15 @@ func (r *LabReconciler) tenantOf(ctx context.Context, lab *laboratoryv1alpha1.La
 // stamped, so later changes of the platform switch never change an existing device. One lab
 // may mix both kinds.
 func (r *LabReconciler) deviceStateSpec(ten *laboratoryv1alpha1.Tenant, tmpl laboratoryv1alpha1.DeviceTemplate) *laboratoryv1alpha1.DeviceStateSpec {
-	pers := tenant.EffectivePersistence(ten, r.State.Enabled, r.State.WriteQuotaBytes, r.State.MaxFileBytes, r.State.TenantQuota)
+	quota, maxFile := r.State.WriteQuotaBytes, r.State.MaxFileBytes
+	if tmpl.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM && r.State.VMWriteQuotaBytes > 0 {
+		// A disk layer is large: the guest's quota and file limit are its own (a tenant may still be given less).
+		quota, maxFile = r.State.VMWriteQuotaBytes, r.State.VMMaxFileBytes
+		if maxFile <= 0 {
+			maxFile = quota
+		}
+	}
+	pers := tenant.EffectivePersistence(ten, r.State.Enabled, quota, maxFile, r.State.TenantQuota)
 	if !pers.Allowed || tmpl.Persistence == nil || !tmpl.Persistence.Enabled || tmpl.Type != laboratoryv1alpha1.DeviceTypeContainer {
 		return nil
 	}

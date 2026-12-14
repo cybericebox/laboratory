@@ -1,7 +1,9 @@
 package laboratory
 
 import (
+	"errors"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -20,7 +22,7 @@ import (
 // KVM and TUN device-plugin resources, and no user namespace.
 const (
 	vmContainerBinary = "/vm"
-	vmDiskVolume      = "vm-disk"
+	vmDiskVolume      = names.VMDiskVolume
 	vmOverlayVolume   = "vm-overlay"
 	vmRunVolume       = "vm-run"
 	vmDiskDir         = "/disk"
@@ -81,7 +83,7 @@ func (r *DeviceReconciler) vmEnv(device *laboratoryv1alpha1.Device) []corev1.Env
 		}
 		ifaces += iface.Name
 	}
-	return []corev1.EnvVar{
+	env := []corev1.EnvVar{
 		{Name: "VM_OS", Value: string(vm.OS)},
 		{Name: "VM_FIRMWARE", Value: firmware},
 		{Name: "VM_CPUS", Value: strconv.FormatInt(cpus, 10)},
@@ -90,7 +92,83 @@ func (r *DeviceReconciler) vmEnv(device *laboratoryv1alpha1.Device) []corev1.Env
 		{Name: "VM_IFACES", Value: ifaces},
 		{Name: "VM_ALLOW_TCG", Value: strconv.FormatBool(r.VMAllowTCG)},
 	}
+	if deviceStateEnabled(device) {
+		// The launcher saves the guest's disk for the node-state engine (internal/vm/capture.go).
+		env = append(env, corev1.EnvVar{Name: "VM_SNAPSHOT", Value: "true"}, corev1.EnvVar{Name: "VM_SNAPSHOT_MAX_DEPTH", Value: strconv.Itoa(r.vmSnapshotMaxDepth())})
+	}
+	return env
 }
+
+const (
+	defaultVMSnapshotMaxDepth = 32
+	defaultVMGraceSeconds     = 120
+)
+
+func (r *DeviceReconciler) vmSnapshotMaxDepth() int {
+	if r.VMSnapshotMaxDepth > 0 {
+		return r.VMSnapshotMaxDepth
+	}
+	return defaultVMSnapshotMaxDepth
+}
+
+func (r *DeviceReconciler) vmGraceSeconds() int64 {
+	if r.VMTerminationGraceSeconds > 0 {
+		return r.VMTerminationGraceSeconds
+	}
+	return defaultVMGraceSeconds
+}
+
+// withSavedDisk makes the pod of a restored vm device boot the saved disk: the disk volume is the snapshot image (the disk image with the
+// layers the previous pods saved on it), and the launcher stays the launcher. The snapshot image is digest-pinned.
+func withSavedDisk(spec *corev1.PodSpec, image string) {
+	for i := range spec.Volumes {
+		if v := spec.Volumes[i].Image; spec.Volumes[i].Name == vmDiskVolume && v != nil {
+			v.Reference, v.PullPolicy = image, corev1.PullIfNotPresent
+		}
+	}
+}
+
+// vmSnapshotGrace is how long the disk volume of a restored vm pod may take to mount before the pod is said to be stuck on it.
+const vmSnapshotGrace = 2 * time.Minute
+
+// vmSnapshotStuck says the pod of a restored vm device cannot start because its disk volume (the snapshot image) is not there: a failed pull of
+// an image volume is not a waiting state of the container (the kubelet cannot create the container at all), so it shows only as a pod that
+// stays Pending with its volumes not ready.
+func vmSnapshotStuck(pod *corev1.Pod, image string, now time.Time) bool {
+	if image == "" || pod.Status.Phase != corev1.PodPending || now.Sub(pod.CreationTimestamp.Time) < vmSnapshotGrace {
+		return false
+	}
+	restored := false
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == vmDiskVolume && v.Image != nil && v.Image.Reference == image {
+			restored = true
+		}
+	}
+	if !restored {
+		return false
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReadyToStartContainers {
+			return c.Status != corev1.ConditionTrue
+		}
+	}
+	return true
+}
+
+// refuseVMRescue refuses rescue mode for a VM before anything is touched: the running pod is not recycled for a mode that cannot be started.
+func (r *DeviceReconciler) refuseVMRescue(device *laboratoryv1alpha1.Device) error {
+	if device.Spec.State == nil || !device.Spec.State.Rescue || !isVM(device) {
+		return nil
+	}
+	if r.Recorder != nil {
+		r.Recorder.Event(device, corev1.EventTypeWarning, "RescueRefused", errVMRescue.Error())
+	}
+	return errVMRescue
+}
+
+// errVMRescue is why a vm device is never started in rescue mode: that mode replaces the entrypoint of the image with a shell, and a VM has
+// no entrypoint to replace (its guest is not started by a command line). Fix the guest through its console instead.
+var errVMRescue = errors.New("rescue mode does not apply to a VM: it starts a shell instead of the image entrypoint, and a VM has none")
 
 // withVM turns the device container of a built pod into the VM launcher with its volumes, resources and probe. It runs after the
 // generic pod is made and replaces what does not apply to a VM.

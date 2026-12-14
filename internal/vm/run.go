@@ -30,6 +30,10 @@ type Launcher struct {
 	// Grace is how long the guest gets to power down before QEMU is told to quit.
 	Grace time.Duration
 	Log   func(format string, args ...any)
+	// Capture saves the guest's writes for state persistence (nil: off, Config.Persist false); Requests carries the engine's requests for a
+	// capture (SIGUSR1 in the binary).
+	Capture  *Capturer
+	Requests <-chan struct{}
 }
 
 // PowerdownGrace is the default time a guest gets to shut down; the pod's termination grace period is 30 seconds.
@@ -44,6 +48,7 @@ func (l Launcher) Run(ctx context.Context) error {
 	if !kvm {
 		l.Log("no %s: using software emulation (VM_ALLOW_TCG)", KVMDevice)
 	}
+	overlayExisted := Exists(l.Disk.OverlayFile)
 	chain, err := l.Disk.Prepare(ctx, l.Config)
 	if err != nil {
 		return err
@@ -66,7 +71,25 @@ func (l Launcher) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("cannot start QEMU: %w", err)
 	}
-	return l.supervise(ctx, p)
+	if l.Capture == nil {
+		return l.supervise(ctx, p)
+	}
+	l.Capture.Init(chain, !overlayExisted)
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		l.Capture.Run(loopCtx, l.Requests)
+	}()
+	err = l.supervise(ctx, p)
+	// The guest is gone: the overlay on top is complete and nothing writes it. The last layer is saved before the pod ends, so the exit snapshot
+	// of the engine finds it.
+	stopLoop()
+	<-loopDone
+	if st := l.Capture.Final(context.Background()); !st.OK {
+		l.Log("the last capture of the guest's disk failed (%s): the saved state stays as it was: %s", st.Code, st.Error)
+	}
+	return err
 }
 
 func (l Launcher) supervise(ctx context.Context, p Process) error {

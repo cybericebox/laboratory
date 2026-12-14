@@ -27,6 +27,8 @@ const (
 	// defaultExitSnapshotTimeout is how long a finished pod waits for the
 	// node-agent's exit snapshot before the device is recreated from the last one.
 	defaultExitSnapshotTimeout = 30 * time.Second
+	// defaultVMExitTimeout is the exit snapshot time of a vm device (the node-state default).
+	defaultVMExitTimeout = 120 * time.Second
 	// quickExit: a pod that ended sooner than this after starting counts as a crash loop step.
 	quickExit = 30 * time.Second
 	// defaultNodeLossForceDelete is how long a pod may stay Terminating on a node that is NotReady or gone
@@ -82,6 +84,20 @@ func (r *DeviceReconciler) now() time.Time {
 		return r.Now()
 	}
 	return time.Now()
+}
+
+// exitTimeoutFor is how long the pod of the device waits for its exit snapshot: the last disk layer of a VM is saved after the guest stops and
+// is the largest thing the node pushes, so the node-state engine gives it VMExitTimeout (the same chart value) and the operator waits that and
+// the usual margin.
+func (r *DeviceReconciler) exitTimeoutFor(device *laboratoryv1alpha1.Device) time.Duration {
+	if isVM(device) {
+		vmWait := r.VMExitTimeout
+		if vmWait <= 0 {
+			vmWait = defaultVMExitTimeout
+		}
+		return vmWait + r.exitTimeout()
+	}
+	return r.exitTimeout()
 }
 
 func (r *DeviceReconciler) exitTimeout() time.Duration {
@@ -217,7 +233,6 @@ func (r *DeviceReconciler) reconcilePod(ctx context.Context, device *laboratoryv
 	}
 	st := device.Status.State
 	spec := device.Spec.State
-
 	pods, err := r.devicePods(ctx, device)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -348,7 +363,7 @@ func (r *DeviceReconciler) recreateWait(device *laboratoryv1alpha1.Device) time.
 	now := r.now()
 	var wait time.Duration
 	if st.ExitSnapshotPod != podName(device, st.Incarnation) {
-		if left := r.exitTimeout() - now.Sub(st.StoppedAt.Time); left > 0 {
+		if left := r.exitTimeoutFor(device) - now.Sub(st.StoppedAt.Time); left > 0 {
 			wait = left
 		}
 	}
@@ -425,6 +440,9 @@ func (r *DeviceReconciler) reportSnapshotPull(ctx context.Context, device *labor
 			}
 		}
 	}
+	if vmSnapshotStuck(pod, st.Image, r.now()) {
+		failing = "ImageVolumePending"
+	}
 	switch {
 	case failing != "" && !strings.HasPrefix(st.Warning, pullWarning):
 		return r.patchState(ctx, device, statePatch{"warning": pullWarning + " (" + failing + "): the registry cannot be reached; reset the device to start from the base image"})
@@ -458,7 +476,7 @@ func (r *DeviceReconciler) reconcileEndedPod(ctx context.Context, device *labora
 		return ctrl.Result{}, err
 	}
 	if st.ExitSnapshotPod != cur.Name {
-		if left := r.exitTimeout() - now.Sub(st.StoppedAt.Time); left > 0 {
+		if left := r.exitTimeoutFor(device) - now.Sub(st.StoppedAt.Time); left > 0 {
 			return ctrl.Result{RequeueAfter: left}, nil
 		}
 	}
@@ -593,7 +611,9 @@ func (r *DeviceReconciler) createDevicePod(ctx context.Context, device *laborato
 	}
 	podSpec.RestartPolicy = corev1.RestartPolicyNever
 	c := &podSpec.Containers[0]
-	if restored {
+	if restored && isVM(device) {
+		withSavedDisk(&podSpec, image) // the launcher stays; the disk is the snapshot
+	} else if restored {
 		c.Image = image // a snapshot image is already local; the template holds the base image
 	}
 	if spec.Rescue {
@@ -645,7 +665,7 @@ func (r *DeviceReconciler) resetDevice(ctx context.Context, device *laboratoryv1
 		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 	}
 	if st.Incarnation > 0 && st.StoppedAt != nil && st.ExitSnapshotPod != podName(device, st.Incarnation) {
-		if left := r.exitTimeout() - now.Sub(st.StoppedAt.Time); left > 0 {
+		if left := r.exitTimeoutFor(device) - now.Sub(st.StoppedAt.Time); left > 0 {
 			return ctrl.Result{RequeueAfter: left}, nil
 		}
 	}

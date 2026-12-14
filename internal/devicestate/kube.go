@@ -15,6 +15,7 @@ import (
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/snapshot"
+	"github.com/cybericebox/laboratory/internal/vm"
 )
 
 // KubeCluster is the Cluster backed by the Kubernetes API: the device pods of
@@ -86,6 +87,16 @@ func podInfo(p *corev1.Pod, dev *laboratoryv1alpha1.Device) PodInfo {
 		if cs.Name == dev.Spec.Name {
 			info.ContainerID = containerID(cs.ContainerID)
 		}
+	}
+	if dev.Spec.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM {
+		info.VM = true
+		for _, v := range p.Spec.Volumes {
+			if v.Name == names.VMDiskVolume && v.Image != nil {
+				info.VMDisk = v.Image.Reference
+			}
+		}
+		// The launcher's answers to the engine change at every capture; they are not state and must not make the engine look again.
+		info.Policy.ExcludePaths = append(info.Policy.ExcludePaths, vm.CaptureCtlDir)
 	}
 	return info
 }

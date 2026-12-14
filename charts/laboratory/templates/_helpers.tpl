@@ -237,6 +237,9 @@ VM_DEFAULT_CPUS: {{ .Values.vm.defaultCPUs | quote }}
 VM_DEFAULT_MEMORY: {{ .Values.vm.defaultMemory | quote }}
 VM_DEFAULT_DISK_SIZE_GI: {{ .Values.vm.defaultDiskSizeGi | quote }}
 VM_ALLOW_TCG: {{ .Values.vm.allowTCG | quote }}
+VM_SNAPSHOT_MAX_DEPTH: {{ .Values.vm.statePersistence.maxDepth | quote }}
+VM_TERMINATION_GRACE_SECONDS: {{ .Values.vm.statePersistence.terminationGraceSeconds | quote }}
+VM_EXIT_TIMEOUT: {{ .Values.vm.statePersistence.exitTimeout | quote }}
 SCALE_UP_PROFILES: {{ join "," .Values.scaleUpProfiles | quote }}
 GROUP_MAX_USERS: {{ .Values.groupLimits.maxUsers | quote }}
 GROUP_MAX_LABS: {{ .Values.groupLimits.maxLabs | quote }}
@@ -291,6 +294,8 @@ EGRESS_MAX_CONN_SECONDS: {{ .Values.internetEgress.proxy.maxConnSeconds | quote 
 EGRESS_TUNNEL_SUFFIXES: {{ .Values.internetEgress.proxy.tunnelSuffixes | quote }}
 EGRESS_ICMP_PER_SECOND: {{ .Values.internetEgress.icmpPerSecond | quote }}
 VNI_RETIRE_FLUSH: {{ .Values.vni.retireFlush | quote }}
+STATE_VM_WRITE_QUOTA: {{ .Values.vm.statePersistence.writeQuota | quote }}
+STATE_VM_MAX_FILE_SIZE: {{ default .Values.vm.statePersistence.writeQuota .Values.vm.statePersistence.maxFileBytes | quote }}
 LAB_RECONCILE_WORKERS: {{ .Values.operator.workers.lab | quote }}
 GROUP_RECONCILE_WORKERS: {{ .Values.operator.workers.group | quote }}
 DEVICE_RECONCILE_WORKERS: {{ .Values.operator.workers.device | quote }}

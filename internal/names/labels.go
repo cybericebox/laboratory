@@ -62,6 +62,10 @@ const (
 	// node-agent (a pod there would have no cni-gate and no OVS wiring).
 	LabelNodeAgentReady = LabelPrefix + "node-agent-ready"
 
+	// VMDiskVolume is the name of the image volume of a vm device's pod that holds its disk (/disk); the node-state engine reads the image it was
+	// pulled from to know what a snapshot of the device grows.
+	VMDiskVolume = "vm-disk"
+
 	// LabelProfileContainer, LabelProfileMicroVM and LabelProfileVM are set on a node for every device profile it can run (a KVM node
 	// usually carries all three; the node-agent sets LabelProfileVM itself, from /dev/kvm). LabelRuntimeKataCLH is the implementation label: the node has Kata with Cloud Hypervisor. It stays inside the
 	// laboratory; the microVM RuntimeClass selects it.
