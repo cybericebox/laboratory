@@ -374,6 +374,7 @@ spec:
                 enum:
                 - container
                 - microvm
+                - vm
                 type: string
               resources:
                 description: Resources sets the container resource requests/limits
@@ -581,6 +582,32 @@ spec:
                 - unmanaged-switch
                 - hub
                 type: string
+              vm:
+                description: VM holds the settings of a vm-profile device (see DeviceTemplate.VM).
+                properties:
+                  diskSizeGi:
+                    description: |-
+                      DiskSizeGi is the size in GiB of the writable layer over the image disk: how much the guest may write. Zero is the platform
+                      default.
+                    format: int32
+                    maximum: 1024
+                    minimum: 0
+                    type: integer
+                  firmware:
+                    description: Firmware is bios (the default when empty) or uefi.
+                    enum:
+                    - bios
+                    - uefi
+                    type: string
+                  os:
+                    description: OS is the guest operating system family.
+                    enum:
+                    - linux
+                    - windows
+                    type: string
+                required:
+                - os
+                type: object
               waitReadyFile:
                 description: 'WaitReadyFile: the device is Ready only once /run/ready
                   exists inside the container (see DeviceTemplate).'
@@ -606,6 +633,11 @@ spec:
             - message: at most one console port of a device has kernelLog
               rule: '!has(self.consolePorts) || self.consolePorts.filter(c, has(c.kernelLog)
                 && c.kernelLog).size() <= 1'
+            - message: vm settings are given exactly for a vm-profile device
+              rule: has(self.vm) == (has(self.profile) && self.profile == 'vm')
+            - message: 'a vm-profile device needs an image: it carries the disk'
+              rule: '!has(self.profile) || self.profile != ''vm'' || (has(self.image)
+                && size(self.image) > 0)'
           status:
             description: DeviceStatus defines the observed state of Device.
             properties:

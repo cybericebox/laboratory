@@ -34,6 +34,8 @@ type DeviceSpecApplyConfiguration struct {
 	Image *string                        `json:"image,omitempty"`
 	// Profile is how the device runs (see DeviceTemplate.Profile); empty is container.
 	Profile *laboratoryv1alpha1.DeviceProfile `json:"profile,omitempty"`
+	// VM holds the settings of a vm-profile device (see DeviceTemplate.VM).
+	VM *DeviceVMSpecApplyConfiguration `json:"vm,omitempty"`
 	// SecurityPreset names a device security profile (standard or extended); the concrete capabilities are resolved internally by the operator.
 	SecurityPreset *laboratoryv1alpha1.SecurityPreset `json:"securityPreset,omitempty"`
 	Interfaces     []InterfaceSpecApplyConfiguration  `json:"interfaces,omitempty"`
@@ -120,6 +122,14 @@ func (b *DeviceSpecApplyConfiguration) WithImage(value string) *DeviceSpecApplyC
 // If called multiple times, the Profile field is set to the value of the last call.
 func (b *DeviceSpecApplyConfiguration) WithProfile(value laboratoryv1alpha1.DeviceProfile) *DeviceSpecApplyConfiguration {
 	b.Profile = &value
+	return b
+}
+
+// WithVM sets the VM field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the VM field is set to the value of the last call.
+func (b *DeviceSpecApplyConfiguration) WithVM(value *DeviceVMSpecApplyConfiguration) *DeviceSpecApplyConfiguration {
+	b.VM = value
 	return b
 }
 

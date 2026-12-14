@@ -517,11 +517,13 @@ spec:
                           type: boolean
                       type: object
                     profile:
-                      description: 'Profile is how the device runs: container (the
-                        default when empty) or microvm. vm is reserved and refused.'
+                      description: |-
+                        Profile is how the device runs: container (the default when empty), microvm, or vm (a full VM booted from the disk in the image;
+                        refused by a laboratory that does not offer it).
                       enum:
                       - container
                       - microvm
+                      - vm
                       type: string
                     resources:
                       description: Resources sets the container resource requests/limits
@@ -617,6 +619,34 @@ spec:
                       - unmanaged-switch
                       - hub
                       type: string
+                    vm:
+                      description: VM holds the settings of a vm-profile device; set
+                        exactly when the profile is vm.
+                      properties:
+                        diskSizeGi:
+                          description: |-
+                            DiskSizeGi is the size in GiB of the writable layer over the image disk: how much the guest may write. Zero is the platform
+                            default.
+                          format: int32
+                          maximum: 1024
+                          minimum: 0
+                          type: integer
+                        firmware:
+                          description: Firmware is bios (the default when empty) or
+                            uefi.
+                          enum:
+                          - bios
+                          - uefi
+                          type: string
+                        os:
+                          description: OS is the guest operating system family.
+                          enum:
+                          - linux
+                          - windows
+                          type: string
+                      required:
+                      - os
+                      type: object
                     waitReadyFile:
                       description: |-
                         WaitReadyFile makes the device Ready only once the application has created /run/ready inside the container.
@@ -644,6 +674,11 @@ spec:
                   - message: at most one console port of a device has kernelLog
                     rule: '!has(self.consolePorts) || self.consolePorts.filter(c,
                       has(c.kernelLog) && c.kernelLog).size() <= 1'
+                  - message: vm settings are given exactly for a vm-profile device
+                    rule: has(self.vm) == (has(self.profile) && self.profile == 'vm')
+                  - message: 'a vm-profile device needs an image: it carries the disk'
+                    rule: '!has(self.profile) || self.profile != ''vm'' || (has(self.image)
+                      && size(self.image) > 0)'
                 maxItems: 64
                 type: array
               gateways:

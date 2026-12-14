@@ -61,7 +61,7 @@ const (
 
 // DeviceProfile is how a container device runs: the node profile it needs. Empty means container, so every spec written before
 // the field keeps its meaning.
-// +kubebuilder:validation:Enum=container;microvm
+// +kubebuilder:validation:Enum=container;microvm;vm
 type DeviceProfile string
 
 const (
@@ -69,10 +69,46 @@ const (
 	DeviceProfileContainer DeviceProfile = "container"
 	// DeviceProfileMicroVM is the same image in a microVM (Kata Containers through a RuntimeClass): its own kernel.
 	DeviceProfileMicroVM DeviceProfile = "microvm"
-	// DeviceProfileVM is reserved (a full VM with a disk image); nothing runs it yet. It is not in the CRD enum, and the agent
-	// refuses it with PROFILE_UNSUPPORTED.
+	// DeviceProfileVM is a full VM (QEMU in the device pod) booted from the disk carried by the device image (see DeviceVMSpec).
+	// The API accepts it; the agent refuses it with PROFILE_UNSUPPORTED until a laboratory offers the profile.
 	DeviceProfileVM DeviceProfile = "vm"
 )
+
+// VMOS is the guest operating system family of a vm-profile device: it selects the device models and the clock of the guest.
+// +kubebuilder:validation:Enum=linux;windows
+type VMOS string
+
+const (
+	VMOSLinux   VMOS = "linux"
+	VMOSWindows VMOS = "windows"
+)
+
+// VMFirmware is the firmware a vm-profile device boots with. Empty means bios.
+// +kubebuilder:validation:Enum=bios;uefi
+type VMFirmware string
+
+const (
+	VMFirmwareBIOS VMFirmware = "bios"
+	VMFirmwareUEFI VMFirmware = "uefi"
+)
+
+// DeviceVMSpec is what a vm-profile device needs besides its image. The disk is not here: it ships inside the device image as an
+// ordinary OCI image (files under /disk/, /disk/top names the qcow2 file to boot; its backing chain lies in the image layers), so it
+// is pulled by the same path, mirror and digest pinning as a container image. The guest's vCPUs and memory are the device resources.
+type DeviceVMSpec struct {
+	// OS is the guest operating system family.
+	// +kubebuilder:validation:Required
+	OS VMOS `json:"os"`
+	// Firmware is bios (the default when empty) or uefi.
+	// +optional
+	Firmware VMFirmware `json:"firmware,omitempty"`
+	// DiskSizeGi is the size in GiB of the writable layer over the image disk: how much the guest may write. Zero is the platform
+	// default.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=1024
+	// +optional
+	DiskSizeGi int32 `json:"diskSizeGi,omitempty"`
+}
 
 // Effective is the profile with the default applied.
 func (p DeviceProfile) Effective() DeviceProfile {

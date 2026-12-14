@@ -117,6 +117,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationlaboratoryv1alpha1.DeviceStatusApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceTemplate"):
 		return &applyconfigurationlaboratoryv1alpha1.DeviceTemplateApplyConfiguration{}
+	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceVMSpec"):
+		return &applyconfigurationlaboratoryv1alpha1.DeviceVMSpecApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DHCPRange"):
 		return &applyconfigurationlaboratoryv1alpha1.DHCPRangeApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DHCPServer"):
