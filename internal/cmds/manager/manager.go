@@ -265,10 +265,12 @@ func Run() {
 		setupLog.Error(err, "device profiles config")
 		os.Exit(1)
 	}
-	var profilePolicyOverheadCPU, profilePolicyOverheadMemory string
-	if profilePolicy.MicroVM {
-		profilePolicyOverheadCPU, profilePolicyOverheadMemory = cfg.Profiles.MicroVMOverheadCPU, cfg.Profiles.MicroVMOverheadMemory
+	vmLauncherImage := ""
+	if profilePolicy.VM {
+		vmLauncherImage = cfg.Profiles.VMLauncherImage
 	}
+	deviceDefaults := laboratorycontroller.DeviceDefaults{CPU: cfg.DeviceDefaultCPU, Memory: cfg.DeviceDefaultMemory, MaxCPU: cfg.DeviceMaxCPU, MaxMemory: cfg.DeviceMaxMemory, NoCPULimit: cfg.DeviceNoCPULimit}
+	cfg.Profiles.ApplyTo(&deviceDefaults)
 	if err = (&laboratorycontroller.LabGroupReconciler{
 		Workers:                     cfg.GroupWorkers,
 		Profiles:                    profilePolicy,
@@ -357,7 +359,7 @@ func Run() {
 		AllowedRegistries:         cfg.AllowedRegistries,
 		CheckerEnabled:            cfg.ChecksEnabled,
 		VNI:                       vniRetirer,
-		Defaults:                  laboratorycontroller.DeviceDefaults{CPU: cfg.DeviceDefaultCPU, Memory: cfg.DeviceDefaultMemory, MaxCPU: cfg.DeviceMaxCPU, MaxMemory: cfg.DeviceMaxMemory, NoCPULimit: cfg.DeviceNoCPULimit, MicroVMOverheadCPU: profilePolicyOverheadCPU, MicroVMOverheadMemory: profilePolicyOverheadMemory},
+		Defaults:                  deviceDefaults,
 		LabNodeSelector:           labNodeSelector,
 		LabTolerations:            labTolerations,
 		Reader:                    mgr.GetAPIReader(),
@@ -379,8 +381,9 @@ func Run() {
 			// the lab's own credentials only: the digest of a private image, asked of its registry directly
 			return &imagecache.RegistryResolver{Keychain: kc, TTL: cfg.Cache.PinTTL, Platforms: platforms, PlainHTTP: cfg.Cache.PlainHTTPRegistries}
 		},
-		PinEvents:      pinEvents,
-		NetConfigImage: cfg.NetConfigImage,
+		PinEvents:       pinEvents,
+		NetConfigImage:  cfg.NetConfigImage,
+		VMLauncherImage: vmLauncherImage,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Lab")
 		os.Exit(1)
@@ -431,7 +434,7 @@ func Run() {
 				// the cleanup of unreserved work gives the same notice as the end of a reservation
 				UnreservedNotice: time.Duration(cfg.ReservationEndingNoticeSeconds) * time.Second,
 			},
-			Defaults:        laboratorycontroller.DeviceDefaults{CPU: cfg.DeviceDefaultCPU, Memory: cfg.DeviceDefaultMemory, MaxCPU: cfg.DeviceMaxCPU, MaxMemory: cfg.DeviceMaxMemory, NoCPULimit: cfg.DeviceNoCPULimit, MicroVMOverheadCPU: profilePolicyOverheadCPU, MicroVMOverheadMemory: profilePolicyOverheadMemory},
+			Defaults:        deviceDefaults,
 			GroupPods:       cfg.GroupPods,
 			LabNodeSelector: labNodeSelector,
 			LabTolerations:  labTolerations,
@@ -459,9 +462,11 @@ func Run() {
 		SchedulerName:           cfg.LabSchedulerName,
 		Profiles:                profilePolicy,
 		MicroVMRuntimeClass:     microVMRuntimeClass,
+		VMLauncherImage:         vmLauncherImage,
+		VMAllowTCG:              cfg.Profiles.VMAllowTCG,
 		TerminationGraceSeconds: cfg.LabPodTerminationGraceSeconds,
 		NetConfigImage:          cfg.NetConfigImage,
-		Defaults:                laboratorycontroller.DeviceDefaults{CPU: cfg.DeviceDefaultCPU, Memory: cfg.DeviceDefaultMemory, MaxCPU: cfg.DeviceMaxCPU, MaxMemory: cfg.DeviceMaxMemory, NoCPULimit: cfg.DeviceNoCPULimit, MicroVMOverheadCPU: profilePolicyOverheadCPU, MicroVMOverheadMemory: profilePolicyOverheadMemory},
+		Defaults:                deviceDefaults,
 		Security: laboratorycontroller.PodSecurity{
 			UserNamespaces: cfg.DeviceUserNamespaces, EphemeralStorage: cfg.DeviceEphemeralStorage,
 		},

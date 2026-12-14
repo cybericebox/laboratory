@@ -54,6 +54,10 @@ type DeviceReconciler struct {
 	// Profiles says how device profiles map to nodes; MicroVMRuntimeClass is the RuntimeClass of the pods of a microVM device.
 	Profiles            nodecap.ProfilePolicy
 	MicroVMRuntimeClass string
+	// VMLauncherImage is the image of the launcher of a vm-profile device's pod (QEMU), pinned and mirrored like NetConfigImage; empty:
+	// the vm profile cannot run here. VMAllowTCG lets the guest run without KVM (tests only).
+	VMLauncherImage string
+	VMAllowTCG      bool
 	// TerminationGraceSeconds is the terminationGracePeriodSeconds of the device pods; 0 = the Kubernetes default.
 	TerminationGraceSeconds int64
 	// NetConfigImage is the image used for the optional init-container that
@@ -561,19 +565,26 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 	// the pod netns (node-agent only wires the L2 veth), so those device pods
 	// need no capabilities of their own. addr.type=dhcp interfaces are handled by
 	// the image's own client instead. Skipped when neither mode is present.
-	if ic := r.netConfigInitContainer(device); ic != nil {
+	vmDevice := isVM(device)
+	if ic := r.netConfigInitContainer(device); ic != nil && !vmDevice {
 		podSpec.InitContainers = append(podSpec.InitContainers, *ic)
 	}
-	mode := launchModeFor(device, plan)
-	r.withReadiness(device, &podSpec, mode == launchRun)
-	r.withLauncher(device, &podSpec, annotations, mode, plan)
+	if vmDevice {
+		// A VM has no launcher, bootstrap or service of its own: the guest owns its addresses and its readiness is QEMU's.
+		r.withVM(device, &podSpec, annotations)
+	} else {
+		mode := launchModeFor(device, plan)
+		r.withReadiness(device, &podSpec, mode == launchRun)
+		r.withLauncher(device, &podSpec, annotations, mode, plan)
+	}
 	// The participant is root in the device: it gets no service account token, the runtime's seccomp profile, and
 	// optionally its own user namespace.
 	hardenPod(&podSpec, false, r.TerminationGraceSeconds)
 	// Every device may ping: unprivileged ICMP echo sockets (a safe sysctl), so ping needs no NET_RAW.
 	podSpec.SecurityContext.Sysctls = []corev1.Sysctl{{Name: "net.ipv4.ping_group_range", Value: profiles.PingGroupRange}}
 	// A microVM has its own kernel: the VM is the wall, and Kata does not run a pod in a user namespace of the host.
-	if r.Security.UserNamespaces && podSpec.RuntimeClassName == nil {
+	// A vm has its own kernel too, and QEMU needs the host's /dev/kvm and /dev/net/tun, which a user namespace would not map.
+	if r.Security.UserNamespaces && podSpec.RuntimeClassName == nil && !vmDevice {
 		hostUsers := false
 		podSpec.HostUsers = &hostUsers
 	}
@@ -589,7 +600,11 @@ func (r *DeviceReconciler) refuseUncached(device *laboratoryv1alpha1.Device) err
 		return nil
 	}
 	rw := imagecache.Rewriter{Prefix: device.Spec.ImageMirror, Registries: r.MirrorRegistries}.For(names.TenantOf(device.Labels))
-	for _, img := range []string{device.Spec.Image, r.NetConfigImage} {
+	images := []string{device.Spec.Image, r.NetConfigImage}
+	if isVM(device) {
+		images = append(images, r.VMLauncherImage)
+	}
+	for _, img := range images {
 		if _, err := rw.RewriteRequired(img); err != nil {
 			return err
 		}
@@ -988,14 +1003,20 @@ func (r *DeviceReconciler) publishDevicePlacement(ctx context.Context, device *l
 // errProfileUnsupported: the device asks for a profile this laboratory does not run. No pod is made, whatever the path.
 var errProfileUnsupported = stderrors.New("the device profile is not supported by this laboratory")
 
-// profileRunnable says the profile can start here: it is offered, and a microVM has its RuntimeClass. An unrunnable profile must never
+// profileRunnable says the profile can start here: it is offered, a microVM has its RuntimeClass and a vm has its launcher image. An unrunnable profile must never
 // become a plain container (weaker isolation), so every path that makes a pod asks first.
 func (r *DeviceReconciler) profileRunnable(profile laboratoryv1alpha1.DeviceProfile) bool {
 	p := string(profile.Effective())
 	if !r.Profiles.Supported(p) {
 		return false
 	}
-	return p != nodecap.ProfileMicroVM || r.runtimeClassFor(p) != nil
+	switch p {
+	case nodecap.ProfileMicroVM:
+		return r.runtimeClassFor(p) != nil
+	case nodecap.ProfileVM:
+		return r.VMLauncherImage != ""
+	}
+	return true
 }
 
 // refuseUnrunnableProfile fails closed: it records the reason and returns errProfileUnsupported for a device whose profile cannot run.

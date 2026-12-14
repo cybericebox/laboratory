@@ -13,7 +13,7 @@ import (
 )
 
 // profileRefusals adds, to the per-item refusals, the items whose devices ask for a profile that cannot run: PROFILE_UNSUPPORTED
-// for vm, an unknown profile or one switched off here, PROFILE_UNAVAILABLE when no running node can run it and the autoscaler is
+// for an unknown profile or one switched off here (vm included), PROFILE_UNAVAILABLE when no running node can run it and the autoscaler is
 // not known to add one. An item already refused keeps its refusal. Nodes are read once, and only when some device needs them.
 func (h *Handler) profileRefusals(ctx context.Context, items []*protobuf.LabItem, variants map[string]*labVariant, refused []error) ([]error, error) {
 	policy := h.features.Profiles
@@ -59,7 +59,7 @@ func (h *Handler) nodeProfiles(ctx context.Context) ([]*protobuf.NodeProfileCapa
 		return nil, err
 	}
 	var out []*protobuf.NodeProfileCapacity
-	for _, profile := range []string{nodecap.ProfileContainer, nodecap.ProfileMicroVM} {
+	for _, profile := range []string{nodecap.ProfileContainer, nodecap.ProfileMicroVM, nodecap.ProfileVM} {
 		if !policy.Supported(profile) {
 			continue
 		}
