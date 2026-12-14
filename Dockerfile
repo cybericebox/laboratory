@@ -1,6 +1,6 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1
 
-# One Dockerfile, six images (build targets): controller, agent, proxy, node, lab, vm.
+# One Dockerfile, seven images (build targets): controller, agent, proxy, node, lab, vm, guestagent.
 # Each image carries only the code of its own domain, on a minimal base pinned by digest:
 #   controller  /manager                                  distroless static, non-root, no shell
 #   agent       /agent                                    distroless static, non-root, no shell
@@ -11,6 +11,8 @@
 #               no package manager (root: the pods need NET_ADMIN, which Kubernetes gives only to root)
 #   vm          /vm     (run, ready, ga) + QEMU, qemu-img, OVMF, ip and tc                     alpine, amd64 only (QEMU runs
 #               with KVM on amd64 nodes), root: taps and tc need NET_ADMIN
+#   guestagent  /guestagent (linux-amd64/guestagent, windows-amd64/guestagent.exe, the systemd unit, INSTALL.md)   scratch, amd64: only
+#               files, for the authors of VM disk images; it is not run
 # Multi-component binaries pick the component by first argument, or by the name they
 # are started as (the host copy of cni-gate).
 ARG ALPINE=mirror.gcr.io/library/alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
@@ -59,6 +61,13 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM builder AS build-vm
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/vm ./cmd/vm
+
+# The guest agent (cmd/guestagent) for both guest systems: the binaries are cross-compiled here, whatever the platform of the build.
+FROM builder AS build-guestagent
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/guestagent/linux-amd64/guestagent ./cmd/guestagent && \
+    GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/guestagent/windows-amd64/guestagent.exe ./cmd/guestagent && \
+    cp cmd/guestagent/cybericebox-guestagent.service cmd/guestagent/INSTALL.md /out/guestagent/
 
 # CNI plugins for the node image: only the ones the node-agent installs on the host. They run on
 # the HOST, which is glibc, so they must be static: the alpine package builds them against musl
@@ -139,3 +148,8 @@ RUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf iproute2 && \
 COPY --from=build-vm /out/vm /vm
 ENTRYPOINT ["/vm"]
 CMD ["run"]
+
+# The guest agent for the authors of VM disk images: a carrier of files, never run as a container (no entrypoint, no shell). A disk image
+# build copies from it (COPY --from=cybericebox/laboratory-guestagent:<tag> /guestagent/ ...); /guestagent/INSTALL.md says how.
+FROM --platform=${VM_PLATFORM} scratch AS guestagent
+COPY --from=build-guestagent /out/guestagent/ /guestagent/

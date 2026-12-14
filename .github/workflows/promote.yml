@@ -44,7 +44,7 @@ permissions:
   contents: read
 
 env:
-  IMAGES: cybericebox/laboratory-controller cybericebox/laboratory-agent cybericebox/laboratory-proxy cybericebox/laboratory-node cybericebox/laboratory-lab cybericebox/laboratory-vm
+  IMAGES: cybericebox/laboratory-controller cybericebox/laboratory-agent cybericebox/laboratory-proxy cybericebox/laboratory-node cybericebox/laboratory-lab cybericebox/laboratory-vm cybericebox/laboratory-guestagent
   CHART_REPO: cybericebox/laboratory
   RC: ${{ inputs.rc }}
 

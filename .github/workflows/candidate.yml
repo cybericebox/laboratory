@@ -1,7 +1,7 @@
 name: Candidate
 
 # A push to a release line (release/X.Y: the first one is the cut made by the operator, the others are merged pull requests) builds the
-# next candidate vX.Y.Z-rc.N: the six images, the Helm chart (version X.Y.Z-rc.N, appVersion vX.Y.Z-rc.N, so staging can install it from
+# next candidate vX.Y.Z-rc.N: the seven images, the Helm chart (version X.Y.Z-rc.N, appVersion vX.Y.Z-rc.N, so staging can install it from
 # the registry) and, last, the git tag with a GitHub pre-release. Z is 0 while the line has no final release, otherwise the newest final
 # patch + 1 (after vX.Y.0 is promoted the next merge gives vX.Y.1-rc.1); N counts up from 1 (.github/scripts/release_version.py).
 #
@@ -109,6 +109,11 @@ jobs:
           - name: vm
             image: cybericebox/laboratory-vm
             target: vm
+            platforms: linux/amd64
+          # The guest agent for VM disk image authors: files only, amd64.
+          - name: guestagent
+            image: cybericebox/laboratory-guestagent
+            target: guestagent
             platforms: linux/amd64
     steps:
       - name: Check repository
