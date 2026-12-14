@@ -111,6 +111,9 @@ type LabReconciler struct {
 	// NetConfigImage is the image of the device netconfig init-container, pinned
 	// together with the device images.
 	NetConfigImage string
+	// VMLauncherImage is the image of the launcher of a vm-profile device's pod, pinned with the images of a lab that has one; empty: no
+	// vm profile.
+	VMLauncherImage string
 	// Workers is how many labs are reconciled at once (0 = 1). A lab is never reconciled by two workers at once; what the
 	// reconciles of different labs share (the codes of one namespace, the pools) is guarded, see device_code.go.
 	Workers int

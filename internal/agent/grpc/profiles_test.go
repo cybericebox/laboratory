@@ -20,6 +20,9 @@ func profileRequest(profile laboratoryv1alpha1.DeviceProfile) *protobuf.CreateLa
 	spec := laboratoryv1alpha1.LabSpec{}
 	spec.Gateways = []laboratoryv1alpha1.GatewayTemplate{{Name: "entry", Kind: laboratoryv1alpha1.GatewayKindVPN}}
 	spec.Devices = []laboratoryv1alpha1.DeviceTemplate{{Name: "web", Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "nginx", Profile: profile}}
+	if profile == laboratoryv1alpha1.DeviceProfileVM {
+		spec.Devices[0].VM = &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSLinux}
+	}
 	raw, _ := json.Marshal(spec)
 	return &protobuf.CreateLabsRequest{
 		Variants: []*protobuf.LabVariant{{VariantId: "v", SpecJson: raw}},
@@ -150,5 +153,48 @@ func TestCapacityReportsNodeProfiles(t *testing.T) {
 	got, _ = h.nodeProfiles(ctx)
 	if len(got) != 1 || got[0].Profile != "container" || !got[0].AvailableNow || got[0].ScaleUpKnown {
 		t.Fatalf("only container, unknown scale-up: %v", got)
+	}
+}
+
+// The vm profile is offered when the laboratory says so, and needs a running node with the vm label (or a node group that can add one).
+func TestCreateLabVMProfile(t *testing.T) {
+	h, k := newTestHandler(t)
+	ctx := context.Background()
+	readyGroup(t, h, k, "g", "g", nil)
+
+	h.features.Profiles = nodecap.ProfilePolicy{MicroVM: true}
+	res, err := h.CreateLabs(ctx, profileRequest(laboratoryv1alpha1.DeviceProfileVM))
+	wantStates(t, res, err, stFailed)
+	wantProfileReason(t, res, client.ReasonProfileUnsupported)
+
+	h.features.Profiles = nodecap.ProfilePolicy{VM: true}
+	addNode(t, k, "micro", map[string]string{names.LabelProfileMicroVM: "true", names.LabelRuntimeKataCLH: "true"})
+	res, err = h.CreateLabs(ctx, profileRequest(laboratoryv1alpha1.DeviceProfileVM))
+	wantStates(t, res, err, stFailed)
+	wantProfileReason(t, res, client.ReasonProfileUnavailable)
+
+	addNode(t, k, "kvm", map[string]string{names.LabelProfileVM: "true"})
+	res, err = h.CreateLabs(ctx, profileRequest(laboratoryv1alpha1.DeviceProfileVM))
+	wantStates(t, res, err, stCreated)
+	lab, err := h.cs.LaboratoryV1alpha1().Labs("g").Get(ctx, "a", metav1.GetOptions{})
+	if err != nil || lab.Spec.Devices[0].Profile != laboratoryv1alpha1.DeviceProfileVM {
+		t.Fatalf("the profile must reach the Lab: %+v %v", lab, err)
+	}
+}
+
+func TestCapacityReportsTheVMProfile(t *testing.T) {
+	h, k := newTestHandler(t)
+	h.features.Profiles = nodecap.ProfilePolicy{VM: true, VMOverhead: nodecap.Amount{CPU: 100, Memory: 256 << 20}, ScaleUp: []string{"vm"}}
+	addNode(t, k, "kvm", map[string]string{names.LabelProfileVM: "true"})
+	got, err := h.nodeProfiles(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Profile != "container" {
+		t.Fatalf("container and vm are offered: %v", got)
+	}
+	p := got[1]
+	if p.Profile != "vm" || !p.AvailableNow || !p.ScaleUpKnown || !p.AvailableAfterScaleUp || p.OverheadCpuMillicores != 100 || p.OverheadMemoryBytes != 256<<20 {
+		t.Errorf("got %v", p)
 	}
 }

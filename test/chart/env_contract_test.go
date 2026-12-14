@@ -532,7 +532,8 @@ func TestOperatorBuiltPodsGiveTheirBinariesOnlyWhatTheyRead(t *testing.T) {
 		}
 	}
 	// what the operator gives to pods of other binaries (devices, the probe, the checker) is not in this contract
-	other := map[string]bool{"NETCONFIG": true}
+	// the variables of the vm launcher (cmd/vm, device_vm.go) are read by that binary, not by a group pod
+	other := map[string]bool{"NETCONFIG": true, "VM_OS": true, "VM_FIRMWARE": true, "VM_CPUS": true, "VM_MEMORY_MIB": true, "VM_DISK_SIZE_GI": true, "VM_IFACES": true, "VM_ALLOW_TCG": true}
 	var dead []string
 	for name, file := range given {
 		if !envName.MatchString(name) {

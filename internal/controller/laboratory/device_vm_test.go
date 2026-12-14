@@ -1,0 +1,220 @@
+package laboratory
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
+	"github.com/cybericebox/laboratory/internal/imagecache"
+	"github.com/cybericebox/laboratory/internal/names"
+	"github.com/cybericebox/laboratory/internal/nodecap"
+	"github.com/cybericebox/laboratory/internal/portkeeper"
+	"github.com/cybericebox/laboratory/internal/profiles"
+)
+
+func vmReconciler() *DeviceReconciler {
+	return &DeviceReconciler{
+		LabNodeSelector: map[string]string{"pool": "lab"},
+		Profiles:        nodecap.ProfilePolicy{VM: true},
+		VMLauncherImage: "registry/laboratory-vm:1.0.0",
+		NetConfigImage:  "registry/laboratory-node:1.0.0",
+		Defaults:        DeviceDefaults{CPU: "100m", Memory: "256Mi", VMCPU: "2", VMMemory: "2Gi", VMOverheadCPU: "100m", VMOverheadMemory: "256Mi", VMDiskSizeGi: 20},
+	}
+}
+
+func vmDevice() *laboratoryv1alpha1.Device {
+	d := deviceOf(laboratoryv1alpha1.DeviceProfileVM)
+	d.Spec.Image = "registry/disks/win:1"
+	d.Spec.VM = &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSWindows, Firmware: laboratoryv1alpha1.VMFirmwareUEFI, DiskSizeGi: 40}
+	d.Spec.Resources = &laboratoryv1alpha1.DeviceResources{CPULimit: "3", MemoryLimit: "4Gi"}
+	d.Spec.Interfaces = []laboratoryv1alpha1.InterfaceSpec{{Name: "eth0"}, {Name: "eth1"}}
+	return d
+}
+
+func envOf(c corev1.Container) map[string]string {
+	out := map[string]string{}
+	for _, e := range c.Env {
+		out[e.Name] = e.Value
+	}
+	return out
+}
+
+func TestVMDevicePod(t *testing.T) {
+	r := vmReconciler()
+	r.Security.UserNamespaces = true
+	_, _, ann, spec := r.workloadTemplate(vmDevice())
+
+	if spec.RuntimeClassName != nil || spec.HostUsers != nil {
+		t.Errorf("no RuntimeClass and no user namespace: %v %v", spec.RuntimeClassName, spec.HostUsers)
+	}
+	if spec.NodeSelector["pool"] != "lab" || spec.NodeSelector[names.LabelProfileVM] != "true" || len(spec.NodeSelector) != 2 {
+		t.Errorf("selector: %v", spec.NodeSelector)
+	}
+	if len(spec.InitContainers) != 0 || len(spec.Containers) != 1 {
+		t.Fatalf("one container, no init container (no netconfig): %d init, %d containers", len(spec.InitContainers), len(spec.Containers))
+	}
+	c := spec.Containers[0]
+	if c.Name != "web" || c.Image != "registry/laboratory-vm:1.0.0" || !slices.Equal(c.Command, []string{"/vm", "run"}) || c.EnvFrom != nil {
+		t.Errorf("container: %s %s %v %v", c.Name, c.Image, c.Command, c.EnvFrom)
+	}
+	env := envOf(c)
+	for k, want := range map[string]string{"VM_OS": "windows", "VM_FIRMWARE": "uefi", "VM_CPUS": "3", "VM_MEMORY_MIB": "4096", "VM_DISK_SIZE_GI": "40", "VM_IFACES": "eth0,eth1", "VM_ALLOW_TCG": "false"} {
+		if env[k] != want {
+			t.Errorf("%s = %q, want %q", k, env[k], want)
+		}
+	}
+	// the pod costs the guest and the overhead
+	if got := c.Resources.Limits.Memory().Value(); got != 4<<30+256<<20 {
+		t.Errorf("memory limit %d", got)
+	}
+	if got := c.Resources.Limits.Cpu().MilliValue(); got != 3100 {
+		t.Errorf("cpu limit %d", got)
+	}
+	for _, res := range []string{profiles.KVMResource, profiles.TUNResource} {
+		one := resource.MustParse("1")
+		if q := c.Resources.Limits[corev1.ResourceName(res)]; !q.Equal(one) {
+			t.Errorf("limit %s = %v", res, q)
+		}
+		if q := c.Resources.Requests[corev1.ResourceName(res)]; !q.Equal(one) {
+			t.Errorf("request %s = %v", res, q)
+		}
+	}
+	if caps := c.SecurityContext.Capabilities; len(caps.Add) != 1 || caps.Add[0] != "NET_ADMIN" || caps.Drop[0] != "ALL" {
+		t.Errorf("caps: %+v", caps)
+	}
+	if spec.SecurityContext.SeccompProfile == nil || spec.SecurityContext.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Error("the runtime default seccomp profile stays")
+	}
+	// volumes
+	vols := map[string]corev1.Volume{}
+	for _, v := range spec.Volumes {
+		vols[v.Name] = v
+	}
+	disk := vols["vm-disk"].Image
+	if disk == nil || disk.Reference != "registry/disks/win:1" || disk.PullPolicy != corev1.PullIfNotPresent {
+		t.Errorf("disk volume: %+v", vols["vm-disk"])
+	}
+	if ov := vols["vm-overlay"].EmptyDir; ov == nil || ov.SizeLimit.Value() != 41<<30 {
+		t.Errorf("overlay volume: %+v", vols["vm-overlay"])
+	}
+	if run := vols["vm-run"].EmptyDir; run == nil || run.Medium != corev1.StorageMediumMemory || run.SizeLimit.Value() != 16<<20 {
+		t.Errorf("run volume: %+v", vols["vm-run"])
+	}
+	mounts := map[string]corev1.VolumeMount{}
+	for _, m := range c.VolumeMounts {
+		mounts[m.Name] = m
+	}
+	if m := mounts["vm-disk"]; m.MountPath != "/disk" || !m.ReadOnly {
+		t.Errorf("disk mount: %+v", m)
+	}
+	if mounts["vm-overlay"].MountPath != "/overlay" || mounts["vm-run"].MountPath != "/run/vm" {
+		t.Errorf("mounts: %+v", mounts)
+	}
+	if c.ReadinessProbe == nil || !slices.Equal(c.ReadinessProbe.Exec.Command, []string{"/vm", "ready"}) {
+		t.Errorf("readiness: %+v", c.ReadinessProbe)
+	}
+	if _, ok := ann[names.AnnotationPortsSpec]; ok {
+		t.Error("no ports, no keeper list")
+	}
+}
+
+func TestVMDevicePodDefaultsAndMirror(t *testing.T) {
+	r := vmReconciler()
+	d := vmDevice()
+	d.Spec.Resources, d.Spec.VM = nil, &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSLinux}
+	_, _, _, spec := r.workloadTemplate(d)
+	env := envOf(spec.Containers[0])
+	for k, want := range map[string]string{"VM_OS": "linux", "VM_FIRMWARE": "bios", "VM_CPUS": "2", "VM_MEMORY_MIB": "2048", "VM_DISK_SIZE_GI": "20"} {
+		if env[k] != want {
+			t.Errorf("%s = %q, want %q", k, env[k], want)
+		}
+	}
+	r.VMAllowTCG = true
+	_, _, _, spec = r.workloadTemplate(d)
+	if envOf(spec.Containers[0])["VM_ALLOW_TCG"] != "true" {
+		t.Error("allowTCG reaches the launcher")
+	}
+
+	// through the image cache: the disk and the launcher are pulled by the same path and policy, pinned to the digest
+	r = vmReconciler()
+	r.MirrorRegistries = imagecache.DefaultRegistries
+	r.VMLauncherImage = "ghcr.io/cybericebox/laboratory-vm:1.0.0"
+	d.Spec.Image = "ghcr.io/disks/win:1"
+	d.Spec.ImageMirror = "localhost:5035"
+	d.Spec.ImageDigests = map[string]string{"ghcr.io/disks/win:1": "sha256:" + strings.Repeat("a", 64), "ghcr.io/cybericebox/laboratory-vm:1.0.0": "sha256:" + strings.Repeat("b", 64)}
+	_, _, _, spec = r.workloadTemplate(d)
+	disk := spec.Volumes[slices.IndexFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == "vm-disk" })].Image
+	if !strings.HasPrefix(disk.Reference, "localhost:5035/") || !strings.HasSuffix(disk.Reference, "@sha256:"+strings.Repeat("a", 64)) || disk.PullPolicy != corev1.PullAlways {
+		t.Errorf("mirrored disk: %+v", disk)
+	}
+	c := spec.Containers[0]
+	if !strings.HasPrefix(c.Image, "localhost:5035/") || !strings.HasSuffix(c.Image, "@sha256:"+strings.Repeat("b", 64)) || c.ImagePullPolicy != corev1.PullAlways {
+		t.Errorf("mirrored launcher: %s %s", c.Image, c.ImagePullPolicy)
+	}
+}
+
+func TestVMDeviceConsoleStartsTheKeeper(t *testing.T) {
+	r := vmReconciler()
+	d := vmDevice()
+	d.Spec.ConsolePorts = []laboratoryv1alpha1.ConsolePortSpec{{Name: "console0", Native: &laboratoryv1alpha1.NativeConsoleSpec{Kind: laboratoryv1alpha1.NativeConsoleVMSerial}}}
+	if err := r.refuseUnbootstrappable(d); err != nil {
+		t.Fatalf("a vm console needs no service command: %v", err)
+	}
+	_, _, ann, spec := r.workloadTemplate(d)
+	if !strings.Contains(ann[names.AnnotationPortsSpec], `"native":"tcp","port":5000`) {
+		t.Errorf("port list: %s", ann[names.AnnotationPortsSpec])
+	}
+	c := spec.Containers[0]
+	want := []string{names.ProbeBinary, "launch", "-ports", portkeeper.SpecPath, "-user", "0", "--", "/vm", "run"}
+	if !slices.Equal(c.Command, want) {
+		t.Errorf("command %v, want %v", c.Command, want)
+	}
+	if len(spec.InitContainers) != 1 || spec.InitContainers[0].Name != names.ProbeInitContainer {
+		t.Errorf("init containers: %+v", spec.InitContainers)
+	}
+	r.NetConfigImage = ""
+	if err := r.refuseUnbootstrappable(d); err == nil {
+		t.Error("a console with no node image to start the keeper from is refused")
+	}
+}
+
+func TestVMProfileRunnable(t *testing.T) {
+	r := vmReconciler()
+	if !r.profileRunnable(laboratoryv1alpha1.DeviceProfileVM) || r.refuseUnrunnableProfile(vmDevice()) != nil {
+		t.Fatal("a vm runs when offered and the launcher image is known")
+	}
+	r.VMLauncherImage = ""
+	if r.profileRunnable(laboratoryv1alpha1.DeviceProfileVM) || r.refuseUnrunnableProfile(vmDevice()) == nil {
+		t.Error("no launcher image, no vm: never a plain container")
+	}
+	r = vmReconciler()
+	r.Profiles.VM = false
+	if r.profileRunnable(laboratoryv1alpha1.DeviceProfileVM) {
+		t.Error("vm switched off")
+	}
+	d := vmDevice()
+	d.Spec.VM = nil
+	if err := vmReconciler().refuseUnbootstrappable(d); err == nil {
+		t.Error("a vm device without its settings is refused")
+	}
+}
+
+// A container and a microVM pod are what they were: the vm code touches neither.
+func TestVMLeavesContainerPodsAlone(t *testing.T) {
+	r := vmReconciler()
+	r.Profiles.MicroVM = true
+	r.MicroVMRuntimeClass = "cybericebox-microvm"
+	_, _, _, spec := r.workloadTemplate(deviceOf(""))
+	c := spec.Containers[0]
+	if c.Image != "nginx" || c.Command != nil || len(c.Env) != 0 || len(spec.Volumes) != 0 || c.Resources.Limits.Memory().Value() != 256<<20 {
+		t.Errorf("container pod changed: %+v", c)
+	}
+	_, _, _, spec = r.workloadTemplate(deviceOf(laboratoryv1alpha1.DeviceProfileMicroVM))
+	if spec.Containers[0].Resources.Limits.Memory().Value() != 256<<20 || spec.Containers[0].Image != "nginx" {
+		t.Errorf("microvm pod changed: %+v", spec.Containers[0].Resources)
+	}
+}
