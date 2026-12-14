@@ -287,3 +287,26 @@ func sysfsEntry(t *testing.T) string {
 	}
 	return f
 }
+
+// The kvm plugin hands out /dev/kvm (read-write, no mknod) and nothing else, under its own socket and device IDs.
+func TestKVMPluginPassesOnlyKVM(t *testing.T) {
+	p := &Plugin{Resource: "devices.cybericebox.com/kvm", Dir: shortDir(t), Slots: 2, Kind: "kvm", HostPath: "/dev/null", ContainerPath: KVMDevice, Permissions: "rw"}
+	if p.socketName() != "cybericebox-kvm.sock" {
+		t.Fatalf("socket %q", p.socketName())
+	}
+	if d := p.devices(true); len(d) != 2 || d[0].ID != "kvm-0" || d[1].ID != "kvm-1" {
+		t.Fatalf("devices %v", d)
+	}
+	resp, err := p.Allocate(context.Background(), &pluginapi.AllocateRequest{ContainerRequests: []*pluginapi.ContainerAllocateRequest{{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := resp.ContainerResponses[0].Devices
+	if len(d) != 1 || d[0].ContainerPath != "/dev/kvm" || d[0].HostPath != "/dev/null" || d[0].Permissions != "rw" {
+		t.Fatalf("only /dev/kvm, rw: %+v", d)
+	}
+	p.SetHostPath(filepath.Join(shortDir(t), "absent"))
+	if _, err := p.Allocate(context.Background(), &pluginapi.AllocateRequest{ContainerRequests: []*pluginapi.ContainerAllocateRequest{{}}}); err == nil {
+		t.Fatal("a missing kvm device must fail the allocation")
+	}
+}
