@@ -2685,13 +2685,15 @@ Every service pod, the node-agent included (the node-agent container, the OVS si
 points: measure on your nodes. The kubelet's `podPidsLimit` is a node setting (infrastructure). The directory of the node-agent's socket
 (`/run/cybericebox`) is `0700`: only root can reach the socket that drives pod networking.
 
-Images (one `Dockerfile`, five targets), all bases pinned by digest:
+Images (one `Dockerfile`, six targets), all bases pinned by digest:
 
 - controller, agent and proxy: `gcr.io/distroless/static:nonroot`, user 65532, no shell, no package manager; the final stage holds only the binary.
 - lab (the VPN and gateway pods): built **from scratch** with only the alpine `iptables` and `ip6tables` and their libraries and the `/lab` binary: no shell, no
   busybox, no package manager. It stays root: Kubernetes gives capabilities (NET_ADMIN) only to root.
 - node: alpine with Open vSwitch, iproute2 and a shell, as root: the OVS start script and the host-prep and CNI-install init containers are shell, and the
   node-agent drives the host. It is the one image that keeps a shell, because the role needs it.
+- vm (the pod of a device with the `vm` profile): alpine with QEMU (x86_64), qemu-img, OVMF, iproute2 and the `/vm` launcher, `linux/amd64` only, as root (taps and
+  `tc` need NET_ADMIN). The guest disk is not in it: it comes in the device's own image, mounted at `/disk`.
 
 ### Operator permissions
 
