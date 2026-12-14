@@ -91,6 +91,11 @@ jobs:
             image: cybericebox/laboratory-vm
             target: vm
             platforms: linux/amd64
+          # The guest agent for VM disk image authors: files only, amd64.
+          - name: guestagent
+            image: cybericebox/laboratory-guestagent
+            target: guestagent
+            platforms: linux/amd64
     steps:
       - name: Check repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

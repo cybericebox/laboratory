@@ -634,7 +634,7 @@ scheduler, the quotas and the reservations count the overhead too. The pod asks 
 `cybericebox.com/tun` (both from the node-agent's device plugin), carries only the capability NET_ADMIN, has no RuntimeClass and no user namespace, and
 runs only on nodes labelled `cybericebox.com/profile-vm=true` (the node-agent sets it where `/dev/kvm` exists on an amd64 node). The pod is Ready when
 QEMU runs the guest (`/vm ready`). `console0` of a vm device is `native: {kind: vm-serial}`, the guest's first serial port, served by QEMU as TCP 5000 of the
-pod's loopback and bridged by the port keeper. `vm.allowTCG` lets a guest run without KVM (tests only).
+pod's loopback and bridged by the port keeper. `vm.allowTCG` lets a guest run without KVM (tests only). The guest agent that the disk image must carry (Linux binary and systemd unit, Windows binary and service) is shipped as the file-only image `cybericebox/laboratory-guestagent` (same tag as the other images); `/guestagent/INSTALL.md` in it describes the install.
 
 **Maintenance of a node.** The `lab-group` budget blocks every voluntary eviction in a group namespace, the VPN and gateway pods included, so
 `kubectl drain`, an autopilot upgrade or the autoscaler's scale-down wait on a node that still has lab pods. That is intended: a running lab is
