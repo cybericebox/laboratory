@@ -69,18 +69,28 @@ jobs:
           - name: controller
             image: cybericebox/laboratory-controller
             target: controller
+            platforms: linux/amd64,linux/arm64
           - name: agent
             image: cybericebox/laboratory-agent
             target: agent
+            platforms: linux/amd64,linux/arm64
           - name: proxy
             image: cybericebox/laboratory-proxy
             target: proxy
+            platforms: linux/amd64,linux/arm64
           - name: node
             image: cybericebox/laboratory-node
             target: node
+            platforms: linux/amd64,linux/arm64
           - name: lab
             image: cybericebox/laboratory-lab
             target: lab
+            platforms: linux/amd64,linux/arm64
+          # The VM launcher runs QEMU with KVM: amd64 only.
+          - name: vm
+            image: cybericebox/laboratory-vm
+            target: vm
+            platforms: linux/amd64
     steps:
       - name: Check repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +105,7 @@ jobs:
           file: Dockerfile
           target: ${{ matrix.target }}
           push: false
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platforms }}
           cache-from: type=registry,ref=${{ matrix.image }}:buildcache-release
 
   passed:
