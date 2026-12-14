@@ -1,6 +1,6 @@
-// Package deviceplugin is the kubelet device plugin of the node-agent. It advertises one extended resource,
-// cybericebox.com/tun, and a pod that requests it gets /dev/net/tun passed by the kubelet and nothing else from the
-// host: that is how the `extended` device profile reaches tun without a privileged container or a hostPath.
+// Package deviceplugin is the kubelet device plugin of the node-agent. One Plugin advertises one extended resource and a pod that
+// requests it gets one host device passed by the kubelet and nothing else from the host, with no privileged container or hostPath:
+// cybericebox.com/tun gives /dev/net/tun (the `extended` device profile), devices.cybericebox.com/kvm gives /dev/kvm (the vm profile).
 package deviceplugin
 
 import (
@@ -22,6 +22,13 @@ import (
 // TUNDevice is the host path of the tun device the plugin hands out; the container sees it at the same path.
 const TUNDevice = "/dev/net/tun"
 
+// KVMDevice is the host path of the KVM device; KVMCheckPath is the sysfs entry of the kvm misc device, present exactly when the kvm
+// module is loaded and the CPU has virtualization (the container's own /dev has no kvm even when the host does).
+const (
+	KVMDevice    = "/dev/kvm"
+	KVMCheckPath = "/sys/class/misc/kvm/dev"
+)
+
 // Plugin serves one resource. Its devices are interchangeable virtual slots (the same /dev/net/tun for each), so a node
 // can run as many extended devices as it has slots; the count only bounds that.
 type Plugin struct {
@@ -31,6 +38,11 @@ type Plugin struct {
 	Dir      string // the kubelet's device-plugins directory
 	Slots    int
 	HostPath string // the device on the host as the kubelet sees it (what a container gets); default TUNDevice
+	// Kind names the device in device IDs and messages ("tun", "kvm"); empty: tun. ContainerPath is where the container sees the
+	// device; empty: TUNDevice. Permissions are the cgroup device permissions of the container; empty: "rwm".
+	Kind          string
+	ContainerPath string
+	Permissions   string
 	// CheckPath is what THIS process looks at to see that the device exists on the host. A container's /dev is minimal and has no tun
 	// even when the host does, so the node-agent checks the kernel's sysfs entry of the tun misc device, /sys/class/misc/tun/dev
 	// (present exactly when the tun module is loaded; sysfs shows the host's kernel in a container, read-only, no extra mount).
@@ -73,7 +85,28 @@ func (p *Plugin) interval() time.Duration {
 	return 10 * time.Second
 }
 
-func (p *Plugin) socketName() string { return "cybericebox-tun.sock" }
+func (p *Plugin) kind() string {
+	if p.Kind != "" {
+		return p.Kind
+	}
+	return "tun"
+}
+
+func (p *Plugin) containerPath() string {
+	if p.ContainerPath != "" {
+		return p.ContainerPath
+	}
+	return TUNDevice
+}
+
+func (p *Plugin) permissions() string {
+	if p.Permissions != "" {
+		return p.Permissions
+	}
+	return "rwm"
+}
+
+func (p *Plugin) socketName() string { return "cybericebox-" + p.kind() + ".sock" }
 
 // present says whether the device exists on the host (the tun module is loaded).
 func (p *Plugin) present() bool {
@@ -112,7 +145,7 @@ func (p *Plugin) devices(healthy bool) []*pluginapi.Device {
 	}
 	out := make([]*pluginapi.Device, p.Slots)
 	for i := range out {
-		out[i] = &pluginapi.Device{ID: fmt.Sprintf("tun-%d", i), Health: state}
+		out[i] = &pluginapi.Device{ID: fmt.Sprintf("%s-%d", p.kind(), i), Health: state}
 	}
 	return out
 }
@@ -151,15 +184,15 @@ func (p *Plugin) ListAndWatch(_ *pluginapi.Empty, stream pluginapi.DevicePlugin_
 	}
 }
 
-// Allocate answers with the tun device for every container request: that is all the kubelet passes.
+// Allocate answers with the device of the plugin for every container request: that is all the kubelet passes.
 func (p *Plugin) Allocate(_ context.Context, req *pluginapi.AllocateRequest) (*pluginapi.AllocateResponse, error) {
 	if !p.present() {
-		return nil, fmt.Errorf("%s is not on this node (the tun module is not loaded)", p.hostPath())
+		return nil, fmt.Errorf("%s is not on this node (the %s module is not loaded)", p.hostPath(), p.kind())
 	}
 	resp := &pluginapi.AllocateResponse{}
 	for range req.ContainerRequests {
 		resp.ContainerResponses = append(resp.ContainerResponses, &pluginapi.ContainerAllocateResponse{
-			Devices: []*pluginapi.DeviceSpec{{ContainerPath: TUNDevice, HostPath: p.hostPath(), Permissions: "rwm"}},
+			Devices: []*pluginapi.DeviceSpec{{ContainerPath: p.containerPath(), HostPath: p.hostPath(), Permissions: p.permissions()}},
 		})
 	}
 	return resp, nil

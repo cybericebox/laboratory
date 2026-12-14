@@ -36,6 +36,12 @@ type Config struct {
 	// (the container's own /dev has no tun even when the host does).
 	TunCheckPath string `env:"TUN_CHECK_PATH"   envDefault:"/sys/class/misc/tun/dev"`
 	TunSlots     int    `env:"TUN_SLOTS"         envDefault:"1000"`
+	// VMEnabled is the chart's vm.enabled: the node-agent then also advertises the KVM resource (devices.cybericebox.com/kvm) and
+	// labels the node cybericebox.com/profile-vm=true while the node can run VMs. Off: neither, and the label is left alone.
+	// KVMCheckPath is what the plugin looks at to see that /dev/kvm exists on the HOST (sysfs, as for tun); KVMSlots bounds the VMs per node.
+	VMEnabled    bool   `env:"VM_ENABLED"        envDefault:"false"`
+	KVMCheckPath string `env:"KVM_CHECK_PATH"    envDefault:"/sys/class/misc/kvm/dev"`
+	KVMSlots     int    `env:"KVM_SLOTS"         envDefault:"1000"`
 	// PortPolicingKbps is the rate (kbit/s) a device's veth port may send into the bridge: the storm control of the shared switch
 	// (0 = off). OVSWatchInterval is how often the node-agent asks OVS (database and OpenFlow) for a sign of life; after
 	// OVSWatchFailures misses in a row it exits so that it is restarted and the bridge is programmed again.
