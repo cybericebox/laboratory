@@ -29,15 +29,25 @@ func SetupState(c operator.StateConfig) (StatePolicy, *snapshot.Registry, error)
 	if err != nil {
 		return StatePolicy{}, nil, err
 	}
+	vmQuota, err := c.VMWriteQuotaBytes()
+	if err != nil {
+		return StatePolicy{}, nil, err
+	}
+	vmMaxFile, err := c.VMMaxFileBytes()
+	if err != nil {
+		return StatePolicy{}, nil, err
+	}
 	pol := StatePolicy{
-		MaxFileBytes:    maxFile,
-		MaxEntries:      int32(c.MaxEntries),
-		TenantQuota:     tenantQuota,
-		Enabled:         c.Enabled,
-		Debounce:        c.Debounce,
-		ExcludePaths:    c.ExcludePaths,
-		WriteQuotaBytes: maxBytes,
-		MaxLayers:       c.MaxLayers,
+		VMWriteQuotaBytes: vmQuota,
+		VMMaxFileBytes:    vmMaxFile,
+		MaxFileBytes:      maxFile,
+		MaxEntries:        int32(c.MaxEntries),
+		TenantQuota:       tenantQuota,
+		Enabled:           c.Enabled,
+		Debounce:          c.Debounce,
+		ExcludePaths:      c.ExcludePaths,
+		WriteQuotaBytes:   maxBytes,
+		MaxLayers:         c.MaxLayers,
 	}
 	if !c.Enabled || c.RegistryAddr == "" {
 		return pol, nil, nil
