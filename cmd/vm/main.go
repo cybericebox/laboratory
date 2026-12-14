@@ -65,7 +65,7 @@ func run() int {
 		Log:    logf,
 	}
 	if cfg.Persist {
-		// The engine of the node asks for a capture with SIGUSR1; the handler is installed before the launcher publishes that it can answer.
+		// The engine of the node asks for a capture with SIGUSR1; the handler is in place before the launcher answers.
 		requests := make(chan struct{}, 1)
 		usr1 := make(chan os.Signal, 1)
 		signal.Notify(usr1, syscall.SIGUSR1)
@@ -78,7 +78,10 @@ func run() int {
 			}
 		}()
 		l.Requests = requests
-		l.Capture = &vm.Capturer{Disk: l.Disk, Runner: runner, Dial: dial, Dirs: vm.DefaultCaptureDirs(), Vars: cfg.Firmware == vm.FWUEFI, MaxDepth: cfg.SnapshotMaxDepth, Log: logf}
+		l.Capture = &vm.Capturer{
+			Disk: l.Disk, Runner: runner, Dial: dial, Dirs: vm.DefaultCaptureDirs(),
+			Vars: cfg.Firmware == vm.FWUEFI, MaxDepth: cfg.SnapshotMaxDepth, Log: logf,
+		}
 	}
 	if err := l.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "vm:", err)

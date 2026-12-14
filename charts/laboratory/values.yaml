@@ -332,6 +332,18 @@ vm:
     memory: 256Mi
   # Let the guest run without KVM (software emulation, very slow). Only for tests on a cluster with no /dev/kvm; the pods still select the profile label.
   allowTCG: false
+  # State persistence of a vm device (devices.statePersistence.enabled and the device's persistence.enabled). The launcher freezes the guest's
+  # overlay and saves each frozen qcow2 layer as a layer of the device's snapshot image; a restored device boots the saved chain. Crash-consistent
+  # only (as after a power loss).
+  statePersistence:
+    # The most disk images a saved chain may have (the image's own chain and one layer per capture). A capture past it is refused, the last saved
+    # state is kept and the device shows a warning until it is reset. Up to 128.
+    maxDepth: 32
+    # How long the node-state engine may take for the exit snapshot of a vm device (the last layer is saved before the pod ends and is pushed after).
+    exitTimeout: 120s
+    # terminationGracePeriodSeconds of a vm device with saved state: the guest powers down (20s at most), QEMU quits and the last layer is saved
+    # (60s at most) before the pod ends.
+    terminationGraceSeconds: 120
 # The device profiles the autoscaler node groups can add a node for (container, microvm, vm); empty = not known, so the agent reports no
 # "available after scale-up" and refuses a profile that no running node can run.
 scaleUpProfiles: []

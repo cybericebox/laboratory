@@ -25,9 +25,9 @@ func (r *capRunner) Output(ctx context.Context, name string, args ...string) ([]
 	if name == "qemu-img" && len(args) > 0 {
 		switch args[0] {
 		case "create":
-			r.fakeRunner.mu.Lock()
-			r.fakeRunner.calls = append(r.fakeRunner.calls, append([]string{name}, args...))
-			r.fakeRunner.mu.Unlock()
+			r.mu.Lock()
+			r.calls = append(r.calls, append([]string{name}, args...))
+			r.mu.Unlock()
 			return nil, os.WriteFile(args[len(args)-2], qcow2(qcow2Opts{backing: args[slices.Index(args, "-b")+1]}), 0o644)
 		case "rebase":
 			if r.failRebase > 0 {
@@ -71,14 +71,14 @@ func (m *fakeMonitor) dial(t *testing.T) func(context.Context) (*QMP, error) {
 					m.args = append(m.args, msg.Arguments)
 				}
 				var ret any = map[string]any{}
-				switch {
-				case msg.Execute == m.fail:
+				switch msg.Execute {
+				case m.fail:
 					m.mu.Unlock()
 					_ = enc.Encode(map[string]any{"error": map[string]string{"class": "GenericError", "desc": "refused"}})
 					continue
-				case msg.Execute == "query-blockstats":
+				case "query-blockstats":
 					ret = []map[string]any{{"node-name": "other", "stats": map[string]any{"wr_operations": 99}}, {"node-name": m.node, "stats": map[string]any{"wr_operations": m.writes}}}
-				case msg.Execute == "blockdev-snapshot":
+				case "blockdev-snapshot":
 					m.node, m.writes = msg.Arguments["overlay"].(string), 0
 				}
 				m.mu.Unlock()
