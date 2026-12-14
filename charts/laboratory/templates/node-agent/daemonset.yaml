@@ -227,6 +227,12 @@ spec:
               value: {{ .Release.Namespace | quote }}
             - name: TUN_SLOTS
               value: {{ .Values.nodeAgent.devicePlugin.tunSlots | quote }}
+            {{- if .Values.vm.enabled }}
+            - name: VM_ENABLED
+              value: "true"
+            - name: KVM_SLOTS
+              value: {{ .Values.nodeAgent.devicePlugin.kvmSlots | quote }}
+            {{- end }}
           {{- if include "laboratory.registryEnabled" . }}
             # The lab registry (the image cache, the snapshots): the relay serves 127.0.0.1:5035 (a constant of the image), where containerd reads it
             # as a plain-HTTP localhost registry, and dials the gate's TLS port at registry.gate.address, the internal load balancer: a node has no

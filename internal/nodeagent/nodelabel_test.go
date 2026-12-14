@@ -3,6 +3,7 @@ package nodeagent
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,4 +131,51 @@ func TestNodeLabelerKeepsANewerCheckResult(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// With vm on, the node carries the vm profile label exactly while it can run VMs, and loses it when the node-agent stops. Without
+// the VM check the label is not touched.
+func TestNodeLabelerVMProfileLabel(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n2", Labels: map[string]string{names.LabelProfileVM: "true"}}},
+	).Build()
+	labels := func(name string) map[string]string {
+		var n corev1.Node
+		if err := c.Get(context.Background(), types.NamespacedName{Name: name}, &n); err != nil {
+			t.Fatal(err)
+		}
+		return n.Labels
+	}
+	var capable atomic.Bool
+	capable.Store(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	l1 := &NodeLabeler{Client: c, NodeName: "n1", Interval: 5 * time.Millisecond, VM: capable.Load}
+	l2 := &NodeLabeler{Client: c, NodeName: "n2", Interval: 5 * time.Millisecond}
+	go func() { done <- l1.Start(ctx) }()
+	go func() { done <- l2.Start(ctx) }()
+	wait := func(want string) {
+		deadline := time.Now().Add(5 * time.Second)
+		for labels("n1")[names.LabelProfileVM] != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("label = %q, want %q", labels("n1")[names.LabelProfileVM], want)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	wait("true")
+	capable.Store(false)
+	wait("")
+	capable.Store(true)
+	wait("true")
+	cancel()
+	<-done
+	<-done
+	if _, ok := labels("n1")[names.LabelProfileVM]; ok {
+		t.Errorf("the label must go when the node-agent stops: %v", labels("n1"))
+	}
+	if labels("n2")[names.LabelProfileVM] != "true" {
+		t.Errorf("a labeler without the VM check leaves the label alone: %v", labels("n2"))
+	}
 }
