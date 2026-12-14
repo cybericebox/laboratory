@@ -297,6 +297,11 @@ consoleCables:
   socketUid: 0
   socketGid: 0
 
+vm:
+  # Offer the vm profile (a full VM as a QEMU process in an ordinary pod). The node-agent then runs the KVM device plugin and labels the
+  # nodes that can run VMs.
+  enabled: false
+
 microvm:
   # Offer the microVM profile. Needs Kata Containers with Cloud Hypervisor on KVM nodes (infrastructure installs it and labels the nodes).
   enabled: false
@@ -827,6 +832,9 @@ nodeAgent:
   devicePlugin:
     dir: /var/lib/kubelet/device-plugins
     tunSlots: 1000
+    # With vm.enabled the node-agent also advertises devices.cybericebox.com/kvm (the host's /dev/kvm; a vm device requests one) and
+    # labels a node that can run VMs (kvm present, amd64) cybericebox.com/profile-vm=true. kvmSlots bounds the VMs per node.
+    kvmSlots: 1000
 
   # Requests and limits of the node-agent pod, so that one runaway process cannot starve the node (the pod is privileged
   # and the cluster's other pods share the node). Three groups: the node-agent container, the OVS sidecar, and the short init

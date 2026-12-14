@@ -12,7 +12,11 @@ import (
 // asserting.
 func NewNodeLabeler(mgr ctrl.Manager, cfg *Config, pre PreflightResult) *NodeLabeler {
 	// The state-persistence annotation is the node-state DaemonSet's (it owns the snapshot engine it describes).
-	return &NodeLabeler{Client: mgr.GetClient(), NodeName: cfg.NodeName, Annotations: withoutStatePersistence(pre.Annotations()), Recorder: mgr.GetEventRecorderFor("node-agent-preflight")}
+	l := &NodeLabeler{Client: mgr.GetClient(), NodeName: cfg.NodeName, Annotations: withoutStatePersistence(pre.Annotations()), Recorder: mgr.GetEventRecorderFor("node-agent-preflight")}
+	if cfg.VMEnabled {
+		l.VM = VMCapable(cfg.KVMCheckPath)
+	}
+	return l
 }
 
 // SetupNodeReadiness adds the two things that make this node usable for labs, in order: the label that lab pods require, then the

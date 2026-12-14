@@ -25,7 +25,7 @@ import (
 // nothing else): the same patch that sets the label carries the check's result, and the API server must let it through. The annotation of
 // state persistence is node-state's (TestNodeStateAnnotationAdmission).
 func TestNodeAgentLabelAdmissionAllowsTheCheckAnnotations(t *testing.T) {
-	out, err := helmTemplate(t, "-s", "templates/node-agent/admission-policy.yaml")
+	out, err := helmTemplate(t, "-s", "templates/node-agent/admission-policy.yaml", "--set", "vm.enabled=true")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +103,11 @@ func TestNodeAgentLabelAdmissionAllowsTheCheckAnnotations(t *testing.T) {
 		{"a value that is not a check result", "node-a", `{"metadata":{"annotations":{"` + observation + `":"anything you like"}}}`, false},
 		{"a check result with no code", "node-a", `{"metadata":{"annotations":{"` + observation + `":"unavailable: no code"}}}`, false},
 		{"a finalizer", "node-a", `{"metadata":{"finalizers":["example.com/evil"]}}`, false},
+		{"the vm profile label", "node-a", `{"metadata":{"labels":{"cybericebox.com/profile-vm":"true"}}}`, true},
+		{"the vm profile label removed", "node-a", `{"metadata":{"labels":{"cybericebox.com/profile-vm":null}}}`, true},
+		{"the vm profile label of another node", "node-b", `{"metadata":{"labels":{"cybericebox.com/profile-vm":"true"}}}`, false},
+		{"the vm profile label with another value", "node-a", `{"metadata":{"labels":{"cybericebox.com/profile-vm":"yes"}}}`, false},
+		{"the microvm profile label is not the node-agent's", "node-a", `{"metadata":{"labels":{"cybericebox.com/profile-microvm":"true"}}}`, false},
 		{"another label", "node-a", `{"metadata":{"labels":{"evil":"x"}}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
