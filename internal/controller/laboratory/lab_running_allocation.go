@@ -232,7 +232,7 @@ func (r *LabReconciler) observeConfiguredRunningAllocation(ctx context.Context, 
 		d := o.byName[template.Name]
 		// A device refused for its memory (above limits.device.maxMemory, never ran) is configured at nothing: it never starts. One
 		// that ran is configured at its declared size, the size it is recreated with.
-		refused := refusedForMemory(d, template.Name, template.Resources, r.Defaults)
+		refused := refusedForMemory(d, template.Profile, template.Name, template.Resources, r.Defaults)
 		configured := corev1.ResourceRequirements{}
 		if !refused {
 			configured = deviceResources(&lab.Device{Spec: lab.DeviceSpec{Resources: template.Resources, Profile: template.Profile}}, r.Defaults)
