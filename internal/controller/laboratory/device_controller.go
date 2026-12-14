@@ -58,6 +58,12 @@ type DeviceReconciler struct {
 	// the vm profile cannot run here. VMAllowTCG lets the guest run without KVM (tests only).
 	VMLauncherImage string
 	VMAllowTCG      bool
+	// VMSnapshotMaxDepth is the most images a vm device's disk chain may reach when its state is saved (default 32); VMTerminationGraceSeconds is
+	// the grace period of the pod of a vm device with saved state (default 120: the guest powers down, then its last disk layer is saved).
+	VMSnapshotMaxDepth        int
+	VMTerminationGraceSeconds int64
+	// VMExitTimeout is how long the node-state engine may take for the exit snapshot of a vm device (default 120s).
+	VMExitTimeout time.Duration
 	// TerminationGraceSeconds is the terminationGracePeriodSeconds of the device pods; 0 = the Kubernetes default.
 	TerminationGraceSeconds int64
 	// NetConfigImage is the image used for the optional init-container that
@@ -137,6 +143,9 @@ func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	if deviceStateEnabled(&device) {
+		if err := r.refuseVMRescue(&device); err != nil {
+			return ctrl.Result{}, err
+		}
 		return r.reconcilePod(ctx, &device)
 	}
 	return r.reconcileWorkload(ctx, &device)
@@ -580,6 +589,10 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 	// The participant is root in the device: it gets no service account token, the runtime's seccomp profile, and
 	// optionally its own user namespace.
 	hardenPod(&podSpec, false, r.TerminationGraceSeconds)
+	if vmDevice && deviceStateEnabled(device) {
+		// The guest powers down, QEMU quits, and the last disk layer is saved, all before the pod ends.
+		setTerminationGrace(&podSpec, r.vmGraceSeconds())
+	}
 	// Every device may ping: unprivileged ICMP echo sockets (a safe sysctl), so ping needs no NET_RAW.
 	podSpec.SecurityContext.Sysctls = []corev1.Sysctl{{Name: "net.ipv4.ping_group_range", Value: profiles.PingGroupRange}}
 	// A microVM has its own kernel: the VM is the wall, and Kata does not run a pod in a user namespace of the host.
