@@ -9,8 +9,9 @@ import (
 type Machine struct {
 	Config Config
 	NICs   []NIC
-	Disk   string // the disk image the guest boots (the overlay)
-	KVM    bool   // false: software emulation (tests only)
+	Chain  []Image // the validated base images, top first
+	Disk   string  // the overlay the guest boots
+	KVM    bool    // false: software emulation (tests only)
 }
 
 // QEMUArgs builds the arguments of qemu-system-x86_64. It is a pure function of the machine.
@@ -40,11 +41,11 @@ func QEMUArgs(m Machine) []string {
 			"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+OVMFCodeFile,
 			"-drive", "if=pflash,format=raw,unit=1,file="+OVMFVarsFile)
 	}
-	args = append(args, "-drive", "if=none,id=disk0,format=qcow2,file="+m.Disk)
+	args = append(args, blockdevArgs(m)...)
 	if win {
-		args = append(args, "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0,bootindex=0")
+		args = append(args, "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=overlay,bus=ahci0.0,bootindex=0")
 	} else {
-		args = append(args, "-device", "virtio-blk-pci,drive=disk0,bootindex=0")
+		args = append(args, "-device", "virtio-blk-pci,drive=overlay,bootindex=0")
 	}
 	model := "virtio-net-pci"
 	if win {
@@ -71,3 +72,28 @@ func QEMUArgs(m Machine) []string {
 
 // QEMUCommandLine is for log messages.
 func QEMUCommandLine(args []string) string { return "qemu-system-x86_64 " + strings.Join(args, " ") }
+
+// blockdevArgs pins the whole disk chain: one file node and one format node per image, each with its format given, and the backing of
+// every node named explicitly. QEMU never probes a format and never opens a backing file named inside an image.
+func blockdevArgs(m Machine) []string {
+	var args []string
+	backing := ""
+	for i := len(m.Chain) - 1; i >= 0; i-- {
+		img := m.Chain[i]
+		f, d := fmt.Sprintf("f%d", i), fmt.Sprintf("d%d", i)
+		args = append(args, "-blockdev", fmt.Sprintf("driver=file,node-name=%s,filename=%s,read-only=on", f, escapeOpt(img.Path)))
+		node := fmt.Sprintf("driver=%s,node-name=%s,file=%s,read-only=on", img.Format, d, f)
+		if img.Format == FormatQcow2 && backing != "" {
+			// the bottom image has no backing file (checked), so nothing is left for QEMU to open by itself
+			node += ",backing=" + backing
+		}
+		args = append(args, "-blockdev", node)
+		backing = d
+	}
+	return append(args,
+		"-blockdev", "driver=file,node-name=ofile,filename="+escapeOpt(m.Disk),
+		"-blockdev", "driver=qcow2,node-name=overlay,file=ofile,backing="+backing)
+}
+
+// escapeOpt doubles the commas of a value in a QEMU option string.
+func escapeOpt(s string) string { return strings.ReplaceAll(s, ",", ",,") }

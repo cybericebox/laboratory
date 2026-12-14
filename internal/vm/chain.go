@@ -1,10 +1,9 @@
 package vm
 
 import (
-	"encoding/json"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"strings"
 )
@@ -15,30 +14,119 @@ const (
 	FormatRaw   = "raw"
 )
 
-// ChainEntry is one image of a backing chain, as "qemu-img info --backing-chain --output=json" prints it (top image first).
-type ChainEntry struct {
-	Filename        string `json:"filename"`
-	Format          string `json:"format"`
-	VirtualSize     int64  `json:"virtual-size"`
-	BackingFilename string `json:"backing-filename"`
-	FullBackingName string `json:"full-backing-filename"`
+// MaxChainDepth is the longest backing chain the launcher follows.
+const MaxChainDepth = 16
+
+const (
+	qcow2Magic       = 0x514649fb
+	qcow2MaxHeader   = 64 << 10
+	extDataFile      = 0x44415441
+	extBackingFormat = 0xe2792aca
+	incompatExtData  = 1 << 2
+	maxBackingName   = 1023
+)
+
+// Image is one image of the validated backing chain. Path is absolute and lies inside the disk directory.
+type Image struct {
+	Path        string
+	Format      string
+	VirtualSize int64
 }
 
-// ParseChain decodes the output of qemu-img info --backing-chain.
-func ParseChain(out []byte) ([]ChainEntry, error) {
-	var chain []ChainEntry
-	if err := json.Unmarshal(out, &chain); err != nil {
-		// a single image is printed as one object by older qemu-img
-		var one ChainEntry
-		if err2 := json.Unmarshal(out, &one); err2 != nil || one.Filename == "" {
-			return nil, fmt.Errorf("cannot read the output of qemu-img info: %w", err)
+// Header is what the launcher reads from the first bytes of an image itself, without letting qemu-img or QEMU follow any
+// reference of an untrusted file.
+type Header struct {
+	Format        string
+	VirtualSize   int64 // qcow2 only; the size of a raw image is its file size
+	Backing       string
+	BackingFormat string
+}
+
+// ParseHeader reads a qcow2 header from head (the start of the file). backingAt reads n bytes at an offset of the file (the backing
+// file name). A file without the qcow2 magic is raw. A qcow2 image that references anything outside itself (an external data file),
+// is encrypted or uses an unknown layout is refused.
+func ParseHeader(head []byte, backingAt func(off uint64, n uint32) ([]byte, error)) (Header, error) {
+	if len(head) < 4 || binary.BigEndian.Uint32(head) != qcow2Magic {
+		return Header{Format: FormatRaw}, nil
+	}
+	if len(head) < 72 {
+		return Header{}, errors.New("the qcow2 header is truncated")
+	}
+	be := binary.BigEndian
+	version := be.Uint32(head[4:])
+	if version != 2 && version != 3 {
+		return Header{}, fmt.Errorf("qcow2 version %d is not supported", version)
+	}
+	if be.Uint32(head[32:]) != 0 {
+		return Header{}, errors.New("an encrypted disk image cannot be booted")
+	}
+	h := Header{Format: FormatQcow2, VirtualSize: int64(be.Uint64(head[24:]))}
+	if h.VirtualSize <= 0 {
+		return Header{}, errors.New("the qcow2 size is invalid")
+	}
+	extStart := 72
+	if version == 3 {
+		if len(head) < 104 {
+			return Header{}, errors.New("the qcow2 header is truncated")
 		}
-		chain = []ChainEntry{one}
+		if be.Uint64(head[72:])&incompatExtData != 0 {
+			return Header{}, errors.New("a disk image with an external data file is not allowed: the image must be self-contained")
+		}
+		extStart = int(be.Uint32(head[100:]))
+		if extStart < 104 || extStart > len(head) {
+			return Header{}, errors.New("the qcow2 header length is invalid")
+		}
 	}
-	if len(chain) == 0 {
-		return nil, errors.New("qemu-img info returned no image")
+	for off := extStart; ; {
+		if off+8 > len(head) {
+			return Header{}, errors.New("the qcow2 header extensions are truncated or too large")
+		}
+		typ, n := be.Uint32(head[off:]), int(be.Uint32(head[off+4:]))
+		if typ == 0 {
+			break
+		}
+		off += 8
+		if n < 0 || off+n > len(head) {
+			return Header{}, errors.New("the qcow2 header extensions are truncated or too large")
+		}
+		switch typ {
+		case extDataFile:
+			return Header{}, errors.New("a disk image with an external data file is not allowed: the image must be self-contained")
+		case extBackingFormat:
+			h.BackingFormat = string(head[off : off+n])
+		}
+		off += (n + 7) &^ 7
 	}
-	return chain, nil
+	bOff, bLen := be.Uint64(head[8:]), be.Uint32(head[16:])
+	if bOff != 0 && bLen != 0 {
+		if bLen > maxBackingName {
+			return Header{}, errors.New("the backing file name is too long")
+		}
+		raw, err := backingAt(bOff, bLen)
+		if err != nil {
+			return Header{}, fmt.Errorf("cannot read the backing file name: %w", err)
+		}
+		h.Backing = string(raw)
+	}
+	return h, nil
+}
+
+// ValidBackingName accepts only a plain relative path: no protocol prefix (nbd:, http:, json:, file:), no absolute path, no "..".
+func ValidBackingName(name string) error {
+	switch {
+	case name == "":
+		return errors.New("empty backing file name")
+	case strings.ContainsAny(name, ":\\") || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return fmt.Errorf("backing file name %q is not a plain file name (protocols and special characters are refused)", name)
+	case path.IsAbs(name):
+		return fmt.Errorf("backing file name %q is absolute: backing names must be relative", name)
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == ".." {
+			return fmt.Errorf("backing file name %q leaves the disk directory", name)
+		}
+	}
+	return nil
 }
 
 // TopName cleans the content of /disk/top: a plain relative file name inside the disk directory.
@@ -47,50 +135,10 @@ func TopName(content string) (string, error) {
 	if name == "" {
 		return "", errors.New("the image has no disk: /disk/top is empty")
 	}
-	if path.IsAbs(name) || path.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") {
+	if err := ValidBackingName(name); err != nil || path.Clean(name) != name {
 		return "", fmt.Errorf("/disk/top must name a file inside /disk, got %q", name)
 	}
 	return name, nil
-}
-
-// ValidateChain checks that every image of the chain lies inside dir, that the format is qcow2 (raw only at the bottom) and that
-// every backing file exists (exists reports it). It returns the top image's format and virtual size.
-func ValidateChain(chain []ChainEntry, dir string, exists func(string) bool) (format string, size int64, err error) {
-	if len(chain) == 0 {
-		return "", 0, errors.New("the disk chain is empty")
-	}
-	root := path.Clean(dir) + "/"
-	for i, e := range chain {
-		if !strings.HasPrefix(path.Clean(e.Filename), root) {
-			return "", 0, fmt.Errorf("disk image %q lies outside %s", e.Filename, dir)
-		}
-		last := i == len(chain)-1
-		switch {
-		case e.Format == FormatQcow2:
-		case e.Format == FormatRaw && last:
-		default:
-			return "", 0, fmt.Errorf("disk image %q has format %q: qcow2 is required (raw only at the bottom of the chain)", e.Filename, e.Format)
-		}
-		if last && e.BackingFilename != "" {
-			return "", 0, fmt.Errorf("disk image %q has a backing file that is not part of the chain", e.Filename)
-		}
-		if !last && e.BackingFilename == "" {
-			return "", 0, fmt.Errorf("disk image %q has no backing file but the chain goes on", e.Filename)
-		}
-		if e.BackingFilename != "" {
-			back := e.FullBackingName
-			if back == "" {
-				back = path.Join(path.Dir(e.Filename), e.BackingFilename)
-			}
-			if !strings.HasPrefix(path.Clean(back), root) {
-				return "", 0, fmt.Errorf("backing file %q of %q lies outside %s: backing names must be relative", e.BackingFilename, e.Filename, dir)
-			}
-			if exists != nil && !exists(back) {
-				return "", 0, fmt.Errorf("backing file %q of %q is missing from the image", e.BackingFilename, e.Filename)
-			}
-		}
-	}
-	return chain[0].Format, chain[0].VirtualSize, nil
 }
 
 // OverlaySize is the virtual size of the overlay in bytes: the larger of the base image and the requested size.
@@ -100,10 +148,4 @@ func OverlaySize(baseVirtual int64, diskSizeGi int) int64 {
 		return baseVirtual
 	}
 	return want
-}
-
-// Exists reports whether a regular file is there.
-func Exists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.Mode().IsRegular()
 }

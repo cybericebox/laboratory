@@ -3,8 +3,10 @@ package vm
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -63,55 +65,10 @@ func TestTopName(t *testing.T) {
 	}
 }
 
-const goodChain = `[
- {"filename":"/disk/top.qcow2","format":"qcow2","virtual-size":10737418240,"backing-filename":"base.qcow2","full-backing-filename":"/disk/base.qcow2"},
- {"filename":"/disk/base.qcow2","format":"qcow2","virtual-size":10737418240,"backing-filename":"raw.img","full-backing-filename":"/disk/raw.img"},
- {"filename":"/disk/raw.img","format":"raw","virtual-size":10737418240}]`
-
-func TestValidateChain(t *testing.T) {
-	all := func(string) bool { return true }
-	chain, err := ParseChain([]byte(goodChain))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f, s, err := ValidateChain(chain, "/disk", all); err != nil || f != "qcow2" || s != 10<<30 {
-		t.Fatal(f, s, err)
-	}
-	if _, _, err := ValidateChain(chain, "/disk", func(p string) bool { return p != "/disk/base.qcow2" }); err == nil || !strings.Contains(err.Error(), "missing") {
-		t.Fatal(err)
-	}
-	mut := func(f func(c []ChainEntry)) []ChainEntry {
-		c, _ := ParseChain([]byte(goodChain))
-		f(c)
-		return c
-	}
-	for name, c := range map[string][]ChainEntry{
-		"outside":   mut(func(c []ChainEntry) { c[1].Filename = "/other/base.qcow2" }),
-		"backout":   mut(func(c []ChainEntry) { c[0].FullBackingName = "/etc/base.qcow2" }),
-		"rawmiddle": mut(func(c []ChainEntry) { c[1].Format = "raw" }),
-		"vmdk":      mut(func(c []ChainEntry) { c[2].Format = "vmdk" }),
-		"dangling":  mut(func(c []ChainEntry) { c[2].BackingFilename = "x" }),
-		"short":     mut(func(c []ChainEntry) { c[1].BackingFilename = "" }),
-	} {
-		if _, _, err := ValidateChain(c, "/disk", all); err == nil {
-			t.Errorf("%s accepted", name)
-		}
-	}
-	if _, err := ParseChain([]byte("nonsense")); err == nil {
-		t.Error("garbage parsed")
-	}
-	if c, err := ParseChain([]byte(`{"filename":"/disk/a","format":"qcow2"}`)); err != nil || len(c) != 1 {
-		t.Error(c, err)
-	}
-	if OverlaySize(10<<30, 20) != 20<<30 || OverlaySize(30<<30, 20) != 30<<30 {
-		t.Error("overlay size")
-	}
-}
-
 type fakeRunner struct {
 	mu    sync.Mutex
 	calls [][]string
-	out   map[string][]byte
+	info  string // the answer of qemu-img info; default: the format asked for, 1 GiB
 	fail  func(args []string) error
 }
 
@@ -125,38 +82,222 @@ func (f *fakeRunner) Output(_ context.Context, name string, args ...string) ([]b
 			return nil, err
 		}
 	}
-	return f.out[name+" "+args[0]], nil
+	if name == "qemu-img" && args[0] == "info" {
+		if f.info != "" {
+			return []byte(f.info), nil
+		}
+		i := slices.Index(args, "-f")
+		return []byte(fmt.Sprintf(`{"format":%q,"virtual-size":1073741824}`, args[i+1])), nil
+	}
+	return nil, nil
 }
 
-func diskRig(t *testing.T, chainJSON string) (Disk, *fakeRunner, string) {
+// qcow2Opts describes a synthetic qcow2 header.
+type qcow2Opts struct {
+	backing  string
+	dataFile bool // the data-file header extension
+	incompat uint64
+	size     int64
+}
+
+// qcow2 builds a version 3 qcow2 header (enough for the launcher; the image has no clusters).
+func qcow2(o qcow2Opts) []byte {
+	if o.size == 0 {
+		o.size = 10 << 30
+	}
+	h := make([]byte, 104)
+	be := binary.BigEndian
+	be.PutUint32(h[0:], qcow2Magic)
+	be.PutUint32(h[4:], 3)
+	be.PutUint32(h[20:], 16)
+	be.PutUint64(h[24:], uint64(o.size))
+	be.PutUint64(h[72:], o.incompat)
+	be.PutUint32(h[100:], 104)
+	ext := func(typ uint32, data string) {
+		e := make([]byte, 8, 8+len(data)+8)
+		be.PutUint32(e[0:], typ)
+		be.PutUint32(e[4:], uint32(len(data)))
+		e = append(e, data...)
+		for len(e)%8 != 0 {
+			e = append(e, 0)
+		}
+		h = append(h, e...)
+	}
+	if o.backing != "" {
+		ext(extBackingFormat, "qcow2")
+	}
+	if o.dataFile {
+		ext(extDataFile, "data.img")
+	}
+	h = append(h, make([]byte, 8)...)
+	if o.backing != "" {
+		be.PutUint64(h[8:], uint64(len(h)))
+		be.PutUint32(h[16:], uint32(len(o.backing)))
+		h = append(h, o.backing...)
+	}
+	return h
+}
+
+// diskRig makes a /disk with the given files (name to content), top naming the image to boot.
+func diskRig(t *testing.T, files map[string][]byte, top string) (Disk, *fakeRunner, string) {
 	t.Helper()
 	dir := t.TempDir()
-	for _, n := range []string{"top.qcow2", "base.qcow2", "raw.img"} {
-		if err := os.WriteFile(filepath.Join(dir, "disk", n), nil, 0o644); err != nil {
-			if err := os.MkdirAll(filepath.Join(dir, "disk"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "disk", n), nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
+	for n, b := range files {
+		p := filepath.Join(dir, "disk", n)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "overlay"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "disk", "top"), []byte("top.qcow2\n"), 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "disk"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	chainJSON = strings.ReplaceAll(chainJSON, "/disk/", dir+"/disk/")
-	r := &fakeRunner{out: map[string][]byte{"qemu-img info": []byte(chainJSON)}}
+	if err := os.WriteFile(filepath.Join(dir, "disk", "top"), []byte(top+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRunner{}
 	return Disk{Runner: r, TopFile: filepath.Join(dir, "disk", "top"), DiskDir: filepath.Join(dir, "disk"), OverlayFile: filepath.Join(dir, "overlay", "overlay.qcow2"),
 		VarsFile: filepath.Join(dir, "overlay", "vars.fd"), VarsImage: filepath.Join(dir, "disk", "raw.img")}, r, dir
 }
 
-func TestDiskPrepareCreatesOverlayOnce(t *testing.T) {
-	d, r, dir := diskRig(t, goodChain)
-	if _, err := d.Prepare(context.Background(), Config{DiskSizeGi: 20}); err != nil {
+func goodDisk() map[string][]byte {
+	return map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "base.qcow2", size: 10 << 30}), "base.qcow2": qcow2(qcow2Opts{backing: "raw.img"}), "raw.img": make([]byte, 4096)}
+}
+
+func TestChainWalk(t *testing.T) {
+	d, r, dir := diskRig(t, goodDisk(), "top.qcow2")
+	chain, err := d.Chain(context.Background(), "top.qcow2")
+	if err != nil {
 		t.Fatal(err)
+	}
+	want := []Image{{dir + "/disk/top.qcow2", "qcow2", 10 << 30}, {dir + "/disk/base.qcow2", "qcow2", 10 << 30}, {dir + "/disk/raw.img", "raw", 4096}}
+	if !slices.Equal(chain, want) {
+		t.Fatalf("%+v", chain)
+	}
+	// qemu-img is asked about one image at a time, with the format given, never to follow the chain
+	for _, c := range r.calls {
+		if slices.Contains(c, "--backing-chain") || !slices.Contains(c, "-f") {
+			t.Errorf("unsafe qemu-img call %v", c)
+		}
+	}
+	if len(r.calls) != 3 {
+		t.Errorf("calls %v", r.calls)
+	}
+}
+
+func TestChainRefusals(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.qcow2"), qcow2(qcow2Opts{}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		files map[string][]byte
+		want  string
+	}{
+		"absolute":   {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "/etc/passwd"})}, "absolute"},
+		"dotdot":     {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "../x.qcow2"})}, "leaves"},
+		"nbd":        {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "nbd:10.0.0.1:10809"})}, "protocols"},
+		"http":       {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "http://10.0.0.1/x.img"})}, "protocols"},
+		"json":       {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "json:{\"driver\":\"nbd\"}"})}, "protocols"},
+		"file":       {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "file:/etc/passwd"})}, "protocols"},
+		"datafile":   {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{dataFile: true})}, "external data file"},
+		"databit":    {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{incompat: incompatExtData})}, "external data file"},
+		"missing":    {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "gone.qcow2"})}, "missing"},
+		"emptyraw":   {map[string][]byte{"top.qcow2": nil}, "empty"},
+		"truncated":  {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{})[:40]}, "truncated"},
+		"selfbacked": {map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "top.qcow2"})}, "longer than"},
+	}
+	for name, c := range cases {
+		d, _, _ := diskRig(t, c.files, "top.qcow2")
+		_, err := d.Chain(context.Background(), "top.qcow2")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v (want %q)", name, err, c.want)
+		}
+	}
+	// symlinks: the image itself, a backing file, and a directory of the image
+	d, _, dir := diskRig(t, map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "link.qcow2"})}, "top.qcow2")
+	if err := os.Symlink(filepath.Join(outside, "secret.qcow2"), filepath.Join(dir, "disk", "link.qcow2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Chain(context.Background(), "top.qcow2"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("symlink backing: %v", err)
+	}
+	d, _, dir = diskRig(t, map[string][]byte{"top.qcow2": qcow2(qcow2Opts{backing: "sub/b.qcow2"})}, "top.qcow2")
+	if err := os.Symlink(outside, filepath.Join(dir, "disk", "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "b.qcow2"), qcow2(qcow2Opts{}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Chain(context.Background(), "top.qcow2"); err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Errorf("symlinked directory: %v", err)
+	}
+	d, _, dir = diskRig(t, nil, "top.qcow2")
+	if err := os.Symlink(filepath.Join(outside, "secret.qcow2"), filepath.Join(dir, "disk", "top.qcow2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Chain(context.Background(), "top.qcow2"); err == nil {
+		t.Error("symlink top accepted")
+	}
+	// a chain of exactly MaxChainDepth images is fine, one more is not
+	files := map[string][]byte{}
+	for i := 0; i < MaxChainDepth+1; i++ {
+		next := ""
+		if i < MaxChainDepth {
+			next = fmt.Sprintf("i%d.qcow2", i+1)
+		}
+		files[fmt.Sprintf("i%d.qcow2", i)] = qcow2(qcow2Opts{backing: next})
+	}
+	d, _, _ = diskRig(t, files, "i1.qcow2")
+	if chain, err := d.Chain(context.Background(), "i1.qcow2"); err != nil || len(chain) != MaxChainDepth {
+		t.Errorf("depth %d: %v", len(chain), err)
+	}
+	if _, err := d.Chain(context.Background(), "i0.qcow2"); err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Errorf("depth cap: %v", err)
+	}
+}
+
+func TestChainQemuImgDataFile(t *testing.T) {
+	d, r, _ := diskRig(t, map[string][]byte{"top.qcow2": qcow2(qcow2Opts{})}, "top.qcow2")
+	r.info = `{"format":"qcow2","virtual-size":1073741824,"format-specific":{"type":"qcow2","data":{"data-file":"x"}}}`
+	if _, err := d.Chain(context.Background(), "top.qcow2"); err == nil || !strings.Contains(err.Error(), "external data file") {
+		t.Fatal(err)
+	}
+	r.info = `{"format":"raw","virtual-size":1}`
+	if _, err := d.Chain(context.Background(), "top.qcow2"); err == nil {
+		t.Fatal("format mismatch accepted")
+	}
+}
+
+func TestBackingNames(t *testing.T) {
+	for _, ok := range []string{"base.qcow2", "sub/base.qcow2", "a b.img"} {
+		if err := ValidBackingName(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "/a", "../a", "a/../b", "nbd:h:1", "json:{}", "a\\b", "a\x00b", "a\nb"} {
+		if ValidBackingName(bad) == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestOverlaySize(t *testing.T) {
+	if OverlaySize(10<<30, 20) != 20<<30 || OverlaySize(30<<30, 20) != 30<<30 {
+		t.Error("overlay size")
+	}
+}
+
+func TestDiskPrepareCreatesOverlayOnce(t *testing.T) {
+	d, r, dir := diskRig(t, goodDisk(), "top.qcow2")
+	chain, err := d.Prepare(context.Background(), Config{DiskSizeGi: 20})
+	if err != nil || len(chain) != 3 {
+		t.Fatal(chain, err)
 	}
 	last := r.calls[len(r.calls)-1]
 	want := []string{"qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", dir + "/disk/top.qcow2", d.OverlayFile, "21474836480"}
@@ -171,31 +312,30 @@ func TestDiskPrepareCreatesOverlayOnce(t *testing.T) {
 	if _, err := d.Prepare(context.Background(), Config{DiskSizeGi: 20}); err != nil {
 		t.Fatal(err)
 	}
-	if r.calls[n][1] != "info" || len(r.calls) != n+1 {
-		t.Fatalf("overlay was created again: %v", r.calls[n:])
+	for _, c := range r.calls[n:] {
+		if c[1] == "create" {
+			t.Fatalf("overlay was created again: %v", c)
+		}
 	}
 }
 
 func TestDiskPrepareErrors(t *testing.T) {
-	d, _, _ := diskRig(t, strings.ReplaceAll(goodChain, `"format":"raw"`, `"format":"vmdk"`))
-	if _, err := d.Prepare(context.Background(), Config{DiskSizeGi: 1}); err == nil || !strings.Contains(err.Error(), "vmdk") {
-		t.Fatal(err)
-	}
-	d, _, _ = diskRig(t, goodChain)
-	if err := os.WriteFile(d.TopFile, []byte("nothere.qcow2"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	d, _, _ := diskRig(t, goodDisk(), "nothere.qcow2")
 	if _, err := d.Prepare(context.Background(), Config{DiskSizeGi: 1}); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatal(err)
 	}
-	d, _, _ = diskRig(t, goodChain)
+	d, _, _ = diskRig(t, goodDisk(), "top.qcow2")
 	if err := os.Remove(d.TopFile); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Prepare(context.Background(), Config{DiskSizeGi: 1}); err == nil || !strings.Contains(err.Error(), "no disk") {
 		t.Fatal(err)
 	}
-	d, r, _ := diskRig(t, goodChain)
+	d, _, _ = diskRig(t, goodDisk(), "../escape")
+	if _, err := d.Prepare(context.Background(), Config{DiskSizeGi: 1}); err == nil {
+		t.Fatal("escaping top accepted")
+	}
+	d, r, _ := diskRig(t, goodDisk(), "top.qcow2")
 	r.fail = func([]string) error { return errors.New("boom") }
 	if _, err := d.Prepare(context.Background(), Config{DiskSizeGi: 1}); err == nil {
 		t.Fatal("no error")
@@ -203,7 +343,7 @@ func TestDiskPrepareErrors(t *testing.T) {
 }
 
 func TestPrepareVarsCopiesOnce(t *testing.T) {
-	d, _, _ := diskRig(t, goodChain)
+	d, _, _ := diskRig(t, goodDisk(), "top.qcow2")
 	if err := os.WriteFile(d.VarsImage, []byte("vars"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +418,7 @@ func TestQEMUArgs(t *testing.T) {
 	nics := []NIC{{Iface: "net1", Tap: "vmtap0", MAC: "02:00:00:00:00:01"}}
 	lin := strings.Join(QEMUArgs(Machine{Config: Config{OS: OSLinux, Firmware: FWBIOS, CPUs: 2, MemoryMiB: 2048}, NICs: nics, Disk: "/overlay/overlay.qcow2", KVM: true}), " ")
 	for _, want := range []string{
-		"-machine q35,accel=kvm", "-cpu host ", "-smp 2", "-m 2048", "virtio-blk-pci,drive=disk0", "file=/overlay/overlay.qcow2",
+		"-machine q35,accel=kvm", "-cpu host ", "-smp 2", "-m 2048", "virtio-blk-pci,drive=overlay", "filename=/overlay/overlay.qcow2", "driver=qcow2,node-name=overlay,file=ofile,backing=",
 		"tap,id=net0,ifname=vmtap0,script=no,downscript=no", "virtio-net-pci,netdev=net0,mac=02:00:00:00:00:01",
 		"-serial tcp:127.0.0.1:5000,server=on,wait=off", "socket,id=qga,path=/run/vm/qga.sock,server=on,wait=off", "isa-serial,chardev=qga",
 		"-qmp unix:/run/vm/qmp.sock,server=on,wait=off", "-vnc unix:/run/vm/vnc.sock", "-nodefaults", "-no-user-config", "-display none",
@@ -294,7 +434,7 @@ func TestQEMUArgs(t *testing.T) {
 	}
 	win := strings.Join(QEMUArgs(Machine{Config: Config{OS: OSWindows, Firmware: FWUEFI, CPUs: 4, MemoryMiB: 8192}, NICs: nics, Disk: "/o.qcow2", KVM: true}), " ")
 	for _, want := range []string{
-		"-cpu host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time", "-rtc base=localtime", "ahci,id=ahci0", "ide-hd,drive=disk0,bus=ahci0.0", "e1000e,netdev=net0,mac=02:00:00:00:00:01",
+		"-cpu host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time", "-rtc base=localtime", "ahci,id=ahci0", "ide-hd,drive=overlay,bus=ahci0.0", "e1000e,netdev=net0,mac=02:00:00:00:00:01",
 		"usb-tablet", "if=pflash,format=raw,unit=0,readonly=on,file=" + OVMFCodeFile, "if=pflash,format=raw,unit=1,file=" + OVMFVarsFile,
 	} {
 		if !strings.Contains(win, want) {
@@ -467,7 +607,7 @@ func (p *fakeProc) Kill() error { close(p.kill); p.done <- errors.New("killed");
 
 func launcherRig(t *testing.T, kvm bool, tcg bool) (Launcher, *fakeRunner, *fakeProc, chan []string, *[]string) {
 	t.Helper()
-	d, r, _ := diskRig(t, goodChain)
+	d, r, _ := diskRig(t, goodDisk(), "top.qcow2")
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "net1"), 0o755); err != nil {
 		t.Fatal(err)
@@ -561,5 +701,23 @@ func TestRunReturnsQEMUExit(t *testing.T) {
 	p.done <- errors.New("crashed")
 	if err := <-res; err == nil || !strings.Contains(err.Error(), "crashed") {
 		t.Fatal(err)
+	}
+}
+
+func TestBlockdevPinsTheChain(t *testing.T) {
+	m := Machine{Config: Config{OS: OSLinux, Firmware: FWBIOS, CPUs: 1, MemoryMiB: 512}, KVM: true, Disk: "/overlay/overlay.qcow2",
+		Chain: []Image{{"/disk/top.qcow2", "qcow2", 1}, {"/disk/odd,name.img", "raw", 1}}}
+	got := strings.Join(blockdevArgs(m), " ")
+	want := "-blockdev driver=file,node-name=f1,filename=/disk/odd,,name.img,read-only=on " +
+		"-blockdev driver=raw,node-name=d1,file=f1,read-only=on " +
+		"-blockdev driver=file,node-name=f0,filename=/disk/top.qcow2,read-only=on " +
+		"-blockdev driver=qcow2,node-name=d0,file=f0,read-only=on,backing=d1 " +
+		"-blockdev driver=file,node-name=ofile,filename=/overlay/overlay.qcow2 " +
+		"-blockdev driver=qcow2,node-name=overlay,file=ofile,backing=d0"
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if strings.Contains(strings.Join(QEMUArgs(m), " "), "-drive if=none") {
+		t.Fatal("the disk must not be opened through -drive (format probing)")
 	}
 }

@@ -44,7 +44,8 @@ func (l Launcher) Run(ctx context.Context) error {
 	if !kvm {
 		l.Log("no %s: using software emulation (VM_ALLOW_TCG)", KVMDevice)
 	}
-	if _, err := l.Disk.Prepare(ctx, l.Config); err != nil {
+	chain, err := l.Disk.Prepare(ctx, l.Config)
+	if err != nil {
 		return err
 	}
 	if l.Config.Firmware == FWUEFI {
@@ -59,7 +60,7 @@ func (l Launcher) Run(ctx context.Context) error {
 	if err := ApplySteps(ctx, l.Runner, PlanTaps(nics)); err != nil {
 		return err
 	}
-	args := QEMUArgs(Machine{Config: l.Config, NICs: nics, Disk: l.Disk.OverlayFile, KVM: kvm})
+	args := QEMUArgs(Machine{Config: l.Config, NICs: nics, Chain: chain, Disk: l.Disk.OverlayFile, KVM: kvm})
 	l.Log("%s", QEMUCommandLine(args))
 	p, err := l.Start(args)
 	if err != nil {
