@@ -29,6 +29,10 @@ at install time instead of shipping a broken deployment.
 {{- if or (eq $vmTag "") (eq $vmTag "latest") }}
 {{- fail (printf "the tag of the vm launcher image is %q: set image.tag (all images) or vm.launcherImage.tag." $vmTag) }}
 {{- end }}
+{{- $depth := .Values.vm.statePersistence.maxDepth | int }}
+{{- if or (lt $depth 2) (gt $depth 128) }}
+{{- fail (printf "vm.statePersistence.maxDepth is %d: it must be from 2 to 128 (the longest disk chain the launcher follows)." $depth) }}
+{{- end }}
 {{- end }}
 
 {{- /* Values that no longer exist (the setting became a constant of an in-network port of the images, or moved): fail loudly instead of ignoring them silently. */ -}}

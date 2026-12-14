@@ -51,6 +51,8 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	runner := vm.ExecRunner{}
+	dial := func(ctx context.Context) (*vm.QMP, error) { return vm.DialQMP(ctx, vm.QMPSocket) }
+	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, "vm: "+f+"\n", a...) }
 	l := vm.Launcher{
 		Config: cfg,
 		Disk:   vm.DefaultDisk(runner),
@@ -58,9 +60,28 @@ func run() int {
 		Runner: runner,
 		HasKVM: vm.HasKVM,
 		Start:  vm.StartQEMU,
-		Dial:   func(ctx context.Context) (*vm.QMP, error) { return vm.DialQMP(ctx, vm.QMPSocket) },
+		Dial:   dial,
 		Grace:  vm.PowerdownGrace,
-		Log:    func(f string, a ...any) { fmt.Fprintf(os.Stderr, "vm: "+f+"\n", a...) },
+		Log:    logf,
+	}
+	if cfg.Persist {
+		// The engine of the node asks for a capture with SIGUSR1; the handler is in place before the launcher answers.
+		requests := make(chan struct{}, 1)
+		usr1 := make(chan os.Signal, 1)
+		signal.Notify(usr1, syscall.SIGUSR1)
+		go func() {
+			for range usr1 {
+				select {
+				case requests <- struct{}{}:
+				default:
+				}
+			}
+		}()
+		l.Requests = requests
+		l.Capture = &vm.Capturer{
+			Disk: l.Disk, Runner: runner, Dial: dial, Dirs: vm.DefaultCaptureDirs(),
+			Vars: cfg.Firmware == vm.FWUEFI, MaxDepth: cfg.SnapshotMaxDepth, Log: logf,
+		}
 	}
 	if err := l.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "vm:", err)

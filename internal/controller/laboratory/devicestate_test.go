@@ -24,6 +24,7 @@ import (
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/netattach"
+	"github.com/cybericebox/laboratory/internal/nodecap"
 )
 
 func TestRestartDelayGrowsAndCaps(t *testing.T) {
@@ -701,5 +702,145 @@ var _ = Describe("Device state persistence: per-device mode", func() {
 			settle()
 			expectMixed()
 		}
+	})
+})
+
+var _ = Describe("Device state persistence: vm devices", func() {
+	ctx := context.Background()
+
+	var (
+		clock  time.Time
+		r      *DeviceReconciler
+		ns     string
+		dev    *laboratoryv1alpha1.Device
+		req    reconcile.Request
+		testNo int
+	)
+
+	const disk = "registry/disks/linux:1"
+	const launcher = "registry/laboratory-vm:1.0.0"
+	const snap = "localhost:5035/lab/x/lab/vm@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	getDevice := func() *laboratoryv1alpha1.Device {
+		var d laboratoryv1alpha1.Device
+		Expect(k8sClient.Get(ctx, req.NamespacedName, &d)).To(Succeed())
+		return &d
+	}
+	mustPod := func(n int32) *corev1.Pod {
+		var p corev1.Pod
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: fmt.Sprintf("%s-%d", dev.Name, n)}, &p)).To(Succeed())
+		return &p
+	}
+	patchState := func(mutate func(*laboratoryv1alpha1.DeviceStateStatus)) {
+		d := getDevice()
+		orig := d.DeepCopy()
+		mutate(d.Status.State)
+		Expect(k8sClient.Status().Patch(ctx, d, client.MergeFrom(orig))).To(Succeed())
+	}
+	diskOf := func(p *corev1.Pod) *corev1.ImageVolumeSource {
+		for _, v := range p.Spec.Volumes {
+			if v.Name == names.VMDiskVolume {
+				return v.Image
+			}
+		}
+		return nil
+	}
+	start := func() *corev1.Pod {
+		for i := 0; i < 2; i++ {
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		return mustPod(1)
+	}
+
+	BeforeEach(func() {
+		testNo++
+		ns = fmt.Sprintf("vmstate-%d", testNo)
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
+		clock = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+		r = &DeviceReconciler{
+			Reader: standaloneRunningLabReader{k8sClient}, Client: k8sClient, Scheme: k8sClient.Scheme(),
+			Registry: &fakeRegistry{}, Now: func() time.Time { return clock }, ExitSnapshotTimeout: 30 * time.Second,
+			Profiles: nodecap.ProfilePolicy{VM: true}, VMLauncherImage: launcher,
+			Defaults:           DeviceDefaults{CPU: "100m", Memory: "256Mi", VMCPU: "2", VMMemory: "2Gi", VMOverheadCPU: "100m", VMOverheadMemory: "256Mi", VMDiskSizeGi: 20},
+			VMSnapshotMaxDepth: 40,
+		}
+		dev = &laboratoryv1alpha1.Device{
+			ObjectMeta: metav1.ObjectMeta{Name: "lab-vm", Namespace: ns},
+			Spec: laboratoryv1alpha1.DeviceSpec{
+				Type: laboratoryv1alpha1.DeviceTypeContainer, Name: "vm", LabRef: "lab", Image: disk, Profile: laboratoryv1alpha1.DeviceProfileVM,
+				VM:         &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSLinux},
+				Interfaces: []laboratoryv1alpha1.InterfaceSpec{{Name: "eth1", Addr: &laboratoryv1alpha1.AddrSpec{Type: laboratoryv1alpha1.AddrTypeDHCP}}},
+				State:      &laboratoryv1alpha1.DeviceStateSpec{Enabled: true, MaxLayers: 10},
+			},
+		}
+		Expect(k8sClient.Create(ctx, dev)).To(Succeed())
+		req = reconcile.Request{NamespacedName: types.NamespacedName{Name: dev.Name, Namespace: ns}}
+	})
+
+	It("starts the launcher with the saving on and time to save the last layer", func() {
+		p := start()
+		c := p.Spec.Containers[0]
+		Expect(c.Image).To(Equal(launcher))
+		env := envOf(c)
+		Expect(env).To(HaveKeyWithValue("VM_SNAPSHOT", "true"))
+		Expect(env).To(HaveKeyWithValue("VM_SNAPSHOT_MAX_DEPTH", "40"))
+		Expect(*p.Spec.TerminationGracePeriodSeconds).To(Equal(int64(120)))
+		Expect(diskOf(p).Reference).To(Equal(disk))
+	})
+
+	It("restores the saved disk as the disk volume and keeps the launcher", func() {
+		p1 := start()
+		p1.Status.Phase = corev1.PodFailed
+		p1.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "vm", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			ExitCode: 0, StartedAt: metav1.NewTime(clock.Add(-time.Hour)), FinishedAt: metav1.NewTime(clock),
+		}}}}
+		Expect(k8sClient.Status().Update(ctx, p1)).To(Succeed())
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		patchState(func(s *laboratoryv1alpha1.DeviceStateStatus) { s.Image, s.ExitSnapshotPod = snap, p1.Name })
+		for i := 0; i < 2; i++ { // deletes the ended pod, creates the next incarnation
+			_, err = r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		p2 := mustPod(2)
+		Expect(p2.Spec.Containers[0].Image).To(Equal(launcher), "the snapshot is the disk, not the launcher")
+		v := diskOf(p2)
+		Expect(v.Reference).To(Equal(snap))
+		Expect(v.PullPolicy).To(Equal(corev1.PullIfNotPresent))
+		Expect(getDevice().Status.State.RestoredAt).NotTo(BeNil())
+	})
+
+	It("waits longer for the exit snapshot of a VM than for a container's", func() {
+		p1 := start()
+		p1.Status.Phase = corev1.PodFailed
+		p1.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "vm", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			ExitCode: 0, StartedAt: metav1.NewTime(clock.Add(-time.Hour)), FinishedAt: metav1.NewTime(clock),
+		}}}}
+		Expect(k8sClient.Status().Update(ctx, p1)).To(Succeed())
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		clock = clock.Add(100 * time.Second) // past a container's 30s, inside the 120s of the VM and the margin
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		var p corev1.Pod
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: p1.Name}, &p)).To(Succeed(), "the ended pod stays while the last layer is pushed")
+		clock = clock.Add(60 * time.Second) // 160s: past 120s + 30s
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(errors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: p1.Name}, &p))).To(BeTrue())
+	})
+
+	It("refuses rescue mode without touching the running pod", func() {
+		p1 := start()
+		d := getDevice()
+		orig := d.DeepCopy()
+		d.Spec.State.Rescue = true
+		Expect(k8sClient.Patch(ctx, d, client.MergeFrom(orig))).To(Succeed())
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).To(MatchError(errVMRescue))
+		var p corev1.Pod
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: p1.Name}, &p)).To(Succeed())
+		Expect(p.DeletionTimestamp).To(BeNil())
 	})
 })

@@ -14,8 +14,9 @@ const (
 	FormatRaw   = "raw"
 )
 
-// MaxChainDepth is the longest backing chain the launcher follows.
-const MaxChainDepth = 16
+// MaxChainDepth is the longest backing chain the launcher follows: the images of the device image (its base chain, and the layers a
+// saved state added to it) with room for the snapshots of a run. How long a saved chain may grow is Config.SnapshotMaxDepth.
+const MaxChainDepth = 128
 
 const (
 	qcow2Magic       = 0x514649fb

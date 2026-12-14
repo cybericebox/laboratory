@@ -3,6 +3,7 @@ package nodecap
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -147,6 +148,12 @@ type ProfileConfig struct {
 	VMDefaultCPUs       int    `env:"VM_DEFAULT_CPUS" envDefault:"2"`
 	VMDefaultMemory     string `env:"VM_DEFAULT_MEMORY" envDefault:"2Gi"`
 	VMDefaultDiskSizeGi int    `env:"VM_DEFAULT_DISK_SIZE_GI" envDefault:"20"`
+	// VMSnapshotMaxDepth is the most images a vm device's disk chain may have when its state is saved (a capture past it is refused and the last
+	// saved state stays); VMTerminationGraceSeconds is the grace period of the pod of a vm device with saved state: the guest powers down, then the
+	// last disk layer is saved, before the pod ends.
+	VMSnapshotMaxDepth        int           `env:"VM_SNAPSHOT_MAX_DEPTH" envDefault:"32"`
+	VMTerminationGraceSeconds int           `env:"VM_TERMINATION_GRACE_SECONDS" envDefault:"120"`
+	VMExitTimeout             time.Duration `env:"VM_EXIT_TIMEOUT" envDefault:"120s"`
 	// VMLauncherImage is the image of the launcher of a vm pod (the operator only); VMAllowTCG lets a guest run without KVM (tests only).
 	VMLauncherImage string `env:"VM_LAUNCHER_IMAGE"`
 	VMAllowTCG      bool   `env:"VM_ALLOW_TCG" envDefault:"false"`

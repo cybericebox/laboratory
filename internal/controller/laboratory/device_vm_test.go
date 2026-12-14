@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -235,5 +236,108 @@ func TestVMLeavesContainerPodsAlone(t *testing.T) {
 	_, _, _, spec = r.workloadTemplate(deviceOf(laboratoryv1alpha1.DeviceProfileMicroVM))
 	if spec.Containers[0].Resources.Limits.Memory().Value() != 256<<20 || spec.Containers[0].Image != "nginx" {
 		t.Errorf("microvm pod changed: %+v", spec.Containers[0].Resources)
+	}
+}
+
+func TestVMStatePodSettings(t *testing.T) {
+	r := vmReconciler()
+	d := vmDevice()
+	// without saved state nothing changes: no capture settings and the grace period of every device
+	r.TerminationGraceSeconds = 30
+	_, _, _, spec := r.workloadTemplate(d)
+	if _, ok := envOf(spec.Containers[0])["VM_SNAPSHOT"]; ok || *spec.TerminationGracePeriodSeconds != 30 {
+		t.Errorf("no state: %v %v", envOf(spec.Containers[0]), spec.TerminationGracePeriodSeconds)
+	}
+	d.Spec.State = &laboratoryv1alpha1.DeviceStateSpec{Enabled: true}
+	_, _, _, spec = r.workloadTemplate(d)
+	env := envOf(spec.Containers[0])
+	if env["VM_SNAPSHOT"] != "true" || env["VM_SNAPSHOT_MAX_DEPTH"] != "32" || *spec.TerminationGracePeriodSeconds != 120 {
+		t.Errorf("defaults: %v %v", env, *spec.TerminationGracePeriodSeconds)
+	}
+	r.VMSnapshotMaxDepth, r.VMTerminationGraceSeconds = 64, 200
+	_, _, _, spec = r.workloadTemplate(d)
+	if envOf(spec.Containers[0])["VM_SNAPSHOT_MAX_DEPTH"] != "64" || *spec.TerminationGracePeriodSeconds != 200 {
+		t.Errorf("settings: %v %v", envOf(spec.Containers[0]), *spec.TerminationGracePeriodSeconds)
+	}
+}
+
+func TestWithSavedDisk(t *testing.T) {
+	r := vmReconciler()
+	_, _, _, spec := r.workloadTemplate(vmDevice())
+	withSavedDisk(&spec, "localhost:5035/lab/x@sha256:aa")
+	for _, v := range spec.Volumes {
+		if v.Name == "vm-disk" && (v.Image.Reference != "localhost:5035/lab/x@sha256:aa" || v.Image.PullPolicy != corev1.PullIfNotPresent) {
+			t.Errorf("disk volume %+v", v.Image)
+		}
+	}
+	if spec.Containers[0].Image != "registry/laboratory-vm:1.0.0" {
+		t.Errorf("the launcher stays: %s", spec.Containers[0].Image)
+	}
+}
+
+func TestExitTimeoutForVM(t *testing.T) {
+	r := &DeviceReconciler{ExitSnapshotTimeout: 30 * time.Second}
+	if got := r.exitTimeoutFor(&laboratoryv1alpha1.Device{}); got != 30*time.Second {
+		t.Errorf("container: %v", got)
+	}
+	if got := r.exitTimeoutFor(vmDevice()); got != 150*time.Second {
+		t.Errorf("vm default: %v", got)
+	}
+	r.VMExitTimeout = 5 * time.Minute
+	if got := r.exitTimeoutFor(vmDevice()); got != 330*time.Second {
+		t.Errorf("vm: %v", got)
+	}
+}
+
+func TestVMSnapshotStuck(t *testing.T) {
+	const img = "localhost:5035/lab/x@sha256:aa"
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	pod := func(phase corev1.PodPhase, ref string, age time.Duration, ready corev1.ConditionStatus) *corev1.Pod {
+		p := &corev1.Pod{}
+		p.CreationTimestamp.Time = now.Add(-age)
+		p.Status.Phase = phase
+		p.Spec.Volumes = []corev1.Volume{{Name: "vm-disk", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: ref}}}}
+		if ready != "" {
+			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReadyToStartContainers, Status: ready}}
+		}
+		return p
+	}
+	for name, tc := range map[string]struct {
+		pod  *corev1.Pod
+		want bool
+	}{
+		"pending past the grace, volumes not ready": {pod(corev1.PodPending, img, 3*time.Minute, corev1.ConditionFalse), true},
+		"pending past the grace, no condition yet":  {pod(corev1.PodPending, img, 3*time.Minute, ""), true},
+		"still inside the grace":                    {pod(corev1.PodPending, img, time.Minute, corev1.ConditionFalse), false},
+		"volumes ready (the guest is booting)":      {pod(corev1.PodPending, img, 3*time.Minute, corev1.ConditionTrue), false},
+		"running":                                   {pod(corev1.PodRunning, img, 3*time.Minute, corev1.ConditionTrue), false},
+		"a pod of the base disk":                    {pod(corev1.PodPending, "registry/disk:1", 3*time.Minute, corev1.ConditionFalse), false},
+	} {
+		if got := vmSnapshotStuck(tc.pod, img, now); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if vmSnapshotStuck(pod(corev1.PodPending, img, time.Hour, ""), "", now) {
+		t.Error("a device with no snapshot has nothing to wait for")
+	}
+}
+
+func TestVMStateQuotaDefaults(t *testing.T) {
+	r := &LabReconciler{State: StatePolicy{Enabled: true, WriteQuotaBytes: 512 << 20, MaxFileBytes: 256 << 20, VMWriteQuotaBytes: 8 << 30, VMMaxFileBytes: 8 << 30}}
+	tmpl := laboratoryv1alpha1.DeviceTemplate{Type: laboratoryv1alpha1.DeviceTypeContainer, Persistence: &laboratoryv1alpha1.DevicePersistence{Enabled: true}}
+	if s := r.deviceStateSpec(nil, tmpl); s.WriteQuotaBytes != 512<<20 || s.MaxFileBytes != 256<<20 {
+		t.Errorf("container: %+v", s)
+	}
+	tmpl.Profile = laboratoryv1alpha1.DeviceProfileVM
+	if s := r.deviceStateSpec(nil, tmpl); s.WriteQuotaBytes != 8<<30 || s.MaxFileBytes != 8<<30 {
+		t.Errorf("vm: %+v", s)
+	}
+	r.State.VMMaxFileBytes = 0 // the file limit is the quota when none is set
+	if s := r.deviceStateSpec(nil, tmpl); s.MaxFileBytes != 8<<30 {
+		t.Errorf("vm file limit: %+v", s)
+	}
+	r.State.VMWriteQuotaBytes = 0 // no vm setting at all: the container values
+	if s := r.deviceStateSpec(nil, tmpl); s.WriteQuotaBytes != 512<<20 {
+		t.Errorf("no vm values: %+v", s)
 	}
 }
