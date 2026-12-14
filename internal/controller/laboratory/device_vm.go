@@ -3,6 +3,7 @@ package laboratory
 import (
 	"errors"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -125,6 +126,33 @@ func withSavedDisk(spec *corev1.PodSpec, image string) {
 			v.Reference, v.PullPolicy = image, corev1.PullIfNotPresent
 		}
 	}
+}
+
+// vmSnapshotGrace is how long the disk volume of a restored vm pod may take to mount before the pod is said to be stuck on it.
+const vmSnapshotGrace = 2 * time.Minute
+
+// vmSnapshotStuck says the pod of a restored vm device cannot start because its disk volume (the snapshot image) is not there: a failed pull of
+// an image volume is not a waiting state of the container (the kubelet cannot create the container at all), so it shows only as a pod that
+// stays Pending with its volumes not ready.
+func vmSnapshotStuck(pod *corev1.Pod, image string, now time.Time) bool {
+	if image == "" || pod.Status.Phase != corev1.PodPending || now.Sub(pod.CreationTimestamp.Time) < vmSnapshotGrace {
+		return false
+	}
+	restored := false
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == vmDiskVolume && v.Image != nil && v.Image.Reference == image {
+			restored = true
+		}
+	}
+	if !restored {
+		return false
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReadyToStartContainers {
+			return c.Status != corev1.ConditionTrue
+		}
+	}
+	return true
 }
 
 // refuseVMRescue refuses rescue mode for a VM before anything is touched: the running pod is not recycled for a mode that cannot be started.

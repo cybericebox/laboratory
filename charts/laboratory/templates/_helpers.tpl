@@ -294,6 +294,8 @@ EGRESS_MAX_CONN_SECONDS: {{ .Values.internetEgress.proxy.maxConnSeconds | quote 
 EGRESS_TUNNEL_SUFFIXES: {{ .Values.internetEgress.proxy.tunnelSuffixes | quote }}
 EGRESS_ICMP_PER_SECOND: {{ .Values.internetEgress.icmpPerSecond | quote }}
 VNI_RETIRE_FLUSH: {{ .Values.vni.retireFlush | quote }}
+STATE_VM_WRITE_QUOTA: {{ .Values.vm.statePersistence.writeQuota | quote }}
+STATE_VM_MAX_FILE_SIZE: {{ default .Values.vm.statePersistence.writeQuota .Values.vm.statePersistence.maxFileBytes | quote }}
 LAB_RECONCILE_WORKERS: {{ .Values.operator.workers.lab | quote }}
 GROUP_RECONCILE_WORKERS: {{ .Values.operator.workers.group | quote }}
 DEVICE_RECONCILE_WORKERS: {{ .Values.operator.workers.device | quote }}

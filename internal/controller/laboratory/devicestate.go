@@ -440,6 +440,9 @@ func (r *DeviceReconciler) reportSnapshotPull(ctx context.Context, device *labor
 			}
 		}
 	}
+	if vmSnapshotStuck(pod, st.Image, r.now()) {
+		failing = "ImageVolumePending"
+	}
 	switch {
 	case failing != "" && !strings.HasPrefix(st.Warning, pullWarning):
 		return r.patchState(ctx, device, statePatch{"warning": pullWarning + " (" + failing + "): the registry cannot be reached; reset the device to start from the base image"})
