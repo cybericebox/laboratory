@@ -151,6 +151,9 @@ func (h *Handler) patchDevice(ctx context.Context, resolver *groupResolver, ref 
 	if needState && !cur.Spec.StateEnabled() {
 		return status.Errorf(codes.FailedPrecondition, "device %s of lab %s has no state persistence", ref.GetName(), ref.GetLab())
 	}
+	if st, ok := spec["state"].(map[string]any); ok && st["rescue"] == true && cur.Spec.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM {
+		return status.Errorf(codes.FailedPrecondition, "device %s of lab %s runs as a VM: rescue mode starts a shell instead of the image entrypoint, and a VM has none", ref.GetName(), ref.GetLab())
+	}
 	patch, err := json.Marshal(map[string]any{"spec": spec})
 	if err != nil {
 		return err
