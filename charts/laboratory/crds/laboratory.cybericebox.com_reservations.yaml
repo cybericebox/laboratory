@@ -172,6 +172,29 @@ spec:
                 - Ending
                 - Ended
                 type: string
+              placeholders:
+                description: Placeholders counts the placeholder pods of the reservation;
+                  absent while it holds none.
+                properties:
+                  bound:
+                    description: Bound is how many of them are on a node.
+                    format: int32
+                    type: integer
+                  desired:
+                    description: Desired is how many placeholders the reservation
+                      wants now. Inside the window it only goes down.
+                    format: int32
+                    type: integer
+                  pending:
+                    description: Pending is how many are not on a node yet (the autoscaler
+                      is asked for one).
+                    format: int32
+                    type: integer
+                required:
+                - bound
+                - desired
+                - pending
+                type: object
               used:
                 additionalProperties:
                   anyOf:

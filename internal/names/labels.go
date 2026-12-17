@@ -56,6 +56,10 @@ const (
 	LabelDeployGroup = LabelPrefix + "deploy-group"
 	// LabelReservation is the name of the Reservation a Lab or LabGroup runs under. Objects without it are unreserved.
 	LabelReservation = LabelPrefix + "reservation"
+	// LabelPlaceholder is on a placeholder pod (see internal/controller/laboratory/placeholders.go): its value is the name of the
+	// Reservation whose room the pod holds on a node. A placeholder carries no other label of the platform, so no code that looks for
+	// lab pods (the lab label, the VPN and gateway components) ever takes it for one.
+	LabelPlaceholder = LabelPrefix + "placeholder"
 
 	// LabelNodeAgentReady is set to "true" on a node by the node-agent running there once it can serve pods, and removed when it stops.
 	// Every lab pod requires it (through the lab node selector of the chart), so no lab pod lands on a node without a working

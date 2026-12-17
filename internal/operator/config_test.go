@@ -405,3 +405,36 @@ func TestLoadConfigPinConcurrency(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigPlaceholders(t *testing.T) {
+	t.Setenv("PUBLIC_VPN_ENDPOINT", "vpn.example.com:51820")
+	t.Setenv("BASE_DOMAIN", "labs.example.com")
+	setRequiredEnv(t)
+	cfg, err := LoadConfig()
+	if err != nil || cfg.PlaceholdersEnabled {
+		t.Fatalf("default: placeholders must be off: %+v %v", cfg.PlaceholdersEnabled, err)
+	}
+	t.Setenv("PLACEHOLDERS_ENABLED", "true")
+	t.Setenv("PLACEHOLDERS_IMAGE", "registry.k8s.io/pause:3.10")
+	t.Setenv("PRIORITY_CLASS_RESERVATION", "laboratory-reservation")
+	cfg, err = LoadConfig()
+	if err != nil || cfg.PlaceholdersLead != 10*time.Minute || cfg.PlaceholderBlockBytes() != 256<<20 {
+		t.Fatalf("on: lead %v block %d: %v", cfg.PlaceholdersLead, cfg.PlaceholderBlockBytes(), err)
+	}
+	for name, kv := range map[string][2]string{
+		"zero lead":         {"PLACEHOLDERS_LEAD", "0s"},
+		"lead over a day":   {"PLACEHOLDERS_LEAD", "25h"},
+		"block too small":   {"PLACEHOLDERS_BLOCK_MEMORY", "10Ki"},
+		"block not a size":  {"PLACEHOLDERS_BLOCK_MEMORY", "big"},
+		"no class":          {"PRIORITY_CLASS_RESERVATION", ""},
+		"moving image":      {"PLACEHOLDERS_IMAGE", "registry.k8s.io/pause:latest"},
+		"no resource check": {"SCHEDULER_RESOURCE_CHECK", "false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(kv[0], kv[1])
+			if _, err := LoadConfig(); err == nil {
+				t.Fatal("must be refused")
+			}
+		})
+	}
+}

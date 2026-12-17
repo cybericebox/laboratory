@@ -79,8 +79,11 @@ at install time instead of shipping a broken deployment.
 
 {{- /* A device must stay below a group's pods, and those below the platform's. */ -}}
 {{- with .Values.priorityClasses }}
-{{- if not (and (lt (int64 .device.value) (int64 .group.value)) (lt (int64 .group.value) (int64 .platform.value))) }}
-{{- fail "priorityClasses: the values must satisfy device < group < platform" }}
+{{- if not (and (lt (int64 .reservation.value) (int64 .device.value)) (lt (int64 .device.value) (int64 .group.value)) (lt (int64 .group.value) (int64 .platform.value))) }}
+{{- fail "priorityClasses: the values must satisfy reservation < device < group < platform" }}
+{{- end }}
+{{- if le (int64 .reservation.value) -10 }}
+{{- fail "priorityClasses.reservation.value must be above -10: the cluster autoscaler ignores pods at or below its expendable cutoff, so it would never add a node for a placeholder" }}
 {{- end }}
 {{- end }}
 
@@ -242,6 +245,28 @@ at install time instead of shipping a broken deployment.
 {{- end }}
 {{- if hasKey .Values.capacity "maxNodes" }}
 {{- fail "capacity.maxNodes was replaced by capacity.budget (cpu, memory): the room for labs of the autoscaled nodes" }}
+{{- end }}
+{{- with .Values.capacity.placeholders }}
+{{- if .enabled }}
+{{- if not (and $.Values.scheduler.enabled $.Values.scheduler.resourceCheck) }}
+{{- fail "capacity.placeholders.enabled needs scheduler.enabled and scheduler.resourceCheck: the placeholders hold room per node, which the scheduler counts" }}
+{{- end }}
+{{- if not $.Values.priorityClasses.create }}
+{{- fail "capacity.placeholders.enabled needs priorityClasses.create: the class priorityClasses.reservation must exist" }}
+{{- end }}
+{{- if not (regexMatch "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$" (toString .lead)) }}
+{{- fail (printf "capacity.placeholders.lead %q is not a duration like 10m, 1h30m or 90s" (toString .lead)) }}
+{{- end }}
+{{- if or (eq (toString .lead) "") (regexMatch "^(0+[hms])+$" (toString .lead)) (regexMatch "^([0-9]{3,}h|[3-9][0-9]h|2[5-9]h)" (toString .lead)) }}
+{{- fail (printf "capacity.placeholders.lead %q must be positive and at most 24h" (toString .lead)) }}
+{{- end }}
+{{- if lt (int64 (include "laboratory.bytes" .block.memory)) 1048576 }}
+{{- fail "capacity.placeholders.block.memory must be at least 1Mi" }}
+{{- end }}
+{{- if or (not .image.repository) (not .image.tag) (eq (toString .image.tag) "latest") }}
+{{- fail "capacity.placeholders.image needs a repository and an exact tag (not latest)" }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if le (int .Values.capacity.nodeTimeoutSeconds) 0 }}
 {{- fail "capacity.nodeTimeoutSeconds must be positive" }}

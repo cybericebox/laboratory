@@ -386,6 +386,7 @@ func Run() {
 		os.Exit(1)
 	}
 	var scheduler *laboratorycontroller.Scheduler
+	placeholders := placeholderConfig(cfg)
 	if cfg.SchedulerEnabled {
 		// the scheduler asks discovery and the CRD itself before it deletes the work of a gone reservation (a deleted or
 		// reinstalled CRD is no such thing)
@@ -430,6 +431,7 @@ func Run() {
 				NodeTimeout:    cfg.CapacityNodeTimeout,
 				// the cleanup of unreserved work gives the same notice as the end of a reservation
 				UnreservedNotice: time.Duration(cfg.ReservationEndingNoticeSeconds) * time.Second,
+				Placeholders:     placeholders,
 			},
 			Defaults:        laboratorycontroller.DeviceDefaults{CPU: cfg.DeviceDefaultCPU, Memory: cfg.DeviceDefaultMemory, MaxCPU: cfg.DeviceMaxCPU, MaxMemory: cfg.DeviceMaxMemory, NoCPULimit: cfg.DeviceNoCPULimit, MicroVMOverheadCPU: profilePolicyOverheadCPU, MicroVMOverheadMemory: profilePolicyOverheadMemory},
 			GroupPods:       cfg.GroupPods,
@@ -492,7 +494,8 @@ func Run() {
 		Notice:      time.Duration(cfg.ReservationEndingNoticeSeconds) * time.Second,
 		NoScheduler: !cfg.SchedulerEnabled,
 		// the scheduler runs with its default status interval
-		UsageMaxAge: laboratorycontroller.ReservationUsageMaxAge(0),
+		UsageMaxAge:  laboratorycontroller.ReservationUsageMaxAge(0),
+		Placeholders: placeholders,
 	}).SetupWithManagerIfServed(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Reservation")
 		os.Exit(1)
@@ -591,6 +594,19 @@ func Run() {
 }
 
 // gatewayEgressEnv are the egress settings (and the per-lab ceilings the gateway keeps when the bandwidth protection is off) of a NEW gateway.
+// placeholderConfig is the placeholder policy of the scheduler and the reservation controller. The pods live in the release namespace.
+func placeholderConfig(cfg *operator.Config) laboratorycontroller.PlaceholderConfig {
+	return laboratorycontroller.PlaceholderConfig{
+		Enabled:       cfg.PlaceholdersEnabled && cfg.SchedulerEnabled && cfg.SchedulerResourceCheck,
+		Lead:          cfg.PlaceholdersLead,
+		BlockMemory:   cfg.PlaceholderBlockBytes(),
+		Image:         cfg.PlaceholdersImage,
+		Namespace:     cfg.OperatorNamespace,
+		PriorityClass: cfg.PriorityClassReservation,
+		SchedulerName: cfg.LabSchedulerName,
+	}
+}
+
 func gatewayEgressEnv(cfg *operator.Config) []corev1.EnvVar {
 	var env []corev1.EnvVar
 	for _, e := range []struct{ name, value string }{

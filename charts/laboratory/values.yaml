@@ -148,6 +148,12 @@ priorityClasses:
   device:
     name: laboratory-device
     value: 100
+  # The placeholder pods of capacity.placeholders (created only with them on): below every lab pod, above the cluster autoscaler's
+  # expendable cutoff (-10 by default, --expendable-pods-priority-cutoff), so the autoscaler counts them as demand and adds nodes
+  # for them. Must be above -10 and below the device class.
+  reservation:
+    name: laboratory-reservation
+    value: 10
 
 # ============================================================
 # Lab scheduler: a second kube-scheduler with a bin-packing profile for the pods of labs
@@ -1252,6 +1258,28 @@ capacity:
   # Gang commit (always on): when some dispatched pod of a group still has no node this many seconds after the group's last
   # dispatch, the whole group is withdrawn (all its pods deleted, also the running ones) and queued again with a backoff.
   nodeTimeoutSeconds: 900
+  # Placeholders make a Reservation physically real: from "lead" before the window until its end the operator keeps plain pause pods
+  # on the lab nodes that hold the unused room of the reservation (bare pods in this namespace, the lab scheduler, the lab node
+  # selector and tolerations, class priorityClasses.reservation, requests = limits of one block). A node autoscaler, if the cluster has
+  # one, sees them Pending and adds the nodes ahead of the window; without one they simply hold the room that exists. The laboratory
+  # knows no autoscaler and no cloud. A gang of the reservation first removes the placeholders on the nodes it is placed on, then
+  # starts. Off by default until a stand test (see DEPLOY.md, "Reservation placeholders").
+  placeholders:
+    enabled: false
+    # How long before spec.from a reservation starts to hold its room. Set it to the measured time a new lab node needs to join the
+    # cluster (hack/stand reports the node join timing), plus a margin; a Go-style duration, 1s to 24h.
+    lead: 10m
+    # One placeholder is a block of this memory (a quantity, at least 1Mi); its CPU follows the cpu:memory ratio of the reservation, so
+    # a block fills both dimensions. The operator raises the block of a node size so that a full node of blocks leaves half of its free
+    # pod slots (kubelet max-pods: 110 by default, 512 on infra nodes) to the lab pods; it never makes more placeholders than that.
+    block:
+      memory: 256Mi
+    # The pause image the lab nodes pull directly (an exact tag). The image cache and the registry gate are not used: the gate serves
+    # the pods of lab and group namespaces only, and a placeholder lives in this namespace. Set it to the sandbox (pause) image of
+    # your nodes and nothing is pulled at all. Its registry must be in registry.allowedRegistries (the chart adds it).
+    image:
+      repository: registry.k8s.io/pause
+      tag: "3.10"
 
 # ============================================================
 # Groups: what a group is made for

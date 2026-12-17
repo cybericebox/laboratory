@@ -118,6 +118,7 @@ need the container runtime's files and the host cgroups is on: devices.statePers
 {{- define "laboratory.priorityClass.platform" -}}{{ .Values.priorityClasses.platform.name }}{{- end }}
 {{- define "laboratory.priorityClass.group" -}}{{ .Values.priorityClasses.group.name }}{{- end }}
 {{- define "laboratory.priorityClass.device" -}}{{ .Values.priorityClasses.device.name }}{{- end }}
+{{- define "laboratory.priorityClass.reservation" -}}{{ .Values.priorityClasses.reservation.name }}{{- end }}
 
 {{/*
 The public host of the management agent: agent.domain, else ctl.<operator.baseDomain>.
@@ -332,6 +333,9 @@ the operator puts in lab namespaces (VPN, gateway, netconfig), so the list can n
 {{- if has "*" $list -}}*{{- else -}}
 {{- range list .Values.vpn.image.repository .Values.inetGateway.image.repository .Values.nodeAgent.image.repository -}}
 {{- $list = append $list (include "laboratory.imageHost" .) -}}
+{{- end -}}
+{{- if .Values.capacity.placeholders.enabled -}}
+{{- $list = append $list (include "laboratory.imageHost" .Values.capacity.placeholders.image.repository) -}}
 {{- end -}}
 {{- $list | uniq | sortAlpha | join "," -}}
 {{- end -}}

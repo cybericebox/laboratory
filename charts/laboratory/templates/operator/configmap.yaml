@@ -34,6 +34,16 @@ data:
   NETCONFIG_IMAGE: {{ include "laboratory.imageRef" (dict "image" .Values.nodeAgent.image "root" $) | quote }}
   PRIORITY_CLASS_GROUP: {{ include "laboratory.priorityClass.group" . | quote }}
   PRIORITY_CLASS_DEVICE: {{ include "laboratory.priorityClass.device" . | quote }}
+{{- with .Values.capacity.placeholders }}
+{{- if .enabled }}
+  # Reservation placeholders (capacity.placeholders): rendered only with them on, so a release that has them off tells the operator nothing.
+  PLACEHOLDERS_ENABLED: "true"
+  PLACEHOLDERS_LEAD: {{ .lead | quote }}
+  PLACEHOLDERS_BLOCK_MEMORY: {{ .block.memory | quote }}
+  PLACEHOLDERS_IMAGE: {{ printf "%s:%s" .image.repository (toString .image.tag) | quote }}
+  PRIORITY_CLASS_RESERVATION: {{ include "laboratory.priorityClass.reservation" $ | quote }}
+{{- end }}
+{{- end }}
 {{- if .Values.labScheduler.enabled }}
   LAB_SCHEDULER_NAME: {{ .Values.labScheduler.schedulerName | quote }}
 {{- end }}
