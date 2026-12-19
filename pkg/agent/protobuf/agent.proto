@@ -170,6 +170,19 @@ service LabManager {
   // itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
   // NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
   rpc GetLabGroupActivity(GetLabGroupActivityRequest) returns (GetLabGroupActivityResponse) {}
+
+  // PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
+  // everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
+  // the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
+  // image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+  // boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
+  // or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
+  // the tenants namespace); the platform's own credentials are never used. The call returns when the image is in the registry.
+  // FailedPrecondition: the device has no state persistence or no snapshot yet, the snapshot registry is not configured, or the tenant has
+  // no push policy or no push secret. PermissionDenied: the repository is not allowed for the tenant. InvalidArgument: a malformed
+  // repository. Unavailable: the registry did not take the image (the message names it, never the credentials). NotFound: no such device, or
+  // it belongs to another tenant.
+  rpc PromoteSnapshot(PromoteSnapshotRequest) returns (PromoteSnapshotResponse) {}
 }
 
 message Empty {}
@@ -1458,6 +1471,10 @@ message StatePersistenceFeature {
   // confirm and m the lab nodes asked. Never a node name, a path or an error text. Empty when available, when persistence is off by
   // configuration, or when no node has reported yet.
   string unavailable_reason = 8;
+  // The same two limits for a device of the vm profile (contract 3.5): a disk layer is large, so the cluster has values of its own for them.
+  // The tenant's limits cap them as they cap the container values.
+  int64 vm_write_quota_bytes = 9;
+  int64 vm_max_file_size_bytes = 10;
 }
 
 // The platform image cache (PrewarmImages works only when it is enabled).
@@ -1629,6 +1646,13 @@ message SnapshotMeta {
   string format = 9;
   // The size of every data chunk except the last (bytes).
   int32 chunk_size = 10;
+  // How the device runs: "container" or "vm" (contract 3.5). For "vm" the archive holds files of /disk/ of the base disk image: the qcow2
+  // layers of the guest's writes (snap-NNNN.qcow2; each is backed by the previous one by its plain file name, the first by the base image's
+  // own newest disk file), a file "top" that names the newest layer, and OVMF_VARS.fd (the UEFI variables) when the guest has them.
+  // Applied over the base image like any layer, it gives the disk the guest had.
+  string profile = 11;
+  // For a vm device: the name of the newest layer (the content of /disk/top of the state). Empty otherwise.
+  string disk_top = 12;
 }
 
 message SnapshotTrailer {
@@ -1938,4 +1962,25 @@ message DeviceTouch {
   // Counted only with vpn.firewall nft; zero (not reported per device) with iptables. Contract 3.4.
   int64 connections_out = 8;
   int64 connections_in = 9;
+}
+
+// PromoteSnapshotRequest: the device and the repository to write its snapshot to.
+message PromoteSnapshotRequest {
+  ItemRef ref = 1;
+  // "registry.example/team/name" or "registry.example/team/name:tag"; the tag is "latest" when absent. A digest is not accepted.
+  string repository = 2;
+}
+
+message PromoteSnapshotResponse {
+  // The pushed image with its digest: "registry.example/team/name@sha256:...", and the digest alone.
+  string image = 1;
+  string digest = 2;
+  // "container" or "vm", as in SnapshotMeta.profile.
+  string profile = 3;
+  // The layers of the pushed image (the base layers and the one that holds the state) and the size of the state layer, uncompressed.
+  int32 layers = 4;
+  int64 state_layer_bytes = 5;
+  // The snapshot that was written: its digest in the platform registry and when it was taken.
+  string snapshot_digest = 6;
+  int64 snapshot_unix_ms = 7;
 }

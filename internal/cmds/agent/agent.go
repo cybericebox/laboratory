@@ -247,6 +247,20 @@ func features(cfg *config.Config) (f grpcserver.Features, err error) {
 		}
 		*c.dst = q.Value()
 	}
+	if cfg.State.VMWriteQuota != "" {
+		q, err := resource.ParseQuantity(cfg.State.VMWriteQuota)
+		if err != nil || q.Sign() <= 0 {
+			return f, fmt.Errorf("STATE_VM_WRITE_QUOTA %q is not a valid quantity", cfg.State.VMWriteQuota)
+		}
+		f.VMWriteQuota, f.VMMaxFileSize = q.Value(), q.Value() // an empty file limit is the quota
+		if cfg.State.VMMaxFileSize != "" {
+			m, err := resource.ParseQuantity(cfg.State.VMMaxFileSize)
+			if err != nil || m.Sign() <= 0 {
+				return f, fmt.Errorf("STATE_VM_MAX_FILE_SIZE %q is not a valid quantity", cfg.State.VMMaxFileSize)
+			}
+			f.VMMaxFileSize = m.Value()
+		}
+	}
 	return f, nil
 }
 

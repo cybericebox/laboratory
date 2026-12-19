@@ -34,6 +34,8 @@ type TenantImagesApplyConfiguration struct {
 	// reference is allowed when it equals an entry or lies under it. Absent: any image that
 	// the platform deny list (agent AGENT_IMAGE_DENY) does not exclude.
 	Allow []string `json:"allow,omitempty"`
+	// Push is where the tenant may write images (PromoteSnapshot) and with what credentials. Absent: the tenant cannot push.
+	Push *TenantPushApplyConfiguration `json:"push,omitempty"`
 }
 
 // TenantImagesApplyConfiguration constructs a declarative configuration of the TenantImages type for use with
@@ -57,5 +59,13 @@ func (b *TenantImagesApplyConfiguration) WithAllow(values ...string) *TenantImag
 	for i := range values {
 		b.Allow = append(b.Allow, values[i])
 	}
+	return b
+}
+
+// WithPush sets the Push field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Push field is set to the value of the last call.
+func (b *TenantImagesApplyConfiguration) WithPush(value *TenantPushApplyConfiguration) *TenantImagesApplyConfiguration {
+	b.Push = value
 	return b
 }

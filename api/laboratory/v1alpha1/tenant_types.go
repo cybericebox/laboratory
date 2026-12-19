@@ -45,6 +45,25 @@ type TenantImages struct {
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=255
 	Allow []string `json:"allow,omitempty"`
+	// Push is where the tenant may write images (PromoteSnapshot) and with what credentials. Absent: the tenant cannot push.
+	// +optional
+	Push TenantPush `json:"push,omitempty"`
+}
+
+// TenantPush is the tenant's push policy. A snapshot is written only to a registry the tenant names here, with the tenant's own credentials:
+// the platform's credentials are never used for a push, and the pull policy (images.allow, images.pullSecret) is a separate thing.
+type TenantPush struct {
+	// Secret names a kubernetes.io/dockerconfigjson Secret of the tenants namespace (laboratory-tenants) with the credentials that may
+	// push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	Secret string `json:"secret,omitempty"`
+	// Allow lists the registries and repositories the tenant may push to, as "registry/repository-prefix" ("registry.example/team/",
+	// "ghcr.io/acme/"). A repository is allowed when it equals an entry or lies under it. Absent: no push.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=255
+	Allow []string `json:"allow,omitempty"`
 }
 
 // TenantPersistence is the persistence policy of a tenant. The platform switch

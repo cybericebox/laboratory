@@ -92,6 +92,28 @@ func TestFeaturesPersistenceFollowsTenantAndCluster(t *testing.T) {
 	}
 }
 
+// A device of the vm profile has its own limits (a disk layer is large); a tenant's own limits cap them like the container ones, and a
+// cluster with none of its own gives vm devices the container values.
+func TestFeaturesReportTheVMStateLimits(t *testing.T) {
+	small := newTenantTenant("small", true, nil)
+	small.Spec.Persistence.WriteQuota, small.Spec.Persistence.MaxFileSize = "1Gi", "512Mi"
+	f := testFeatures
+	f.VMWriteQuota, f.VMMaxFileSize = 8<<30, 4<<30
+	h := featuresHandler(t, f, newTenantTenant("a", true, nil), small)
+	a, _ := h.GetFeatures(asClient("a"), &protobuf.Empty{})
+	if p := a.GetStatePersistence(); p.GetVmWriteQuotaBytes() != 8<<30 || p.GetVmMaxFileSizeBytes() != 4<<30 || p.GetWriteQuotaBytes() != 512<<20 {
+		t.Fatalf("cluster values: %+v", p)
+	}
+	sm, _ := h.GetFeatures(asClient("small"), &protobuf.Empty{})
+	if p := sm.GetStatePersistence(); p.GetVmWriteQuotaBytes() != 1<<30 || p.GetVmMaxFileSizeBytes() != 512<<20 {
+		t.Fatalf("a tenant's limit caps the vm values: %+v", p)
+	}
+	none := featuresHandler(t, testFeatures, newTenantTenant("a", true, nil))
+	if got, _ := none.GetFeatures(asClient("a"), &protobuf.Empty{}); got.GetStatePersistence().GetVmWriteQuotaBytes() != 512<<20 {
+		t.Fatalf("no vm values: the container ones: %+v", got.GetStatePersistence())
+	}
+}
+
 func TestFeaturesCarryTheCallersCertificateExpiry(t *testing.T) {
 	h := featuresHandler(t, testFeatures, newTenantTenant("a", true, nil))
 	h.SetClientCA("", "", 48*time.Hour)

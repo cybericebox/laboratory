@@ -57,6 +57,7 @@ const (
 	LabManager_RunChecks_FullMethodName              = "/labmanager.LabManager/RunChecks"
 	LabManager_ExportDeviceSnapshot_FullMethodName   = "/labmanager.LabManager/ExportDeviceSnapshot"
 	LabManager_GetLabGroupActivity_FullMethodName    = "/labmanager.LabManager/GetLabGroupActivity"
+	LabManager_PromoteSnapshot_FullMethodName        = "/labmanager.LabManager/PromoteSnapshot"
 )
 
 // LabManagerClient is the client API for LabManager service.
@@ -191,6 +192,18 @@ type LabManagerClient interface {
 	// itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
 	// NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
 	GetLabGroupActivity(ctx context.Context, in *GetLabGroupActivityRequest, opts ...grpc.CallOption) (*GetLabGroupActivityResponse, error)
+	// PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
+	// everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
+	// the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
+	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+	// boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
+	// or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
+	// the tenants namespace); the platform's own credentials are never used. The call returns when the image is in the registry.
+	// FailedPrecondition: the device has no state persistence or no snapshot yet, the snapshot registry is not configured, or the tenant has
+	// no push policy or no push secret. PermissionDenied: the repository is not allowed for the tenant. InvalidArgument: a malformed
+	// repository. Unavailable: the registry did not take the image (the message names it, never the credentials). NotFound: no such device, or
+	// it belongs to another tenant.
+	PromoteSnapshot(ctx context.Context, in *PromoteSnapshotRequest, opts ...grpc.CallOption) (*PromoteSnapshotResponse, error)
 }
 
 type labManagerClient struct {
@@ -599,6 +612,16 @@ func (c *labManagerClient) GetLabGroupActivity(ctx context.Context, in *GetLabGr
 	return out, nil
 }
 
+func (c *labManagerClient) PromoteSnapshot(ctx context.Context, in *PromoteSnapshotRequest, opts ...grpc.CallOption) (*PromoteSnapshotResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PromoteSnapshotResponse)
+	err := c.cc.Invoke(ctx, LabManager_PromoteSnapshot_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // LabManagerServer is the server API for LabManager service.
 // All implementations must embed UnimplementedLabManagerServer
 // for forward compatibility.
@@ -731,6 +754,18 @@ type LabManagerServer interface {
 	// itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
 	// NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
 	GetLabGroupActivity(context.Context, *GetLabGroupActivityRequest) (*GetLabGroupActivityResponse, error)
+	// PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
+	// everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
+	// the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
+	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+	// boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
+	// or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
+	// the tenants namespace); the platform's own credentials are never used. The call returns when the image is in the registry.
+	// FailedPrecondition: the device has no state persistence or no snapshot yet, the snapshot registry is not configured, or the tenant has
+	// no push policy or no push secret. PermissionDenied: the repository is not allowed for the tenant. InvalidArgument: a malformed
+	// repository. Unavailable: the registry did not take the image (the message names it, never the credentials). NotFound: no such device, or
+	// it belongs to another tenant.
+	PromoteSnapshot(context.Context, *PromoteSnapshotRequest) (*PromoteSnapshotResponse, error)
 	mustEmbedUnimplementedLabManagerServer()
 }
 
@@ -854,6 +889,9 @@ func (UnimplementedLabManagerServer) ExportDeviceSnapshot(*DeviceSnapshotRequest
 }
 func (UnimplementedLabManagerServer) GetLabGroupActivity(context.Context, *GetLabGroupActivityRequest) (*GetLabGroupActivityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetLabGroupActivity not implemented")
+}
+func (UnimplementedLabManagerServer) PromoteSnapshot(context.Context, *PromoteSnapshotRequest) (*PromoteSnapshotResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PromoteSnapshot not implemented")
 }
 func (UnimplementedLabManagerServer) mustEmbedUnimplementedLabManagerServer() {}
 func (UnimplementedLabManagerServer) testEmbeddedByValue()                    {}
@@ -1546,6 +1584,24 @@ func _LabManager_GetLabGroupActivity_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LabManager_PromoteSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PromoteSnapshotRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LabManagerServer).PromoteSnapshot(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LabManager_PromoteSnapshot_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LabManagerServer).PromoteSnapshot(ctx, req.(*PromoteSnapshotRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // LabManager_ServiceDesc is the grpc.ServiceDesc for LabManager service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1696,6 +1752,10 @@ var LabManager_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetLabGroupActivity",
 			Handler:    _LabManager_GetLabGroupActivity_Handler,
+		},
+		{
+			MethodName: "PromoteSnapshot",
+			Handler:    _LabManager_PromoteSnapshot_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
