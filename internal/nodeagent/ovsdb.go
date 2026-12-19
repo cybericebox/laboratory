@@ -559,6 +559,13 @@ func (m *OVSManager) delVethWithFlowsOwned(key string, uid types.UID, flows *Flo
 }
 
 func (m *OVSManager) delVethWithFlowsOwnedJournaled(key string, uid types.UID, flows *FlowManager, prepared func(string) error, expectedRow ...string) error {
+	return m.delVethFlows(key, uid, flows, prepared, false, expectedRow...)
+}
+
+// delVethFlows is delVethWithFlowsOwnedJournaled with one more fact: recorded says that expectedRow is not the caller's claim
+// but what a durable record named (the port of a Connection status: key, Pod incarnation and row UUID, written when the port was wired).
+// Only then may a port whose row is gone be acknowledged without this process having retired it (absentRowCleanup).
+func (m *OVSManager) delVethFlows(key string, uid types.UID, flows *FlowManager, prepared func(string) error, recorded bool, expectedRow ...string) error {
 	if !ValidPortKey(key) {
 		return fmt.Errorf("invalid platform port key %q", key)
 	}
@@ -573,7 +580,7 @@ func (m *OVSManager) delVethWithFlowsOwnedJournaled(key string, uid types.UID, f
 	}
 	link, linkErr := netlink.LinkByName(key)
 	if p == nil {
-		return m.absentRowCleanup(key, uid, flows, linkErr, expectedRow...)
+		return m.absentRowCleanup(key, uid, flows, linkErr, recorded, expectedRow...)
 	}
 	if len(expectedRow) > 0 && expectedRow[0] != "" && p.UUID != expectedRow[0] {
 		return ErrPortOwnerChanged
@@ -611,9 +618,16 @@ func (m *OVSManager) delVethWithFlowsOwnedJournaled(key string, uid types.UID, f
 }
 
 // absentRowCleanup answers a cleanup whose port row is gone. With flows (a platform cleanup that must prove the flow
-// retirement) only the exact row this process retired, or the runtime journal, acknowledges it; without flows a port
-// absent from both OVS and the kernel needs nothing.
-func (m *OVSManager) absentRowCleanup(key string, uid types.UID, flows *FlowManager, linkErr error, expectedRow ...string) error {
+// retirement) only the exact row this process retired, or the runtime journal, or a durable record of that exact row (recorded: the
+// Connection status that named it when the port was wired) acknowledges it; without flows a port absent from both OVS and the
+// kernel needs nothing.
+//
+// The record is what survives a restart of the node-agent: the memory of retired rows does not, and without the runtime journal (the
+// observation is off) nothing else is left. A row UUID is never reused, no OVS row has this key, and the kernel link is gone, so
+// nobody owns the port and nothing is left of it but flows, which retirePort removes (it purges what is left of the old port number
+// and takes the key out of the floods; a port that OpenFlow no longer knows is retired by that alone). A row with the key that is not
+// the recorded one never gets here: it is ErrPortOwnerChanged.
+func (m *OVSManager) absentRowCleanup(key string, uid types.UID, flows *FlowManager, linkErr error, recorded bool, expectedRow ...string) error {
 	var absent netlink.LinkNotFoundError
 	gone := errors.As(linkErr, &absent)
 	if flows != nil {
@@ -622,6 +636,13 @@ func (m *OVSManager) absentRowCleanup(key string, uid types.UID, flows *FlowMana
 		}
 		if gone && m.RuntimeRetirementAbsent != nil {
 			return m.RuntimeRetirementAbsent(key, uid)
+		}
+		if gone && recorded && uid != "" && len(expectedRow) > 0 && expectedRow[0] != "" {
+			if err := flows.retirePort(key); err != nil {
+				return err
+			}
+			m.retired.add(expectedRow[0], key, uid)
+			return nil
 		}
 		return fmt.Errorf("%w: missing owner row cannot authorize cleanup of %s", ErrPortOwnerUnknown, key)
 	}
