@@ -464,6 +464,12 @@ func TestPlanForStatePod(t *testing.T) {
 			}
 		})
 	}
+	// A vm never reports a finished bootstrap (the list runs inside the guest through cloud-init): its saved disk is always restored.
+	vmDev := dev("", 0)
+	vmDev.Spec.Profile = laboratoryv1alpha1.DeviceProfileVM
+	if plan, discard := planForStatePod(vmDev, true, false); !plan.Restored || discard {
+		t.Fatalf("a vm with a bootstrap restores its disk: %+v %v", plan, discard)
+	}
 	// A device without a bootstrap restores whatever it saved, as before.
 	plain := readinessDevice(nil, false)
 	if plan, discard := planForStatePod(plain, true, false); !plan.Restored || discard || plan.Attempt != 0 {

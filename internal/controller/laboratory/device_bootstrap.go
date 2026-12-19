@@ -471,7 +471,9 @@ func bootstrapFailed(d *laboratoryv1alpha1.Device) bool {
 // filesystem must never become the device), and the pod starts from the base image with the next attempt number.
 func planForStatePod(d *laboratoryv1alpha1.Device, hasImage, rescue bool) (plan podPlan, discard bool) {
 	plan.Rescue = rescue
-	if !bootstrapEnabled(d) {
+	// A vm has no bootstrap run the controller can observe (its list is delivered through cloud-init and the guest never
+	// reports "done"), and its saved state is a whole disk: it is always restored.
+	if !bootstrapEnabled(d) || isVM(d) {
 		plan.Restored = hasImage
 		return plan, false
 	}
