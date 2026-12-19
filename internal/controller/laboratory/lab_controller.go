@@ -509,16 +509,10 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 			existing = *found
 			deviceName = existing.Name
 			// The user labels of the lab follow it onto its devices.
-			orig := existing.DeepCopy()
-			if applyUserLabels(&existing, wantLabels) {
-				if err := r.Patch(ctx, &existing, client.MergeFrom(orig)); err != nil {
-					return err
-				}
+			if err := r.syncExistingDevice(ctx, tmpl, &existing, wantLabels); err != nil {
+				return err
 			}
 			if tmpl.Type == laboratoryv1alpha1.DeviceTypeContainer {
-				if err := r.reconcileTemplate(ctx, tmpl, &existing); err != nil {
-					return err
-				}
 				continue
 			}
 			// For switch/hub devices, ensure VNI is written even if the status update failed on a previous reconcile.

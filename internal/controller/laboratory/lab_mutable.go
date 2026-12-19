@@ -34,6 +34,20 @@ func templateHash(t laboratoryv1alpha1.DeviceTemplate) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// syncExistingDevice makes an existing Device follow its lab: the user labels, and for a container the template (reconcileTemplate).
+func (r *LabReconciler) syncExistingDevice(ctx context.Context, tmpl laboratoryv1alpha1.DeviceTemplate, existing *laboratoryv1alpha1.Device, wantLabels map[string]string) error {
+	orig := existing.DeepCopy()
+	if applyUserLabels(existing, wantLabels) {
+		if err := r.Patch(ctx, existing, client.MergeFrom(orig)); err != nil {
+			return err
+		}
+	}
+	if tmpl.Type != laboratoryv1alpha1.DeviceTypeContainer {
+		return nil
+	}
+	return r.reconcileTemplate(ctx, tmpl, existing)
+}
+
 // reconcileTemplate brings an existing Device of a container template in line with the template: it replaces a device whose template
 // changed (the deletion is the whole step: the Device is made again from the template once the old one is gone), copies Stopped, and
 // records the hash on a Device that has none.
