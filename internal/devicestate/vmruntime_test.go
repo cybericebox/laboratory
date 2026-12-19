@@ -66,6 +66,20 @@ func (l *fakeLauncher) Signal(_ context.Context, _ string, sig syscall.Signal) e
 	return os.WriteFile(filepath.Join(l.upper, vm.CaptureStateFile), b, 0o644)
 }
 
+// putOut writes files into the out directory of the launcher's writable layer.
+func (l *fakeLauncher) putOut(t *testing.T, files map[string]string) {
+	t.Helper()
+	dir := filepath.Join(l.upper, vm.CaptureOutDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for n, v := range files {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(v), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func newLauncher(t *testing.T) *fakeLauncher {
 	t.Helper()
 	l := &fakeLauncher{upper: t.TempDir(), state: vm.CaptureState{OK: true}}
@@ -293,7 +307,7 @@ func TestEngineVMSnapshotGrowsTheDiskImage(t *testing.T) {
 	if tr.c.ImageRef != "reg/disk:1" || !tr.c.VM {
 		t.Fatalf("the engine follows the disk image: %+v", tr.c)
 	}
-	r.rt.setDiff(vmTar(map[string]string{"var/lib/vmcap/out/snap-0001.qcow2": "layer1", "var/lib/vmcap/out/top": "snap-0001.qcow2\n", "var/lib/vmcap/ctl/state": "{}"}))
+	l.putOut(t, map[string]string{"snap-0001.qcow2": "layer1", "top": "snap-0001.qcow2\n"})
 	if err := tr.snapshot(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +362,7 @@ func TestEngineVMRequiredCaptureSavesTheDiskBeforeTheFreeze(t *testing.T) {
 			t.Error("the VM was asked to save its disk while it was frozen")
 		}
 	}
-	r.rt.setDiff(vmTar(map[string]string{"var/lib/vmcap/out/snap-0001.qcow2": "layer1", "var/lib/vmcap/out/top": "snap-0001.qcow2\n"}))
+	l.putOut(t, map[string]string{"snap-0001.qcow2": "layer1", "top": "snap-0001.qcow2\n"})
 	result, err := r.e.CaptureRequired(context.Background(), r.pod, req)
 	if err != nil || result.Result != "Succeeded" || !result.Quiesced || result.Image == "" {
 		t.Fatalf("%+v %v", result, err)
@@ -362,7 +376,7 @@ func TestEngineVMExitSnapshotReportsALostLastLayer(t *testing.T) {
 	r, l, _ := vmRig(t)
 	tr := r.track(t)
 	l.put(t, vm.CaptureFinalFile, vm.CaptureState{Code: vm.CodeFailed, Error: "no space left"})
-	r.rt.setDiff(vmTar(map[string]string{"var/lib/vmcap/out/snap-0001.qcow2": "layer1", "var/lib/vmcap/out/top": "snap-0001.qcow2\n"}))
+	l.putOut(t, map[string]string{"snap-0001.qcow2": "layer1", "top": "snap-0001.qcow2\n"})
 	r.e.finish(context.Background(), tr)
 	recs, warns, exits := r.cl.snapshot()
 	if len(recs) != 0 || len(exits) != 1 || len(warns) != 1 || !strings.Contains(warns[0], "no space left") {
@@ -398,6 +412,7 @@ func TestVMRuntimeMinInterval(t *testing.T) {
 	l := newLauncher(t)
 	l.answer = func(st *vm.CaptureState) { st.Layers++ }
 	rt := &fakeRuntime{upper: l.upper, diff: tarOf(nil)}
+	l.putOut(t, map[string]string{"snap-0001.qcow2": "layer1", "top": "snap-0001.qcow2\n"})
 	r := vmRuntimeOf(rt, l)
 	r.MinInterval, r.Now = 10*time.Minute, func() time.Time { return now }
 	c := Container{ID: "c1", UpperDir: l.upper, VM: true}
@@ -454,5 +469,40 @@ func TestVMDiskLayerDeletesTheLayersASquashReplaced(t *testing.T) {
 		if g, ok := got[k]; !ok || g != v {
 			t.Errorf("%s = %q (%v), want %q", k, g, ok, v)
 		}
+	}
+}
+
+// The output is read from the upper directory: a file replaced or added next to it, a link and a missing top change nothing or fail plainly.
+func TestVMOutTarReadsOnlyTheSavedRegularFiles(t *testing.T) {
+	l := newLauncher(t)
+	l.putOut(t, map[string]string{"snap-0001.qcow2": "layer1", "top": "snap-0001.qcow2\n", "OVMF_VARS.fd": "vars", ".tmp-snap-0002.qcow2": "partial", "evil": "x"})
+	out := filepath.Join(l.upper, vm.CaptureOutDir)
+	if err := os.Symlink("/etc/passwd", filepath.Join(out, "snap-0002.qcow2")); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := vmOutTar(l.upper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := vmDiskLayer(rc, snapshot.NewPolicy(time.Hour, nil, 1<<20, 10))
+	got := readTar(t, layer)
+	_ = layer.Close()
+	want := map[string]string{"disk/": "", "disk/snap-0001.qcow2": "layer1", "disk/top": "snap-0001.qcow2\n", "disk/OVMF_VARS.fd": "vars"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	if err := os.Remove(filepath.Join(out, "top")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vmOutTar(l.upper); err == nil || !strings.Contains(err.Error(), "newest layer is missing") {
+		t.Fatalf("a missing top is refused in plain words: %v", err)
+	}
+	if _, err := vmOutTar(t.TempDir()); err == nil || !strings.Contains(err.Error(), "output directory is missing") {
+		t.Fatalf("%v", err)
 	}
 }

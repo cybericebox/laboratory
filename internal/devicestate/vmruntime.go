@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"regexp"
@@ -184,11 +185,87 @@ func (r *VMRuntime) Diff(ctx context.Context, c Container, freeze bool, pol snap
 	} else if st, ok := readVMState(c.UpperDir, vm.CaptureFinalFile); ok && !st.OK {
 		return nil, stateError("the last disk layer of the VM was not saved", st)
 	}
-	rc, err := r.Runtime.Diff(ctx, c, freeze, pol)
+	rc, err := vmOutTar(c.UpperDir)
 	if err != nil {
 		return nil, err
 	}
+	if rc == nil {
+		// No upper directory known (not an overlay snapshot): the container runtime diffs the layer.
+		if rc, err = r.Runtime.Diff(ctx, c, freeze, pol); err != nil {
+			return nil, err
+		}
+	}
 	return vmDiskLayer(rc, pol), nil
+}
+
+// vmOutTar reads the files the launcher saved straight from the upper directory of its container, as a tar of the layout rewriteVMLayer reads.
+// It does not diff the whole layer through the container runtime: that walks every file of the launcher and fails the whole snapshot when
+// one of them is replaced during the walk. Only regular files of the out directory are read, through os.Root; the layers first and the
+// file that names the newest one last. nil, nil: there is no upper directory to read.
+func vmOutTar(upper string) (io.ReadCloser, error) {
+	if upper == "" {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(upper)
+	if err != nil {
+		return nil, fmt.Errorf("open the layer of the VM launcher: %w", err)
+	}
+	rel := strings.TrimPrefix(vm.CaptureOutDir, "/")
+	entries, err := fs.ReadDir(root.FS(), rel)
+	if err != nil {
+		_ = root.Close()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.New("the VM launcher saved no disk layer (its output directory is missing)")
+		}
+		return nil, fmt.Errorf("read the output of the VM launcher: %w", err)
+	}
+	var names []string
+	hasTop := false
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !vmLayerFile.MatchString(e.Name()) {
+			continue
+		}
+		if e.Name() == vm.CaptureTopName {
+			hasTop = true
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	if !hasTop {
+		_ = root.Close()
+		return nil, errors.New("the VM launcher saved no disk layer (the file that names the newest layer is missing)")
+	}
+	names = append(names, vm.CaptureTopName)
+	pr, pw := io.Pipe()
+	go func() {
+		defer func() { _ = root.Close() }()
+		pw.CloseWithError(writeVMOut(root, rel, names, pw))
+	}()
+	return pr, nil
+}
+
+func writeVMOut(root *os.Root, rel string, names []string, w io.Writer) error {
+	tw := tar.NewWriter(w)
+	for _, n := range names {
+		f, err := root.Open(path.Join(rel, n))
+		if err != nil {
+			return fmt.Errorf("open %s: %w", n, err)
+		}
+		fi, err := f.Stat()
+		if err != nil || !fi.Mode().IsRegular() {
+			_ = f.Close()
+			return fmt.Errorf("%s is not a regular file", n)
+		}
+		err = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: path.Join(rel, n), Mode: 0o644, Size: fi.Size(), ModTime: fi.ModTime()})
+		if err == nil {
+			_, err = io.Copy(tw, io.LimitReader(f, fi.Size()))
+		}
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return tw.Close()
 }
 
 func stateError(prefix string, st vm.CaptureState) error {
