@@ -6,7 +6,7 @@
 # context is this directory):
 #   docker buildx build --platform linux/amd64 --build-arg GUESTAGENT_IMAGE=cybericebox/laboratory-guestagent:<tag> \
 #     -t <registry>/<name>:<tag> hack/vm-images/ubuntu
-# The result is the image of hack/vm-images/Dockerfile.disk: /disk/disk.qcow2 and /disk/top.
+# The result is the image of hack/vm-images/Dockerfile.disk: disk.qcow2 and top at the root of the image (the launcher reads them as /disk/disk.qcow2 and /disk/top).
 ARG GUESTAGENT_IMAGE
 ARG UBUNTU=mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
@@ -39,4 +39,4 @@ RUN virt-customize -a base.img \
     qemu-img check /out/disk.qcow2
 
 FROM scratch
-COPY --from=build /out/ /disk/
+COPY --from=build /out/ /
