@@ -129,8 +129,8 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, p Principal) {
 		refuse(w, http.StatusNotFound, "NAME_UNKNOWN", "not an object of the cache", false)
 		return
 	}
-	reg, ok := c.Registries.Get(o.Registry)
-	if !ok || !c.registryAllowed(o.Registry) {
+	reg, ok := c.Registries.Get(o.Upstream())
+	if !ok || !c.registryAllowed(o.Upstream()) {
 		c.M.refusals.WithLabelValues("not_allowed").Inc()
 		refuse(w, http.StatusForbidden, "DENIED", reasonNotAllowed, false)
 		return
@@ -171,7 +171,7 @@ func (c *Cache) serveAgent(w http.ResponseWriter, r *http.Request, reg Registry,
 	}
 	who := caller{tenant: o.Tenant, creds: cr}
 	if !cr.anonymous() {
-		who.hash = c.hash(o.Registry, cr)
+		who.hash = c.hash(o.Upstream(), cr)
 	}
 	r.Header.Del("Authorization")
 	c.serveChecked(w, r, reg, o, []caller{who}, nil)
@@ -224,7 +224,7 @@ func (c *Cache) serveNode(w http.ResponseWriter, r *http.Request, reg Registry, 
 	for _, cr := range c.Creds.Candidates(o.Tenant, reg, labs) {
 		cl := caller{tenant: o.Tenant, creds: cr}
 		if !cr.anonymous() {
-			cl.hash = c.hash(o.Registry, cr)
+			cl.hash = c.hash(o.Upstream(), cr)
 		}
 		who = append(who, cl)
 	}
@@ -248,7 +248,7 @@ func (c *Cache) blobWithoutGrant(w http.ResponseWriter, o objectRef, p Principal
 func (c *Cache) serveGranted(w http.ResponseWriter, r *http.Request, reg Registry, o objectRef, p Principal, cr Creds) {
 	who := caller{tenant: o.Tenant, creds: cr}
 	if !cr.anonymous() {
-		who.hash = c.hash(o.Registry, cr)
+		who.hash = c.hash(o.Upstream(), cr)
 	}
 	up := Object{Repo: o.Repo, Kind: o.Kind, Ref: o.Ref, Accept: r.Header.Get("Accept")}
 	c.M.decisions.WithLabelValues("grant").Inc()
@@ -704,7 +704,7 @@ func (c *Cache) serveManifest(w http.ResponseWriter, r *http.Request, reg Regist
 		return
 	}
 	c.M.cache.WithLabelValues("manifest", "miss").Inc()
-	fc, fk := c.fillCreds(who, o.Registry)
+	fc, fk := c.fillCreds(who, o.Upstream())
 	resp, out, _ := c.Up.Fetch(ctx, reg, up, fc, fk)
 	if resp == nil {
 		c.M.fills.WithLabelValues("manifest", "upstream_"+outcomeName(out)).Inc()
@@ -871,7 +871,7 @@ func (c *Cache) fillBlob(ctx context.Context, reg Registry, o objectRef, who cal
 	// the fill belongs to everyone waiting for the blob: it outlives the request that started it
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 	defer cancel()
-	fc, fk := c.fillCreds(who, o.Registry)
+	fc, fk := c.fillCreds(who, o.Upstream())
 	resp, out, _ := c.Up.Fetch(ctx, reg, Object{Repo: o.Repo, Kind: kindBlobs, Ref: o.Ref}, fc, fk)
 	if resp == nil {
 		c.M.fills.WithLabelValues("blob", "upstream_"+outcomeName(out)).Inc()

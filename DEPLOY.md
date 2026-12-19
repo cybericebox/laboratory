@@ -3058,7 +3058,7 @@ compressed on amd64 and arm64). Needs `nodeAgent.enabled`, and `registry.gate.ad
   through it) and a unix socket `/run/cybericebox/registry-push/push.sock` (mode 0600) for node-state's snapshot push, in the host directory the two share. To
   rotate the certificate, delete the Secret `laboratory-registry-tls` and upgrade the release.
 - **What is rewritten.** The operator rewrites `REG/repo:tag` (and `@sha256:` references) into
-  `localhost:<port>/c/<tenant>/REG/repo:tag` (the tenant is the one of the lab, never anything a caller sends; `default` when there is no label; a name outside `[a-z0-9-]` or the reserved `platform` is encoded as `t-<12 hex>`), for registries in `registry.cache.registries` and `extraRegistries` only. Names
+  `localhost:<port>/c/<tenant>/REG/repo:tag` (a registry with a port is written `host__port` in the path, `reg.example:5000` as `reg.example__5000`, because a reference may not have a colon in its path; the gate reads it back; the tenant is the one of the lab, never anything a caller sends; `default` when there is no label; a name outside `[a-z0-9-]` or the reserved `platform` is encoded as `t-<12 hex>`), for registries in `registry.cache.registries` and `extraRegistries` only. Names
   follow Docker rules: `nginx` is `docker.io/library/nginx:latest`. With the cache on **every** image of a lab goes
   through it: an image of a registry the cache does not serve, or a reference that does not parse, is **refused**, never
   pulled directly (the agent refuses it at `CreateLabs`, the operator for a Lab made by hand and when a device starts). So the

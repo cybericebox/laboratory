@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/go-containerregistry/pkg/name"
+
 	"github.com/cybericebox/laboratory/internal/names"
 )
 
@@ -189,5 +191,38 @@ func TestPrefixedReferencesAreCheckedAgainstTheCallersSegment(t *testing.T) {
 	}
 	if _, err := r.ForPlatform().RewriteRequired("localhost:5035/c/platform/ghcr.io/o/vpn" + dg); err != nil {
 		t.Errorf("the platform's own segment is the platform's: %v", err)
+	}
+}
+
+// A registry with a port is written as one path segment: a colon in the path of a reference is not a reference (the kubelet refuses it as
+// InvalidImageName), so host:5000 is host__5000 in the cache path and the gate decodes it.
+func TestRegistryWithAPortIsAValidReference(t *testing.T) {
+	r := Rewriter{Prefix: "localhost:5035", Registries: []string{"docker.io", "reg.example:5000"}}
+	dg := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for in, want := range map[string]string{
+		"reg.example:5000/team/img:1":     "localhost:5035/c/acme/reg.example__5000/team/img:1",
+		"reg.example:5000/team/img@" + dg: "localhost:5035/c/acme/reg.example__5000/team/img@" + dg,
+		"docker.io/library/nginx:1":       "localhost:5035/c/acme/docker.io/library/nginx:1",
+	} {
+		got := r.RewriteFor("acme", in)
+		if got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+		if _, err := name.ParseReference(got); err != nil {
+			t.Errorf("%s is not a valid reference: %v", got, err)
+		}
+	}
+	if got := r.RepoOf("localhost:5035/c/acme/reg.example__5000/team/img:1"); got != "c/reg.example__5000/team/img" {
+		t.Errorf("RepoOf: %s", got)
+	}
+	for seg, want := range map[string]string{"reg.example__5000": "reg.example:5000", "docker.io": "docker.io", "a__b": "a__b", "x__": "x__", "__5": "__5"} {
+		if got := DecodeRegistry(seg); got != want {
+			t.Errorf("DecodeRegistry(%q) = %q, want %q", seg, got, want)
+		}
+	}
+	for reg, want := range map[string]string{"reg.example:5000": "reg.example__5000", "ghcr.io": "ghcr.io"} {
+		if got := EncodeRegistry(reg); got != want || DecodeRegistry(got) != reg {
+			t.Errorf("EncodeRegistry(%q) = %q", reg, got)
+		}
 	}
 }
