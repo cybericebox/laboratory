@@ -3302,6 +3302,25 @@ snapshot is taken at once.
 
 ---
 
+
+## Running a command in a device (ExecDevice)
+
+`ExecDevice(ExecDeviceRequest{ref, command, env, stdin, timeout_seconds}) returns (stream ExecDeviceChunk)` (contract 3.5) runs one command in one
+device of the caller's tenant and streams stdout and stderr chunks, then one exit message. It is for the brain's create-time work and for tools of a
+tenant that must look into a device; it is **off by default** (`agent.exec.enabled`), because it lets the holder of a tenant certificate run code in that
+tenant's devices. When it is on, the agent gets `pods/exec: create` in `laboratory-agent-role`, which is bound only in the group namespaces, never in the
+cluster-wide role, and `AGENT_EXEC_ENABLED=true`; when it is off the call answers `FAILED_PRECONDITION`.
+
+- The command is an argument vector (no shell). A container or microVM device runs it in its main container through `pods/exec`, with the container's
+  user; `env` goes through `env(1)` of the image. A **vm** device runs it in the guest through the guest agent (`guest-exec`, then `guest-exec-status`
+  every 0.2 to 2 seconds): each step is `/vm ga` run in the launcher container, so the device image must carry the guest agent (image
+  `cybericebox/laboratory-guestagent`) and the guest must have booted. A guest command's output arrives when it has ended.
+- Limits: 256 elements and 128 KiB for command and env, 1 MiB of stdin, 16 MiB of output in all (the rest is dropped and `output_truncated` is set),
+  `timeout_seconds` 60 by default and 900 at most. When the time ends the call answers `timed_out` and stops waiting; the process may keep running in
+  the device.
+- The device must belong to the caller's tenant (`NOT_FOUND` otherwise) and have a running pod (`FAILED_PRECONDITION` otherwise).
+- The guest agent also takes two configuration commands of its own, `ice-set-hostname` and `ice-set-network` (static addresses, routes and name servers by
+  the MAC of the interface; Linux with `ip`, Windows with PowerShell): see `cmd/guestagent/INSTALL.md`.
 ## Priority and sizing of the pods
 
 ### Priority classes

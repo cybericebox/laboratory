@@ -91,4 +91,11 @@ rules:
   - apiGroups: [ "" ]
     resources: [ "events" ]
     verbs: [ "get", "list", "watch" ]
+{{- if .Values.agent.exec.enabled }}
+  # ExecDevice (agent.exec.enabled): a command in a device of the caller's tenant. Namespaced like everything above: the agent has no exec
+  # right outside the group namespaces. It checks in code that the device belongs to the tenant that calls.
+  - apiGroups: [ "" ]
+    resources: [ "pods/exec" ]
+    verbs: [ "create" ]
+{{- end }}
 {{- end }}

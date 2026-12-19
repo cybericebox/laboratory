@@ -119,6 +119,9 @@ type Handler struct {
 	registryAddr  string
 	registryTLS   *tls.Config
 	registryToken *imagecache.TokenFile
+
+	// exec runs commands in the pods of devices (SetExec); nil: ExecDevice is off.
+	exec PodExecutor
 }
 
 // NewHandler builds a Handler backed by the given typed clientset, plain
