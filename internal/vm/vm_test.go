@@ -82,6 +82,14 @@ func (f *fakeRunner) Output(_ context.Context, name string, args ...string) ([]b
 			return nil, err
 		}
 	}
+	if name == "genisoimage" {
+		if i := slices.Index(args, "-output"); i >= 0 {
+			if err := os.WriteFile(args[i+1], []byte("iso"), 0o644); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
 	if name == "qemu-img" && args[0] == "info" {
 		if f.info != "" {
 			return []byte(f.info), nil
@@ -629,6 +637,7 @@ func launcherRig(t *testing.T, kvm bool, tcg bool) (Launcher, *fakeRunner, *fake
 		},
 		Grace: 50 * time.Millisecond,
 		Log:   func(string, ...any) {},
+		Guest: GuestSetup{ISO: filepath.Join(t.TempDir(), "seed.iso"), EnvDir: filepath.Join(t.TempDir(), "env"), BootstrapFile: filepath.Join(t.TempDir(), "bootstrap.json")},
 	}
 	return l, r, p, started, &monitored
 }

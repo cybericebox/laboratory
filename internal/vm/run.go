@@ -34,6 +34,43 @@ type Launcher struct {
 	// capture (SIGUSR1 in the binary).
 	Capture  *Capturer
 	Requests <-chan struct{}
+	// Guest is where the launcher tells the guest its configuration (guestcfg.go): the seed inputs, and for a Windows guest the guest agent.
+	Guest GuestSetup
+}
+
+// GuestSetup is what Run needs to configure a guest. Zero values are the pod's paths and timings.
+type GuestSetup struct {
+	EnvDir        string
+	BootstrapFile string
+	ISO           string
+	// Send sends one guest agent command and returns the answer (default: GuestCommand on the guest agent socket).
+	Send func(ctx context.Context, command []byte) ([]byte, error)
+	// Poll is the pause between tries while the guest agent is not there yet; Wait is how long the launcher keeps trying.
+	Poll, Wait time.Duration
+}
+
+func (g GuestSetup) withDefaults() GuestSetup {
+	if g.EnvDir == "" {
+		g.EnvDir = SeedEnvDir
+	}
+	if g.BootstrapFile == "" {
+		g.BootstrapFile = SeedBootstrapFile
+	}
+	if g.ISO == "" {
+		g.ISO = SeedISO
+	}
+	if g.Send == nil {
+		g.Send = func(ctx context.Context, command []byte) ([]byte, error) {
+			return GuestCommand(ctx, QGASocket, command)
+		}
+	}
+	if g.Poll == 0 {
+		g.Poll = 5 * time.Second
+	}
+	if g.Wait == 0 {
+		g.Wait = 30 * time.Minute
+	}
+	return g
 }
 
 // PowerdownGrace is the default time a guest gets to shut down; the pod's termination grace period is 30 seconds.
@@ -65,11 +102,18 @@ func (l Launcher) Run(ctx context.Context) error {
 	if err := ApplySteps(ctx, l.Runner, PlanTaps(nics)); err != nil {
 		return err
 	}
-	args := QEMUArgs(Machine{Config: l.Config, NICs: nics, Chain: chain, Disk: l.Disk.OverlayFile, KVM: kvm})
+	seed, err := l.prepareSeed(ctx, nics)
+	if err != nil {
+		return err
+	}
+	args := QEMUArgs(Machine{Config: l.Config, NICs: nics, Chain: chain, Disk: l.Disk.OverlayFile, KVM: kvm, Seed: l.Guest.withDefaults().ISO})
 	l.Log("%s", QEMUCommandLine(args))
 	p, err := l.Start(args)
 	if err != nil {
 		return fmt.Errorf("cannot start QEMU: %w", err)
+	}
+	if l.Config.OS == OSWindows {
+		go l.configureGuest(ctx, seed)
 	}
 	if l.Capture == nil {
 		return l.supervise(ctx, p)
@@ -169,4 +213,58 @@ func HasKVM() bool {
 	}
 	_ = f.Close()
 	return true
+}
+
+// prepareSeed builds the seed disk of this launch from what the pod knows: the host name, the addresses, the device's variables and its bootstrap list.
+func (l Launcher) prepareSeed(ctx context.Context, nics []NIC) (Seed, error) {
+	g := l.Guest.withDefaults()
+	env, bootstrap, err := LoadSeedInputs(g.EnvDir, g.BootstrapFile)
+	if err != nil {
+		return Seed{}, err
+	}
+	if l.Config.OS == OSWindows && (!bootstrap.Empty() || len(env) > 0) {
+		return Seed{}, errors.New("a Windows guest takes no variables and no bootstrap yet: they reach a guest through cloud-init, which a Windows guest does not run")
+	}
+	seed := Seed{OS: l.Config.OS, InstanceID: l.Config.InstanceID, Hostname: l.Config.Hostname, NICs: nics, Net: l.Config.Net, Env: env, Bootstrap: bootstrap}
+	files, err := seed.SeedFiles()
+	if err != nil {
+		return Seed{}, err
+	}
+	if err := BuildSeedISO(ctx, l.Runner, files, g.ISO); err != nil {
+		return Seed{}, err
+	}
+	return seed, nil
+}
+
+// configureGuest gives a Windows guest its host name and addresses through the guest agent, as soon as the agent answers (a first boot takes minutes).
+// It tries until the guest has been configured, the agent has refused the command (a stock agent without it), the wait is over or the pod stops.
+func (l Launcher) configureGuest(ctx context.Context, seed Seed) {
+	g := l.Guest.withDefaults()
+	command, err := seed.GuestNetworkCommand()
+	if err != nil || command == nil {
+		if err != nil {
+			l.Log("guest network: %v", err)
+		}
+		return
+	}
+	deadline := time.Now().Add(g.Wait)
+	for time.Now().Before(deadline) {
+		try, cancel := context.WithTimeout(ctx, time.Minute)
+		_, err := g.Send(try, command)
+		cancel()
+		switch {
+		case err == nil:
+			l.Log("the guest has its host name and addresses")
+			return
+		case errors.Is(err, ErrGuest):
+			l.Log("the guest agent refused to set the network: %v", err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(g.Poll):
+		}
+	}
+	l.Log("the guest agent did not answer in %s: the guest keeps the addresses of its image", g.Wait)
 }
