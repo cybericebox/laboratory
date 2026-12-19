@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -120,6 +121,8 @@ type Handler struct {
 	registryAddr string
 	// pushTransport is how a promoted snapshot reaches the tenant's registry (nil: the default transport).
 	pushTransport http.RoundTripper
+	// pushResolver resolves the names of pushes (nil: the system resolver); tests name an address with it.
+	pushResolver  *net.Resolver
 	registryTLS   *tls.Config
 	registryToken *imagecache.TokenFile
 }
