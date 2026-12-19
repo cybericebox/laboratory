@@ -8,10 +8,10 @@ import (
 func TestParseCachePath(t *testing.T) {
 	d := "sha256:" + strings.Repeat("a", 64)
 	ok := map[string]objectRef{
-		"/v2/c/acme/docker.io/library/nginx/manifests/" + d:      {"acme", "docker.io", "library/nginx", "manifests", d},
-		"/v2/c/t-0123456789ab/ghcr.io/org/sub/img/blobs/" + d:    {"t-0123456789ab", "ghcr.io", "org/sub/img", "blobs", d},
-		"/v2/c/platform/registry.k8s.io/pause/manifests/3.10":    {"platform", "registry.k8s.io", "pause", "manifests", "3.10"},
-		"/v2/c/default/localhost:5000/team/img/manifests/v1.0_r": {"default", "localhost:5000", "team/img", "manifests", "v1.0_r"},
+		"/v2/c/acme/docker.io/library/nginx/manifests/" + d:       {"acme", "docker.io", "library/nginx", "manifests", d},
+		"/v2/c/t-0123456789ab/ghcr.io/org/sub/img/blobs/" + d:     {"t-0123456789ab", "ghcr.io", "org/sub/img", "blobs", d},
+		"/v2/c/platform/registry.k8s.io/pause/manifests/3.10":     {"platform", "registry.k8s.io", "pause", "manifests", "3.10"},
+		"/v2/c/default/localhost__5000/team/img/manifests/v1.0_r": {"default", "localhost__5000", "team/img", "manifests", "v1.0_r"},
 	}
 	for p, want := range ok {
 		got, good := parseCachePath(p)
@@ -37,6 +37,8 @@ func TestParseCachePath(t *testing.T) {
 		"/v2/c/a.b/docker.io/nginx/manifests/latest",                               // a segment has no dot
 		"/v2/c/-a/docker.io/nginx/manifests/latest",                                // nor a leading hyphen
 		"/v2/c/localhost:5000/team/img/manifests/latest",                           // nor a port
+		"/v2/c/default/localhost:5000/team/img/manifests/latest",                   // a port is written host__port, never host:port
+		"/v2/c/default/localhost__/team/img/manifests/latest",                      // and has digits
 	}
 	for _, p := range bad {
 		if _, good := parseCachePath(p); good {
@@ -78,4 +80,17 @@ func FuzzParseCachePath(f *testing.F) {
 			t.Fatalf("accepted %q", p)
 		}
 	})
+}
+
+// A registry with a port is one path segment (host__port), and the gate asks the list of registries for the name with the colon.
+func TestUpstreamOfARegistrySegment(t *testing.T) {
+	d := "sha256:" + strings.Repeat("a", 64)
+	o, ok := parseCachePath("/v2/c/acme/reg.example__5000/team/img/manifests/" + d)
+	if !ok || o.Registry != "reg.example__5000" || o.Upstream() != "reg.example:5000" || o.zotRepo() != "c/reg.example__5000/team/img" {
+		t.Fatalf("%+v %v %q", o, ok, o.Upstream())
+	}
+	o, _ = parseCachePath("/v2/c/acme/docker.io/library/nginx/manifests/" + d)
+	if o.Upstream() != "docker.io" {
+		t.Errorf("%q", o.Upstream())
+	}
 }

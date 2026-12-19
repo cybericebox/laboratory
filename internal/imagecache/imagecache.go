@@ -3,7 +3,8 @@
 //
 // The cache is served on every node as localhost:<port> by the node-agent's
 // registry forwarder. A reference REG/repo:tag of a tenant becomes
-// localhost:<port>/c/<tenant>/REG/repo:tag; the gate takes the tenant from the
+// localhost:<port>/c/<tenant>/REG/repo:tag (a registry with a port is written
+// host__port: EncodeRegistry); the gate takes the tenant from the
 // path (names.TenantSegment), checks the pull against the schedule and maps the
 // REG segment back to the upstream registry of its list (allowed registries),
 // so the layout needs no per-image configuration. The c/ segment keeps the
@@ -34,6 +35,32 @@ const (
 
 // DefaultRegistries are the upstream registries the chart configures by default.
 var DefaultRegistries = []string{"docker.io", "ghcr.io", "quay.io", "registry.k8s.io"}
+
+// EncodeRegistry is the form of a registry name in a cache path. A reference is not allowed a ':' inside its path, so "host:5000" becomes
+// "host__5000" (a host name has no underscore, so the form cannot be mistaken for another registry). A name without a port is as it is.
+func EncodeRegistry(reg string) string {
+	if host, port, ok := strings.Cut(reg, ":"); ok {
+		return host + "__" + port
+	}
+	return reg
+}
+
+// DecodeRegistry is the registry name of a path segment made by EncodeRegistry: "host__5000" is "host:5000".
+func DecodeRegistry(seg string) string {
+	if i := strings.LastIndex(seg, "__"); i > 0 && i+2 < len(seg) && allDigits(seg[i+2:]) {
+		return seg[:i] + ":" + seg[i+2:]
+	}
+	return seg
+}
+
+func allDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
 
 // Rewriter rewrites image references for one cache.
 type Rewriter struct {
@@ -149,7 +176,8 @@ func (s Scoped) Rewrite(ref string) string {
 	if !r.serves(reg) {
 		return ref
 	}
-	out := r.Prefix + "/" + CacheSegment + "/" + s.segment + "/" + reg + "/" + parsed.Context().RepositoryStr()
+	// the registry is written as a path segment: a port is not allowed in the path of a reference (EncodeRegistry)
+	out := r.Prefix + "/" + CacheSegment + "/" + s.segment + "/" + EncodeRegistry(reg) + "/" + parsed.Context().RepositoryStr()
 	switch p := parsed.(type) {
 	case name.Digest:
 		return out + "@" + p.DigestStr()

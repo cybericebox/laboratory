@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/cybericebox/laboratory/internal/imagecache"
 	"github.com/cybericebox/laboratory/internal/names"
 )
 
@@ -22,19 +23,23 @@ const (
 
 var (
 	reComponent = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
-	reRegistry  = regexp.MustCompile(`^[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?$`)
-	reDigest    = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
-	reTag       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	// the registry of a cache path as a segment: a port is written host__port (imagecache.EncodeRegistry), never host:port
+	reRegistry = regexp.MustCompile(`^[a-z0-9]+(?:[.-][a-z0-9]+)*(?:__[0-9]{1,5})?$`)
+	reDigest   = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	reTag      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 )
 
 // objectRef is a parsed request of the cache path.
 type objectRef struct {
 	Tenant   string // the tenant segment of the path (names.TenantSegment, or "platform"): who the image is pulled for
-	Registry string // docker.io
+	Registry string // the segment of the path: docker.io, or host__5000 for a registry with a port (what zot and the grants key on)
 	Repo     string // library/nginx
 	Kind     string // manifests or blobs
 	Ref      string // a digest, or (manifests only) a tag
 }
+
+// Upstream is the registry as the list of registries names it ("host:5000").
+func (o objectRef) Upstream() string { return imagecache.DecodeRegistry(o.Registry) }
 
 func (o objectRef) fullRepo() string { return o.Registry + "/" + o.Repo }
 
