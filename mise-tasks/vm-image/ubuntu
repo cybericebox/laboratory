@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build the Ubuntu 24.04 VM disk image (hack/vm-images/ubuntu); run it on a builder, not a workstation. Env: GUESTAGENT_IMAGE (cybericebox/laboratory-guestagent:<tag>), IMAGE (the reference to build), PUSH (true to push it; default false), CONTAINER_TOOL (docker)"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?run through mise}"
+: "${GUESTAGENT_IMAGE:?GUESTAGENT_IMAGE is not set}" "${IMAGE:?IMAGE is not set}"
+"${CONTAINER_TOOL:-docker}" buildx build --platform linux/amd64 --build-arg "GUESTAGENT_IMAGE=$GUESTAGENT_IMAGE" \
+  --output "type=image,name=$IMAGE,push=${PUSH:-false}" hack/vm-images/ubuntu
