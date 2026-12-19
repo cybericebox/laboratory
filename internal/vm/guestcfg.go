@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cybericebox/laboratory/internal/guestagent"
 	"github.com/cybericebox/laboratory/internal/labchecks"
 )
 
@@ -318,44 +319,26 @@ func (s Seed) GuestNetworkCommand() ([]byte, error) {
 	for _, n := range s.NICs {
 		mac[n.Iface] = strings.ToLower(n.MAC)
 	}
-	type route struct {
-		To  string `json:"to"`
-		Via string `json:"via"`
-	}
-	type iface struct {
-		MAC       string   `json:"mac"`
-		DHCP      bool     `json:"dhcp"`
-		Addresses []string `json:"addresses,omitempty"`
-		Gateway   string   `json:"gateway,omitempty"`
-		Routes    []route  `json:"routes,omitempty"`
-	}
-	var ifaces []iface
+	cfg := guestagent.NetworkConfig{Hostname: s.Hostname}
 	for _, e := range s.Net {
 		m, ok := mac[e.Name]
 		if !ok {
 			continue
 		}
-		i := iface{MAC: m, DHCP: e.Mode == NetDHCPPreset}
+		ic := guestagent.InterfaceConfig{MAC: m, DHCP: e.Mode == NetDHCPPreset}
 		if e.Mode == NetStatic {
-			i.Addresses, i.Gateway = []string{e.IP}, e.Gateway
+			ic.Addresses, ic.Gateway = []string{e.IP}, e.Gateway
 			for _, r := range e.Routes {
-				i.Routes = append(i.Routes, route{To: r.Dst, Via: r.Via})
+				ic.Routes = append(ic.Routes, guestagent.RouteConfig{To: r.Dst, Via: r.Via})
 			}
 		}
-		ifaces = append(ifaces, i)
+		cfg.Interfaces = append(cfg.Interfaces, ic)
 	}
-	if len(ifaces) == 0 && s.Hostname == "" {
+	if len(cfg.Interfaces) == 0 && cfg.Hostname == "" {
 		return nil, nil
 	}
-	args := map[string]any{"interfaces": ifaces}
-	if s.Hostname != "" {
-		args["hostname"] = s.Hostname
-	}
-	return marshalNoEscape(map[string]any{"execute": GuestNetworkExecute, "arguments": args})
+	return marshalNoEscape(map[string]any{"execute": guestagent.CommandSetNetwork, "arguments": cfg})
 }
-
-// GuestNetworkExecute is the name of the guest agent command (internal/guestagent).
-const GuestNetworkExecute = "cib-set-network"
 
 // LoadSeedInputs reads the Secrets of the device from the pod: its variables (a file per variable) and its bootstrap list.
 func LoadSeedInputs(envDir, bootstrapFile string) (map[string]string, *labchecks.Bootstrap, error) {
