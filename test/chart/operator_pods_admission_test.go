@@ -147,6 +147,20 @@ func TestOperatorPodsAdmissionForVMDevices(t *testing.T) {
 			vm(p)
 			p.Spec.Volumes[0].Image.Reference = "ghcr.io/cybericebox/disks/win:1"
 		}), true},
+		// the launcher is told by the exact start of its image: every trick below uses an allowed registry, so the registry rule is not what refuses it
+		{"the launcher repository after other path parts", pod("t1", "ghcr.io/evil/cybericebox/laboratory-vm:1", vm), false},
+		{"the launcher repository after another docker.io path", pod("t2", "docker.io/evil/cybericebox/laboratory-vm:1", vm), false},
+		{"a repository that starts like the launcher", pod("t3", "cybericebox/laboratory-vm-evil:1", vm), false},
+		{"a repository that starts like the launcher, by digest", pod("t4", "cybericebox/laboratory-vmx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", vm), false},
+		{"the cache path of another repository", pod("t5", "localhost:5035/c/default/ghcr.io/evil/cybericebox/laboratory-vm:1", vm), false},
+		{"the cache path with an extra part before the registry", pod("t6", "localhost:5035/c/default/x/docker.io/cybericebox/laboratory-vm:1", vm), false},
+		{"the cache path with no tenant segment", pod("t7", "localhost:5035/c//docker.io/cybericebox/laboratory-vm:1", vm), false},
+		{"the cache path of the launcher on another registry", pod("t8", "localhost:5035/c/default/ghcr.io/cybericebox/laboratory-vm:1", vm), false},
+		{"the cache prefix inside another host", pod("t9", "ghcr.io/localhost:5035/c/default/docker.io/cybericebox/laboratory-vm:1", vm), false},
+		{"the launcher repository in another case", pod("t10", "docker.io/Cybericebox/laboratory-vm:1", vm), false},
+		{"the launcher repository with no tag or digest", pod("t11", "cybericebox/laboratory-vm", vm), false},
+		{"the launcher with its registry spelled out", pod("vm4", "docker.io/cybericebox/laboratory-vm:1.0.0", vm), true},
+		{"the launcher behind the cache path of another tenant segment", pod("vm5", "localhost:5035/c/team-x/docker.io/cybericebox/laboratory-vm:1.0.0", vm), true},
 		{"a vm pod on a host path", pod("x10", launcher, func(p *corev1.Pod) {
 			vm(p)
 			p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "h", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/dev"}}})
