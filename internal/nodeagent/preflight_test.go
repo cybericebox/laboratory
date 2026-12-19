@@ -179,3 +179,84 @@ func TestPreflightRetryStopsWithItsContext(t *testing.T) {
 		t.Fatalf("%v %d", err, enabled)
 	}
 }
+
+// pushRelay is the push socket of the node-agent's relay: an HTTP server on a unix socket that answers every request with status and notes the
+// paths it was asked.
+func pushRelay(t *testing.T, status int) (string, *[]string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "pr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "push.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var asked []string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization")+r.Header.Get("X-Cib-Node-Token"))
+		mu.Unlock()
+		w.WriteHeader(status)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return path, &asked
+}
+
+// node-state holds no registry credential and no path to the registry: its check asks the node-agent's push relay and nothing else. This is
+// the input the node-state DaemonSet runs with (chart: no STATE_REGISTRY_ADDR, no certificate authority, no token).
+func nodeStateInput(t *testing.T, sock string) PreflightInput {
+	in := goodInput(t)
+	in.Observation = false
+	in.RegistryAddr, in.RegistryCAFile, in.RegistryTokenFile, in.RegistryInsecureDev = "", "", "", false
+	return in.ForNodeState(sock)
+}
+
+func TestNodeStatePreflightAsksTheRelayNotTheRegistry(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed} {
+		sock, asked := pushRelay(t, status)
+		r := Preflight(context.Background(), nodeStateInput(t, sock))
+		if r.StatePersistence != PreflightReady {
+			t.Fatalf("a relay that answers %d is up: %+v", status, r)
+		}
+		if len(*asked) != 1 || !strings.HasPrefix((*asked)[0], "HEAD /v2/lab/") || strings.TrimPrefix((*asked)[0], "HEAD /v2/lab/preflight/node/state/manifests/preflight ") != "" {
+			t.Fatalf("the probe stays under what the push socket allows and carries no credential: %v", *asked)
+		}
+	}
+}
+
+func TestNodeStatePreflightSaysWhatIsWrongWithTheRelay(t *testing.T) {
+	down, _ := pushRelay(t, http.StatusBadGateway)
+	notSocket := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notSocket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, sock := range map[string]string{
+		"the relay cannot reach the gate (502)":    down,
+		"no socket yet (the node-agent is not up)": filepath.Join(t.TempDir(), "none.sock"),
+		"not a socket": notSocket,
+	} {
+		r := Preflight(context.Background(), nodeStateInput(t, sock))
+		if code, bad := CodeOf(r.StatePersistence); !bad || code != CodeSnapshotRegistry {
+			t.Errorf("%s: %q", name, r.StatePersistence)
+		}
+	}
+	// the rest of what node-state uses is still checked first
+	in := nodeStateInput(t, down)
+	in.ContainerdRoot = "/nope"
+	if code, _ := CodeOf(Preflight(context.Background(), in).StatePersistence); code != CodeContainerdRootMissing {
+		t.Errorf("containerd root: %q", code)
+	}
+}
+
+// The mistake that switched persistence off on every node: the node-state input must never ask for a certificate authority or a token.
+func TestForNodeStateDropsWhatNodeStateDoesNotHave(t *testing.T) {
+	in := PreflightInput{Persistence: true, Observation: true, RegistryAddr: "gate:443", RegistryCAFile: "/ca", RegistryTokenFile: "/token", RegistryInsecureDev: true}.ForNodeState("/run/push.sock")
+	if in.Observation || in.RegistryAddr != "" || in.RegistryCAFile != "" || in.RegistryTokenFile != "" || in.RegistryInsecureDev || in.PushSocket != "/run/push.sock" || !in.Persistence {
+		t.Fatalf("%+v", in)
+	}
+}

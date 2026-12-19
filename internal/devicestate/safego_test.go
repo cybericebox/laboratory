@@ -56,7 +56,14 @@ func TestAPanicInAGoroutineMarksTheDeviceFailedAndTheEngineContinues(t *testing.
 	if !strings.Contains(tr.failedWith(), "a bug in the snapshot machinery") {
 		t.Fatalf("the device was not marked failed: %q", tr.failedWith())
 	}
-	if _, warns, _ := r.cl.snapshot(); len(warns) != 1 || !strings.Contains(warns[0], "stopped after an internal error") {
+	// the device is marked failed first and the status is written after it: wait for the warning too
+	var warns []string
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if _, warns, _ = r.cl.snapshot(); len(warns) > 0 {
+			break
+		}
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "stopped after an internal error") {
 		t.Fatalf("the status must say it: %v", warns)
 	}
 	r.rt.setDiff(tarOf(map[string]string{"a": "1"}))
