@@ -146,6 +146,10 @@ func (w *outWriter) Write(p []byte) (int, error) {
 		if len(chunk) > wire.MaxData {
 			chunk = chunk[:wire.MaxData]
 		}
+		// Counted before it is sent: once the proxy has the frame the stream may end at once (the client leaves), and finish reads the count
+		// from another goroutine; counting after the send would let it miss a chunk the proxy already received. A chunk whose send fails
+		// ends the stream as stalled, so the count is at most one chunk over then.
+		w.st.pass(FromDevice, chunk)
 		ctx, cancel := context.WithTimeout(context.Background(), w.st.svc.lim.WriteTimeout)
 		err := w.conn.WriteBinary(ctx, wire.Data(chunk))
 		cancel()
@@ -153,7 +157,6 @@ func (w *outWriter) Write(p []byte) (int, error) {
 			w.st.stop(wire.ReasonStalled)
 			return done, err
 		}
-		w.st.pass(FromDevice, chunk)
 		done += len(chunk)
 		p = p[len(chunk):]
 	}
