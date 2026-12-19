@@ -580,6 +580,7 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 	}
 	if vmDevice {
 		// A VM has no launcher, bootstrap or service of its own: the guest owns its addresses and its readiness is QEMU's.
+		labels[names.LabelDeviceProfile] = names.LabelDeviceProfileVM
 		r.withVM(device, &podSpec, annotations)
 	} else {
 		mode := launchModeFor(device, plan)

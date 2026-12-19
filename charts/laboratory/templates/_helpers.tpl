@@ -345,6 +345,7 @@ the operator puts in lab namespaces (VPN, gateway, netconfig), so the list can n
 {{- range list .Values.vpn.image.repository .Values.inetGateway.image.repository .Values.nodeAgent.image.repository -}}
 {{- $list = append $list (include "laboratory.imageHost" .) -}}
 {{- end -}}
+{{- if .Values.vm.enabled -}}{{- $list = append $list (include "laboratory.imageHost" .Values.vm.launcherImage.repository) -}}{{- end -}}
 {{- $list | uniq | sortAlpha | join "," -}}
 {{- end -}}
 {{- end }}
@@ -583,6 +584,11 @@ holds a registry password. A registry Secret made by an earlier version is read 
 The capabilities the operator may add to a pod (a CEL list literal for the admission policy): the base set of every device, the
 additions of the device profiles, and what the VPN and gateway pods need. A Go test keeps this equal to what the code can add.
 */}}
+{{/*
+The label the operator puts on the pod of a vm-profile device (names.LabelDeviceProfile): the admission policy of the operator's pods reads it.
+*/}}
+{{- define "laboratory.vmProfileLabel" -}}laboratory.cybericebox.com/device-profile{{- end -}}
+
 {{- define "laboratory.operatorCapabilities" -}}
 ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'IPC_LOCK', 'KILL', 'LINUX_IMMUTABLE', 'NET_ADMIN', 'NET_BIND_SERVICE', 'NET_RAW', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT', 'SYS_PTRACE']
 {{- end -}}

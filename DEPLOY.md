@@ -24,7 +24,10 @@ manifests.
   object without asking the registry. Running pods are never touched.
 
 With `devices.security.userNamespaces: true` (the default) the operator's admission policy also refuses any device pod without `hostUsers: false`, so a
-cluster that ignored the field would fail loudly instead of running devices as host root.
+cluster that ignored the field would fail loudly instead of running devices as host root. The one exception is the pod of a vm-profile device
+(`vm.enabled`): QEMU needs the host's `/dev/kvm` and `/dev/net/tun`, so it has no user namespace. The policy tells it by the label
+`laboratory.cybericebox.com/device-profile: vm` (only the operator sets it) together with the launcher image (`vm.launcherImage`) as its first container, and
+only that pod may carry the image volume of the disk and the KVM resource; the other rules of the policy apply to it as to every pod.
 - Worker nodes need only k0s and a Linux kernel with the `openvswitch`, `geneve`, `wireguard`, `br_netfilter`, `nf_conntrack` and `nf_conntrack_netlink` modules (cgroup v2). Open vSwitch runs in the node-agent DaemonSet, which also loads the modules and sets the sysctls (`nodeAgent.hostPrep`; `net.core.fb_tunnels_only_for_init_net=2` keeps the kernel fallback tunnel devices gre0, gretap0, erspan0 out of every pod). The image ships Open vSwitch 3.7.1 (alpine 3.24); 4.0.0 comes with the next alpine stable release.
 
 ---

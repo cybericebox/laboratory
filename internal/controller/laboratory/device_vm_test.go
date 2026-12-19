@@ -47,7 +47,13 @@ func envOf(c corev1.Container) map[string]string {
 func TestVMDevicePod(t *testing.T) {
 	r := vmReconciler()
 	r.Security.UserNamespaces = true
-	_, _, ann, spec := r.workloadTemplate(vmDevice())
+	labels, _, ann, spec := r.workloadTemplate(vmDevice())
+	if labels[names.LabelDeviceProfile] != names.LabelDeviceProfileVM {
+		t.Errorf("the pod carries the profile label the admission policy reads: %v", labels)
+	}
+	if cl, _, _, _ := r.workloadTemplate(deviceOf("")); cl[names.LabelDeviceProfile] != "" {
+		t.Errorf("a container pod does not: %v", cl)
+	}
 
 	if spec.RuntimeClassName != nil || spec.HostUsers != nil {
 		t.Errorf("no RuntimeClass and no user namespace: %v %v", spec.RuntimeClassName, spec.HostUsers)
