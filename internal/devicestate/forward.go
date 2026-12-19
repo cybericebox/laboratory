@@ -201,8 +201,9 @@ func pullAllowed(r *http.Request) int {
 	return http.StatusMethodNotAllowed
 }
 
-// pushAllowed is the rule of the push socket: POST, PATCH, PUT, GET and HEAD under /v2/lab/<namespace>/<lab>/<device>/, nothing else. No
-// DELETE: the nodes have none, the gate deletes what a new snapshot replaced.
+// pushAllowed is the rule of the push socket: POST, PATCH, PUT, GET and HEAD under /v2/lab/<namespace>/<lab>/<device>/, and GET and HEAD of
+// exactly /v2/ (the client library asks it first, to learn whether the registry speaks the API and wants a token: the same answer a pull gets),
+// nothing else. No DELETE: the nodes have none, the gate deletes what a new snapshot replaced.
 func pushAllowed(r *http.Request) int {
 	switch r.Method {
 	case http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodGet, http.MethodHead:
@@ -211,6 +212,12 @@ func pushAllowed(r *http.Request) int {
 	}
 	p, ok := cleanRequestPath(r)
 	if !ok {
+		return http.StatusMethodNotAllowed
+	}
+	if p == "/v2/" {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return 0
+		}
 		return http.StatusMethodNotAllowed
 	}
 	rest, ok := strings.CutPrefix(p, "/v2/lab/")
@@ -334,13 +341,18 @@ func listenPushSocket(sock string, uid int) (net.Listener, error) {
 }
 
 // UnixTransport is a transport that dials the unix socket at sock whatever the URL says: the client keeps the logical host of the registry
-// (localhost:<port>) in every name and reference, and the socket is how it reaches the relay.
+// (localhost:<port>) in every name and reference, and the socket is how it reaches the relay. The socket speaks plain HTTP: a request that
+// names https (the client library tries https first, and falls back to http only after a failed attempt) is sent over the same plain
+// connection, so there is no failed handshake and no second try.
 func UnixTransport(sock string) *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
-	tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", sock)
 	}
+	tr.DialContext = dial
+	tr.DialTLSContext = dial
+	tr.ForceAttemptHTTP2 = false
 	return tr
 }

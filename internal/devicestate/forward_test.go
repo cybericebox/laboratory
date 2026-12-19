@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -22,8 +23,13 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/cybericebox/laboratory/internal/imagecache"
+	"github.com/cybericebox/laboratory/internal/snapshot"
 )
 
 // seen is what the fake gate received.
@@ -191,10 +197,26 @@ func TestPushRule(t *testing.T) {
 			}
 		}
 	}
-	before := s.count()
 	for _, p := range []string{"/v2/lab/ns/lab/dev/manifests/latest", "/v2/lab/ns/lab/dev/blobs/sha256:abc"} {
 		if rec := do(h, "DELETE", p, nil); rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("DELETE %s: %d", p, rec.Code)
+		}
+	}
+	// the client library asks GET /v2/ first, on any registry: it is answered, nothing else outside the device's repository is
+	for _, m := range []string{"GET", "HEAD"} {
+		if rec := do(h, m, "/v2/", nil); rec.Code != 200 {
+			t.Errorf("%s /v2/: %d", m, rec.Code)
+		}
+	}
+	before := s.count()
+	for _, m := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		if rec := do(h, m, "/v2/", nil); rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /v2/: %d", m, rec.Code)
+		}
+	}
+	for _, p := range []string{"/v2", "/v2/_catalog", "/v2/lab/", "/v2/c/", "/v2//"} {
+		if rec := do(h, "GET", p, nil); rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("GET %s: %d", p, rec.Code)
 		}
 	}
 	for _, p := range []string{
@@ -474,5 +496,103 @@ func TestPushSocketDirectoryAndUpstreamTransportBounds(t *testing.T) {
 	tr, ok := o.upstreamTransport().(*http.Transport)
 	if !ok || tr.Proxy != nil || tr.ResponseHeaderTimeout <= 0 || tr.IdleConnTimeout <= 0 || tr.MaxResponseHeaderBytes != maxHeaderBytes || tr.TLSHandshakeTimeout <= 0 {
 		t.Fatalf("%+v", tr)
+	}
+}
+
+// A real push of the snapshot client through the relay: over the unix socket, to a registry that is a fake gate behind it. The client pings
+// GET /v2/ first (on https, then on http), writes the layers (HEAD, POST, PATCH, PUT) and the manifest, and what it pushed is in the registry.
+func TestSnapshotPushThroughTheRelaySocket(t *testing.T) {
+	var gate seen
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gate.mu.Lock()
+		gate.methods, gate.paths = append(gate.methods, r.Method), append(gate.paths, r.URL.Path)
+		gate.mu.Unlock()
+		fakeUpstream.ServeHTTP(w, r)
+	}))
+	defer upstream.Close()
+	upHost := strings.TrimPrefix(upstream.URL, "http://")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := ln.Addr().String()
+	_ = ln.Close()
+	sock := filepath.Join(shortDir(t), "run", "push.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = Forward(ctx, listen, upHost, logr.Discard(), WithPlainDevelopment(), WithPushSocket(sock, -1))
+	}()
+	waitFor(t, func() bool { _, err := os.Stat(sock); return err == nil })
+
+	reg := &snapshot.Registry{Host: "localhost:5035", Transport: UnixTransport(sock)}
+	img, err := random.Image(2048, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, digest, err := reg.Push(ctx, "lab/ns/lab1/web", img, 2, "")
+	if err != nil {
+		t.Fatalf("the push through the relay: %v", err)
+	}
+	if ref != "localhost:5035/lab/ns/lab1/web@"+digest.String() {
+		t.Fatalf("ref %s", ref)
+	}
+	pulled, err := remote.Image(mustDigest(t, upHost+"/lab/ns/lab1/web@"+digest.String()))
+	if err != nil {
+		t.Fatalf("the manifest is in the registry: %v", err)
+	}
+	if d, _ := pulled.Digest(); d != digest {
+		t.Fatalf("digest %s", d)
+	}
+	// only the push protocol of the device's own repository went through, plus the ping
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	sawPing := false
+	for i, p := range gate.paths {
+		switch {
+		case p == "/v2/":
+			sawPing = true
+		case !strings.HasPrefix(p, "/v2/lab/ns/lab1/web/"):
+			t.Errorf("%s %s left the device's repository", gate.methods[i], p)
+		}
+	}
+	if !sawPing {
+		t.Error("the client library did not ping /v2/")
+	}
+}
+
+func mustDigest(t *testing.T, ref string) name.Digest {
+	t.Helper()
+	d, err := name.NewDigest(ref, name.Insecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+var fakeUpstream = registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+
+// The socket speaks plain HTTP; a request that names https (the client library tries it first) goes over the same plain connection, with no
+// failed handshake and no second attempt.
+func TestUnixTransportSpeaksPlainHTTPForHTTPSURLs(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "s.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked int
+	var mu sync.Mutex
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { mu.Lock(); asked++; mu.Unlock(); w.WriteHeader(204) })}
+	go func() { _ = srv.Serve(l) }()
+	defer func() { _ = srv.Close() }()
+	resp, err := (&http.Client{Transport: UnixTransport(sock)}).Get("https://localhost:5035/v2/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if resp.StatusCode != 204 || asked != 1 {
+		t.Fatalf("status %d, asked %d", resp.StatusCode, asked)
 	}
 }
