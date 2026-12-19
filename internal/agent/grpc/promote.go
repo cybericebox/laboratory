@@ -28,8 +28,8 @@ import (
 // maxPromoteEntries bounds the entries of the squashed layer of a promoted snapshot.
 const maxPromoteEntries = 1_000_000
 
-// SetPushTransport replaces the transport of pushes to a tenant's registry (nil: the default one, which trusts the system's certificate
-// authorities). Tests use it; the agent's registry token never goes through it.
+// SetPushTransport replaces the transport of pushes to a tenant's registry (nil: the guarded one, see pushTransport). Tests use it, and only
+// they: a transport set here is not guarded. The agent's registry token never goes through either.
 func (h *Handler) SetPushTransport(rt http.RoundTripper) { h.pushTransport = rt }
 
 // PromoteSnapshot writes the latest snapshot of a device as an image to a registry the tenant names, with the tenant's own push secret.
@@ -56,7 +56,8 @@ func (h *Handler) PromoteSnapshot(ctx context.Context, in *protobuf.PromoteSnaps
 		return nil, status.Error(codes.FailedPrecondition, "the tenant has no push policy: set Tenant.spec.images.push.allow and push.secret to promote a snapshot")
 	}
 	// The deny list of the platform applies to a push as to a pull: a registry that is inside the cluster or its network is never a target.
-	if err := (imagepolicy.Policy{Deny: h.imageDeny, CachePrefixes: h.imageCache, Allow: push.Allow}).Check(target.Name()); err != nil {
+	policy := imagepolicy.Policy{Deny: h.imageDeny, CachePrefixes: h.imageCache, Allow: push.Allow}
+	if err := policy.Check(target.Name()); err != nil {
 		return nil, status.Errorf(codes.PermissionDenied, "the repository is not allowed for this tenant: %v", err)
 	}
 	auth, err := h.pushAuth(ctx, push.Secret, target.Context().RegistryStr())
@@ -76,7 +77,7 @@ func (h *Handler) PromoteSnapshot(ctx context.Context, in *protobuf.PromoteSnaps
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "build the image of the snapshot: %v", err)
 	}
-	if err := remote.Write(target, img, remote.WithContext(ctx), remote.WithAuth(auth), remote.WithTransport(h.pushRoundTripper())); err != nil {
+	if err := remote.Write(target, img, remote.WithContext(ctx), remote.WithAuth(auth), remote.WithTransport(h.pushRoundTripper(target.Context().RegistryStr(), policy))); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "push to %s: %s", target.Context().RegistryStr(), pushError(err))
 	}
 	digest, err := img.Digest()
@@ -125,11 +126,12 @@ func loopback(repository string) bool {
 	return strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.0.0.1") || strings.HasPrefix(host, "[::1]")
 }
 
-func (h *Handler) pushRoundTripper() http.RoundTripper {
+// pushRoundTripper is the transport of a push to registry (see pushTransport). A transport set by SetPushTransport replaces it: tests only.
+func (h *Handler) pushRoundTripper(registry string, policy imagepolicy.Policy) http.RoundTripper {
 	if h.pushTransport != nil {
 		return h.pushTransport
 	}
-	return http.DefaultTransport.(*http.Transport).Clone()
+	return newPushTransport(registry, defaultPushAuthHosts[strings.ToLower(registry)], policy, h.pushResolver)
 }
 
 // pushAuth reads the tenant's push secret (a dockerconfigjson Secret of the push secrets namespace, which holds nothing else) and returns the credentials for the registry.
@@ -199,13 +201,4 @@ func sameRegistry(key, registry string) bool {
 		return s
 	}
 	return norm(key) == norm(registry)
-}
-
-// pushError is the text of a registry error without anything a credential could hide in.
-func pushError(err error) string {
-	msg := err.Error()
-	if len(msg) > 300 {
-		msg = msg[:300]
-	}
-	return msg
 }
