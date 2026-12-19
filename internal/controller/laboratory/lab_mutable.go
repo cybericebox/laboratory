@@ -122,16 +122,27 @@ func (r *LabReconciler) pinAddedImages(ctx context.Context, lab *laboratoryv1alp
 // tried before.
 func (r *LabReconciler) hasUnpinnedImage(lab *laboratoryv1alpha1.Lab) bool {
 	tenant := names.TenantOf(lab.Labels)
+	unpinned := func(ref string) bool {
+		if ref == "" {
+			return false
+		}
+		if _, pinned := lab.Status.ImageDigests[ref]; pinned || strings.Contains(lab.Status.ImageWarning, ref) {
+			return false // pinned, or tried and failed (named in the warning): not asked again on every reconcile
+		}
+		return r.Mirror.RewriteFor(tenant, ref) != ref
+	}
+	containers, vms := false, false
 	for _, d := range lab.Spec.Devices {
-		if d.Type != laboratoryv1alpha1.DeviceTypeContainer || d.Image == "" {
+		if d.Type != laboratoryv1alpha1.DeviceTypeContainer {
 			continue
 		}
-		if _, pinned := lab.Status.ImageDigests[d.Image]; pinned || strings.Contains(lab.Status.ImageWarning, d.Image) {
-			continue // pinned, or tried and failed (named in the warning): not asked again on every reconcile
-		}
-		if r.Mirror.RewriteFor(tenant, d.Image) != d.Image {
+		containers = true
+		vms = vms || d.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM
+		if unpinned(d.Image) {
 			return true
 		}
 	}
-	return false
+	// The images the platform injects (the netconfig image, the vm launcher) change with every upgrade: a lab pinned before it
+	// has no digest for the new tags, and the gate refuses what is not pinned.
+	return (containers && unpinned(r.NetConfigImage)) || (vms && unpinned(r.VMLauncherImage))
 }

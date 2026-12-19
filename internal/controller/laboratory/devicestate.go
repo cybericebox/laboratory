@@ -561,6 +561,9 @@ func (r *DeviceReconciler) createDevicePod(ctx context.Context, device *laborato
 	if err := r.refuseUnbootstrappable(device); err != nil {
 		return err
 	}
+	if err := r.repinPlatformImages(ctx, device); err != nil {
+		return err
+	}
 	if err := r.refuseUncached(device); err != nil {
 		return err
 	}

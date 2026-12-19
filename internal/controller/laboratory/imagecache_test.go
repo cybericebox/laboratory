@@ -222,8 +222,9 @@ func settleModes(ctx context.Context, r *LabReconciler, lab *laboratoryv1alpha1.
 }
 
 const (
-	digA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	digN = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	digA  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	digN  = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	digN2 = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 )
 
 func pinLab() *laboratoryv1alpha1.Lab {
@@ -558,5 +559,64 @@ func TestAddedDeviceImageIsPinnedAndTheOldDigestsStay(t *testing.T) {
 	}
 	if lab.Status.ImageDigests["redis:7"] != digR || lab.Status.ImageDigests["nginx:1.25"] != digA || lab.Status.ImageDigests["ghcr.io/cybericebox/laboratory-node:v1"] != digN {
 		t.Fatalf("digests %v", lab.Status.ImageDigests)
+	}
+}
+
+// After an upgrade the platform images are new tags: a lab pinned before it pins them too, and a Device copies them from its lab, so the gate
+// never sees an unpinned platform image of a live lab.
+func TestUpgradeRepinsThePlatformImages(t *testing.T) {
+	ctx := context.Background()
+	const oldTag, newTag = "ghcr.io/cybericebox/laboratory-node:v1", "ghcr.io/cybericebox/laboratory-node:v2"
+	lab := pinLab()
+	cached := true
+	lab.Status.ImageCache = &cached
+	lab.Status.ImageDigests = map[string]string{"nginx:1.25": digA, oldTag: digN}
+	res := &fakeResolver{digests: map[string]string{newTag: digN2}}
+	r := cachedLabReconciler(t, true, lab)
+	r.Pinner, r.NetConfigImage = pinnerOf(res), newTag
+	if !r.hasUnpinnedImage(lab) {
+		t.Fatal("a new platform tag is unpinned")
+	}
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if err := r.pinAddedImages(ctx, lab); !reconcileutil.IsWaiting(err) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if lab.Status.ImageDigests[newTag] != digN2 || lab.Status.ImageDigests["nginx:1.25"] != digA || r.hasUnpinnedImage(lab) {
+		t.Fatalf("digests %v", lab.Status.ImageDigests)
+	}
+
+	dev := &laboratoryv1alpha1.Device{ObjectMeta: metav1.ObjectMeta{Name: "pin-web", Namespace: "ns"}}
+	dev.Spec = laboratoryv1alpha1.DeviceSpec{Name: "web", LabRef: "pin", Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "nginx:1.25",
+		ImageMirror: "localhost:5035", ImageDigests: map[string]string{"nginx:1.25": digA, oldTag: digN}}
+	dr := &DeviceReconciler{Client: r.Client, NetConfigImage: newTag, MirrorRegistries: imagecache.DefaultRegistries}
+	if err := dr.Create(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	if err := dr.repinPlatformImages(ctx, dev); err != nil || dev.Spec.ImageDigests[newTag] != digN2 {
+		t.Fatalf("%v %v", err, dev.Spec.ImageDigests)
+	}
+	if got := dr.deviceImage(dev, newTag); !strings.Contains(got, "@"+digN2) {
+		t.Fatalf("the platform image is pulled by digest: %s", got)
+	}
+
+	// A lab that has not pinned the new tag yet: the device waits; a tag the lab could not pin is left to the tag.
+	delete(lab.Status.ImageDigests, newTag)
+	if err := dr.Status().Update(ctx, lab); err != nil {
+		t.Fatal(err)
+	}
+	dev.Spec.ImageDigests = map[string]string{"nginx:1.25": digA}
+	if err := dr.repinPlatformImages(ctx, dev); !reconcileutil.IsWaiting(err) {
+		t.Fatalf("waits for the lab: %v", err)
+	}
+	lab.Status.ImageWarning = "image tags not pinned to a digest, pulled by tag: " + newTag
+	if err := dr.Status().Update(ctx, lab); err != nil {
+		t.Fatal(err)
+	}
+	if err := dr.repinPlatformImages(ctx, dev); err != nil {
+		t.Fatalf("an unpinnable tag is not waited for: %v", err)
 	}
 }
