@@ -32,6 +32,8 @@ type DeviceRefApplyConfiguration struct {
 	CPUThrottle *DeviceCPUThrottleApplyConfiguration `json:"cpuThrottle,omitempty"`
 	// Bootstrap is the bootstrap state of the device (see DeviceStatus.Bootstrap); absent without a bootstrap.
 	Bootstrap *DeviceBootstrapStatusApplyConfiguration `json:"bootstrap,omitempty"`
+	// Stopped says the device is switched off (Spec.Stopped of its template): it has no pod and the lab does not wait for it.
+	Stopped *bool `json:"stopped,omitempty"`
 }
 
 // DeviceRefApplyConfiguration constructs a declarative configuration of the DeviceRef type for use with
@@ -85,5 +87,13 @@ func (b *DeviceRefApplyConfiguration) WithCPUThrottle(value *DeviceCPUThrottleAp
 // If called multiple times, the Bootstrap field is set to the value of the last call.
 func (b *DeviceRefApplyConfiguration) WithBootstrap(value *DeviceBootstrapStatusApplyConfiguration) *DeviceRefApplyConfiguration {
 	b.Bootstrap = value
+	return b
+}
+
+// WithStopped sets the Stopped field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Stopped field is set to the value of the last call.
+func (b *DeviceRefApplyConfiguration) WithStopped(value bool) *DeviceRefApplyConfiguration {
+	b.Stopped = &value
 	return b
 }

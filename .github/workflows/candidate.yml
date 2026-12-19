@@ -1,7 +1,7 @@
 name: Candidate
 
 # A push to a release line (release/X.Y: the first one is the cut made by the operator, the others are merged pull requests) builds the
-# next candidate vX.Y.Z-rc.N: the five images, the Helm chart (version X.Y.Z-rc.N, appVersion vX.Y.Z-rc.N, so staging can install it from
+# next candidate vX.Y.Z-rc.N: the seven images, the Helm chart (version X.Y.Z-rc.N, appVersion vX.Y.Z-rc.N, so staging can install it from
 # the registry) and, last, the git tag with a GitHub pre-release. Z is 0 while the line has no final release, otherwise the newest final
 # patch + 1 (after vX.Y.0 is promoted the next merge gives vX.Y.1-rc.1); N counts up from 1 (.github/scripts/release_version.py).
 #
@@ -88,18 +88,33 @@ jobs:
           - name: controller
             image: cybericebox/laboratory-controller
             target: controller
+            platforms: linux/amd64,linux/arm64
           - name: agent
             image: cybericebox/laboratory-agent
             target: agent
+            platforms: linux/amd64,linux/arm64
           - name: proxy
             image: cybericebox/laboratory-proxy
             target: proxy
+            platforms: linux/amd64,linux/arm64
           - name: node
             image: cybericebox/laboratory-node
             target: node
+            platforms: linux/amd64,linux/arm64
           - name: lab
             image: cybericebox/laboratory-lab
             target: lab
+            platforms: linux/amd64,linux/arm64
+          # The VM launcher runs QEMU with KVM: amd64 only.
+          - name: vm
+            image: cybericebox/laboratory-vm
+            target: vm
+            platforms: linux/amd64
+          # The guest agent for VM disk image authors: files only, amd64.
+          - name: guestagent
+            image: cybericebox/laboratory-guestagent
+            target: guestagent
+            platforms: linux/amd64
     steps:
       - name: Check repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,7 +146,7 @@ jobs:
           file: Dockerfile
           target: ${{ matrix.target }}
           push: true
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platforms }}
           cache-from: type=registry,ref=${{ matrix.image }}:buildcache-release
           cache-to: type=registry,ref=${{ matrix.image }}:buildcache-release,mode=max
           labels: org.opencontainers.image.revision=${{ github.sha }}

@@ -57,6 +57,13 @@ const (
 	LabManager_RunChecks_FullMethodName              = "/labmanager.LabManager/RunChecks"
 	LabManager_ExportDeviceSnapshot_FullMethodName   = "/labmanager.LabManager/ExportDeviceSnapshot"
 	LabManager_GetLabGroupActivity_FullMethodName    = "/labmanager.LabManager/GetLabGroupActivity"
+	LabManager_ExecDevice_FullMethodName             = "/labmanager.LabManager/ExecDevice"
+	LabManager_AddDevices_FullMethodName             = "/labmanager.LabManager/AddDevices"
+	LabManager_RemoveDevices_FullMethodName          = "/labmanager.LabManager/RemoveDevices"
+	LabManager_ReplaceDevices_FullMethodName         = "/labmanager.LabManager/ReplaceDevices"
+	LabManager_StopDevices_FullMethodName            = "/labmanager.LabManager/StopDevices"
+	LabManager_StartDevices_FullMethodName           = "/labmanager.LabManager/StartDevices"
+	LabManager_PromoteSnapshot_FullMethodName        = "/labmanager.LabManager/PromoteSnapshot"
 )
 
 // LabManagerClient is the client API for LabManager service.
@@ -191,6 +198,57 @@ type LabManagerClient interface {
 	// itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
 	// NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
 	GetLabGroupActivity(ctx context.Context, in *GetLabGroupActivityRequest, opts ...grpc.CallOption) (*GetLabGroupActivityResponse, error)
+	// ExecDevice (contract 3.5) runs one command in one device and streams what it prints. The command is an argument vector, not a
+	// shell line: the first element is the program, run as it is (no shell, no variable expansion); to use a shell, name it
+	// (["/bin/sh", "-c", "..."], ["cmd.exe", "/c", "..."]). A container or microVM device runs it in its main container with the
+	// user of the container; a vm device runs it in the guest through the guest agent (guest-exec), as root or SYSTEM, and its output
+	// arrives when the command has ended (the guest agent does not stream), a container's while it runs. The messages are stdout and
+	// stderr chunks in the order they came, then exactly one exit message; a non-zero exit code is an answer, not an error. A command that
+	// is still running when the time limit ends is reported with timed_out: the call stops waiting, and the process may keep running in
+	// the device (neither the container exec nor the guest agent kills it).
+	// FailedPrecondition: the cluster runs without ExecDevice (agent exec disabled), the device has no running pod, the guest agent
+	// does not answer (a vm device whose image does not carry it, or a guest that has not booted), or the command could not be started.
+	// InvalidArgument: an empty command, a malformed variable, too much input, a time limit above the maximum. NotFound: no such device,
+	// or it belongs to another tenant.
+	ExecDevice(ctx context.Context, in *ExecDeviceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecDeviceChunk], error)
+	// Mutable labs (contract 3.5): the devices and the links of a lab that exists can be changed. Every call answers with one ItemResult per
+	// item and hands the change to the operator (ITEM_STATE_UPDATED means the Lab was changed, not that the devices are up: watch
+	// LabStatus in Monitoring). A change that fails a check changes nothing. All of them FAIL with FAILED_PRECONDITION text for a lab that is
+	// stopped, being deleted or retired, and with the reservation reasons when an addition does not fit its reservation (RESERVATION_FULL).
+	// An old server answers UNIMPLEMENTED. NotFound (per item) for a lab or device that does not exist or is another tenant's.
+	//
+	// AddDevices adds the devices, connections and console cables of spec_json (the parts of a lab spec: devices, connections,
+	// consoleCables) to the lab. The names must be new; a connection joins a new or an existing device, so the links of an added device
+	// attach when it starts. The same checks as CreateLabs apply to the whole lab afterwards (limits, profiles, images, console rules, the
+	// graph). env and bootstrap are the write-only variables and bootstrap lists of the added devices. Result ref: lab_group + name (lab).
+	AddDevices(ctx context.Context, in *AddDevicesRequest, opts ...grpc.CallOption) (*BatchResult, error)
+	// RemoveDevices deletes the devices (explicit items or a selector over labs plus a device name, as ResetDevices). Their connections and
+	// console cables go with them (the links detach); a device that a check of the lab names is refused. The state snapshots of a removed
+	// device are kept until the lab is deleted or the retention sweep takes them. Result ref: lab_group + lab + name (device).
+	RemoveDevices(ctx context.Context, in *DevicesRequest, opts ...grpc.CallOption) (*BatchResult, error)
+	// ReplaceDevices makes the devices of spec_json again from their new templates (a new image, other settings): the name stays, the old
+	// device is deleted and a fresh one made, from the base image (its snapshots are not kept). Connections of the lab are untouched and
+	// reattach to the new device by its name. env and bootstrap are rewritten for the replaced devices (a device with none loses its old
+	// ones). Result ref: lab_group + name (lab).
+	ReplaceDevices(ctx context.Context, in *ReplaceDevicesRequest, opts ...grpc.CallOption) (*BatchResult, error)
+	// StopDevices switches container devices off: the pod goes (a device with state persistence takes its exit snapshot first, as a lab
+	// stop does), the device stays in the lab and stops counting for the reservation, and the lab is ready without it. StartDevices
+	// switches them on again, from the snapshot when there is one; it is refused with RESERVATION_FULL when the device no longer fits.
+	// Both are idempotent. Result ref: lab_group + lab + name (device).
+	StopDevices(ctx context.Context, in *DevicesRequest, opts ...grpc.CallOption) (*BatchResult, error)
+	StartDevices(ctx context.Context, in *DevicesRequest, opts ...grpc.CallOption) (*BatchResult, error)
+	// PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
+	// everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
+	// the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
+	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+	// boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
+	// or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
+	// the push secrets namespace laboratory-push-secrets); the platform's own credentials are never used. The call returns when the image is in the registry.
+	// FailedPrecondition: the device has no state persistence or no snapshot yet, the snapshot registry is not configured, or the tenant has
+	// no push policy or no push secret. PermissionDenied: the repository is not allowed for the tenant. InvalidArgument: a malformed
+	// repository. Unavailable: the registry did not take the image (the message names it, never the credentials). NotFound: no such device, or
+	// it belongs to another tenant.
+	PromoteSnapshot(ctx context.Context, in *PromoteSnapshotRequest, opts ...grpc.CallOption) (*PromoteSnapshotResponse, error)
 }
 
 type labManagerClient struct {
@@ -599,6 +657,85 @@ func (c *labManagerClient) GetLabGroupActivity(ctx context.Context, in *GetLabGr
 	return out, nil
 }
 
+func (c *labManagerClient) ExecDevice(ctx context.Context, in *ExecDeviceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecDeviceChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &LabManager_ServiceDesc.Streams[2], LabManager_ExecDevice_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ExecDeviceRequest, ExecDeviceChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LabManager_ExecDeviceClient = grpc.ServerStreamingClient[ExecDeviceChunk]
+
+func (c *labManagerClient) AddDevices(ctx context.Context, in *AddDevicesRequest, opts ...grpc.CallOption) (*BatchResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchResult)
+	err := c.cc.Invoke(ctx, LabManager_AddDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *labManagerClient) RemoveDevices(ctx context.Context, in *DevicesRequest, opts ...grpc.CallOption) (*BatchResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchResult)
+	err := c.cc.Invoke(ctx, LabManager_RemoveDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *labManagerClient) ReplaceDevices(ctx context.Context, in *ReplaceDevicesRequest, opts ...grpc.CallOption) (*BatchResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchResult)
+	err := c.cc.Invoke(ctx, LabManager_ReplaceDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *labManagerClient) StopDevices(ctx context.Context, in *DevicesRequest, opts ...grpc.CallOption) (*BatchResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchResult)
+	err := c.cc.Invoke(ctx, LabManager_StopDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *labManagerClient) StartDevices(ctx context.Context, in *DevicesRequest, opts ...grpc.CallOption) (*BatchResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchResult)
+	err := c.cc.Invoke(ctx, LabManager_StartDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *labManagerClient) PromoteSnapshot(ctx context.Context, in *PromoteSnapshotRequest, opts ...grpc.CallOption) (*PromoteSnapshotResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PromoteSnapshotResponse)
+	err := c.cc.Invoke(ctx, LabManager_PromoteSnapshot_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // LabManagerServer is the server API for LabManager service.
 // All implementations must embed UnimplementedLabManagerServer
 // for forward compatibility.
@@ -731,6 +868,57 @@ type LabManagerServer interface {
 	// itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
 	// NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
 	GetLabGroupActivity(context.Context, *GetLabGroupActivityRequest) (*GetLabGroupActivityResponse, error)
+	// ExecDevice (contract 3.5) runs one command in one device and streams what it prints. The command is an argument vector, not a
+	// shell line: the first element is the program, run as it is (no shell, no variable expansion); to use a shell, name it
+	// (["/bin/sh", "-c", "..."], ["cmd.exe", "/c", "..."]). A container or microVM device runs it in its main container with the
+	// user of the container; a vm device runs it in the guest through the guest agent (guest-exec), as root or SYSTEM, and its output
+	// arrives when the command has ended (the guest agent does not stream), a container's while it runs. The messages are stdout and
+	// stderr chunks in the order they came, then exactly one exit message; a non-zero exit code is an answer, not an error. A command that
+	// is still running when the time limit ends is reported with timed_out: the call stops waiting, and the process may keep running in
+	// the device (neither the container exec nor the guest agent kills it).
+	// FailedPrecondition: the cluster runs without ExecDevice (agent exec disabled), the device has no running pod, the guest agent
+	// does not answer (a vm device whose image does not carry it, or a guest that has not booted), or the command could not be started.
+	// InvalidArgument: an empty command, a malformed variable, too much input, a time limit above the maximum. NotFound: no such device,
+	// or it belongs to another tenant.
+	ExecDevice(*ExecDeviceRequest, grpc.ServerStreamingServer[ExecDeviceChunk]) error
+	// Mutable labs (contract 3.5): the devices and the links of a lab that exists can be changed. Every call answers with one ItemResult per
+	// item and hands the change to the operator (ITEM_STATE_UPDATED means the Lab was changed, not that the devices are up: watch
+	// LabStatus in Monitoring). A change that fails a check changes nothing. All of them FAIL with FAILED_PRECONDITION text for a lab that is
+	// stopped, being deleted or retired, and with the reservation reasons when an addition does not fit its reservation (RESERVATION_FULL).
+	// An old server answers UNIMPLEMENTED. NotFound (per item) for a lab or device that does not exist or is another tenant's.
+	//
+	// AddDevices adds the devices, connections and console cables of spec_json (the parts of a lab spec: devices, connections,
+	// consoleCables) to the lab. The names must be new; a connection joins a new or an existing device, so the links of an added device
+	// attach when it starts. The same checks as CreateLabs apply to the whole lab afterwards (limits, profiles, images, console rules, the
+	// graph). env and bootstrap are the write-only variables and bootstrap lists of the added devices. Result ref: lab_group + name (lab).
+	AddDevices(context.Context, *AddDevicesRequest) (*BatchResult, error)
+	// RemoveDevices deletes the devices (explicit items or a selector over labs plus a device name, as ResetDevices). Their connections and
+	// console cables go with them (the links detach); a device that a check of the lab names is refused. The state snapshots of a removed
+	// device are kept until the lab is deleted or the retention sweep takes them. Result ref: lab_group + lab + name (device).
+	RemoveDevices(context.Context, *DevicesRequest) (*BatchResult, error)
+	// ReplaceDevices makes the devices of spec_json again from their new templates (a new image, other settings): the name stays, the old
+	// device is deleted and a fresh one made, from the base image (its snapshots are not kept). Connections of the lab are untouched and
+	// reattach to the new device by its name. env and bootstrap are rewritten for the replaced devices (a device with none loses its old
+	// ones). Result ref: lab_group + name (lab).
+	ReplaceDevices(context.Context, *ReplaceDevicesRequest) (*BatchResult, error)
+	// StopDevices switches container devices off: the pod goes (a device with state persistence takes its exit snapshot first, as a lab
+	// stop does), the device stays in the lab and stops counting for the reservation, and the lab is ready without it. StartDevices
+	// switches them on again, from the snapshot when there is one; it is refused with RESERVATION_FULL when the device no longer fits.
+	// Both are idempotent. Result ref: lab_group + lab + name (device).
+	StopDevices(context.Context, *DevicesRequest) (*BatchResult, error)
+	StartDevices(context.Context, *DevicesRequest) (*BatchResult, error)
+	// PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
+	// everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
+	// the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
+	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+	// boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
+	// or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
+	// the push secrets namespace laboratory-push-secrets); the platform's own credentials are never used. The call returns when the image is in the registry.
+	// FailedPrecondition: the device has no state persistence or no snapshot yet, the snapshot registry is not configured, or the tenant has
+	// no push policy or no push secret. PermissionDenied: the repository is not allowed for the tenant. InvalidArgument: a malformed
+	// repository. Unavailable: the registry did not take the image (the message names it, never the credentials). NotFound: no such device, or
+	// it belongs to another tenant.
+	PromoteSnapshot(context.Context, *PromoteSnapshotRequest) (*PromoteSnapshotResponse, error)
 	mustEmbedUnimplementedLabManagerServer()
 }
 
@@ -854,6 +1042,27 @@ func (UnimplementedLabManagerServer) ExportDeviceSnapshot(*DeviceSnapshotRequest
 }
 func (UnimplementedLabManagerServer) GetLabGroupActivity(context.Context, *GetLabGroupActivityRequest) (*GetLabGroupActivityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetLabGroupActivity not implemented")
+}
+func (UnimplementedLabManagerServer) ExecDevice(*ExecDeviceRequest, grpc.ServerStreamingServer[ExecDeviceChunk]) error {
+	return status.Error(codes.Unimplemented, "method ExecDevice not implemented")
+}
+func (UnimplementedLabManagerServer) AddDevices(context.Context, *AddDevicesRequest) (*BatchResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddDevices not implemented")
+}
+func (UnimplementedLabManagerServer) RemoveDevices(context.Context, *DevicesRequest) (*BatchResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveDevices not implemented")
+}
+func (UnimplementedLabManagerServer) ReplaceDevices(context.Context, *ReplaceDevicesRequest) (*BatchResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplaceDevices not implemented")
+}
+func (UnimplementedLabManagerServer) StopDevices(context.Context, *DevicesRequest) (*BatchResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopDevices not implemented")
+}
+func (UnimplementedLabManagerServer) StartDevices(context.Context, *DevicesRequest) (*BatchResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartDevices not implemented")
+}
+func (UnimplementedLabManagerServer) PromoteSnapshot(context.Context, *PromoteSnapshotRequest) (*PromoteSnapshotResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PromoteSnapshot not implemented")
 }
 func (UnimplementedLabManagerServer) mustEmbedUnimplementedLabManagerServer() {}
 func (UnimplementedLabManagerServer) testEmbeddedByValue()                    {}
@@ -1546,6 +1755,125 @@ func _LabManager_GetLabGroupActivity_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LabManager_ExecDevice_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ExecDeviceRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(LabManagerServer).ExecDevice(m, &grpc.GenericServerStream[ExecDeviceRequest, ExecDeviceChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LabManager_ExecDeviceServer = grpc.ServerStreamingServer[ExecDeviceChunk]
+
+func _LabManager_AddDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddDevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LabManagerServer).AddDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LabManager_AddDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LabManagerServer).AddDevices(ctx, req.(*AddDevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LabManager_RemoveDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LabManagerServer).RemoveDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LabManager_RemoveDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LabManagerServer).RemoveDevices(ctx, req.(*DevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LabManager_ReplaceDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplaceDevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LabManagerServer).ReplaceDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LabManager_ReplaceDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LabManagerServer).ReplaceDevices(ctx, req.(*ReplaceDevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LabManager_StopDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LabManagerServer).StopDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LabManager_StopDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LabManagerServer).StopDevices(ctx, req.(*DevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LabManager_StartDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LabManagerServer).StartDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LabManager_StartDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LabManagerServer).StartDevices(ctx, req.(*DevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LabManager_PromoteSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PromoteSnapshotRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LabManagerServer).PromoteSnapshot(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LabManager_PromoteSnapshot_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LabManagerServer).PromoteSnapshot(ctx, req.(*PromoteSnapshotRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // LabManager_ServiceDesc is the grpc.ServiceDesc for LabManager service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1697,6 +2025,30 @@ var LabManager_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "GetLabGroupActivity",
 			Handler:    _LabManager_GetLabGroupActivity_Handler,
 		},
+		{
+			MethodName: "AddDevices",
+			Handler:    _LabManager_AddDevices_Handler,
+		},
+		{
+			MethodName: "RemoveDevices",
+			Handler:    _LabManager_RemoveDevices_Handler,
+		},
+		{
+			MethodName: "ReplaceDevices",
+			Handler:    _LabManager_ReplaceDevices_Handler,
+		},
+		{
+			MethodName: "StopDevices",
+			Handler:    _LabManager_StopDevices_Handler,
+		},
+		{
+			MethodName: "StartDevices",
+			Handler:    _LabManager_StartDevices_Handler,
+		},
+		{
+			MethodName: "PromoteSnapshot",
+			Handler:    _LabManager_PromoteSnapshot_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -1707,6 +2059,11 @@ var LabManager_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ExportDeviceSnapshot",
 			Handler:       _LabManager_ExportDeviceSnapshot_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ExecDevice",
+			Handler:       _LabManager_ExecDevice_Handler,
 			ServerStreams: true,
 		},
 	},

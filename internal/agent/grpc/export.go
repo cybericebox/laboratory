@@ -1,14 +1,17 @@
 package grpc
 
 import (
+	"archive/tar"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -17,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/imagecache"
 	"github.com/cybericebox/laboratory/internal/snapshot"
 	"github.com/cybericebox/laboratory/pkg/agent/protobuf"
@@ -26,6 +30,9 @@ import (
 const exportChunkSize = 1 << 20
 
 const exportFormat = "tar+gzip; OCI layer: whiteouts as .wh.<name>, opaque directories as .wh..wh..opq"
+
+// exportFormatVM says what the archive of a vm device holds (SnapshotMeta.format).
+const exportFormatVM = exportFormat + "; files of /disk/: qcow2 layers snap-NNNN.qcow2 (relative backing names), top = the newest layer, OVMF_VARS.fd"
 
 // SetRegistryAddr tells the agent where the registry gate is, as it reaches it (host:port). Snapshot export reads the snapshots from there.
 func (h *Handler) SetRegistryAddr(addr string) { h.registryAddr = addr }
@@ -50,38 +57,44 @@ func (h *Handler) registryOptions(ctx context.Context) []remote.Option {
 	return []remote.Option{remote.WithContext(ctx), remote.WithTransport(rt)}
 }
 
-// ExportDeviceSnapshot streams the latest state of a snapshot-backed device as one
-// archive: the squashed difference to its base image. See the proto for the format.
-func (h *Handler) ExportDeviceSnapshot(in *protobuf.DeviceSnapshotRequest, stream protobuf.LabManager_ExportDeviceSnapshotServer) error {
-	ctx := stream.Context()
-	ref := in.GetRef()
+// deviceSnapshot is the latest snapshot of a device as the registry holds it.
+type deviceSnapshot struct {
+	dev    *laboratoryv1alpha1.Device
+	img    v1.Image
+	digest string
+	ref    *protobuf.ItemRef
+}
+
+// latestSnapshot finds the device of the caller's tenant and opens its latest snapshot image from the registry. The errors are gRPC statuses:
+// NotFound for a device that is not the tenant's, FailedPrecondition for a device without state or snapshot or a missing registry.
+func (h *Handler) latestSnapshot(ctx context.Context, ref *protobuf.ItemRef, what string) (*deviceSnapshot, error) {
 	if ref.GetLabGroup() == "" || ref.GetLab() == "" || ref.GetName() == "" {
-		return invalid("ref: lab_group, lab and name (the device) are required")
+		return nil, invalid("ref: lab_group, lab and name (the device) are required")
 	}
 	ns, err := h.newResolver(ctx).namespace(ctx, ref.GetLabGroup())
 	if err != nil {
-		return apiErrorToStatus(err)
+		return nil, apiErrorToStatus(err)
 	}
 	dev, err := h.getDevice(ctx, ns, crName(ref.GetLab()), ref.GetName())
 	if err != nil {
-		return apiErrorToStatus(err)
+		return nil, apiErrorToStatus(err)
 	}
 	if err := rejectTerminating(kindDevice, dev); err != nil {
-		return err
+		return nil, err
 	}
 	if !dev.Spec.StateEnabled() {
-		return status.Errorf(codes.FailedPrecondition, "device %s of lab %s has no state persistence: there is no snapshot to export", ref.GetName(), ref.GetLab())
+		return nil, status.Errorf(codes.FailedPrecondition, "device %s of lab %s has no state persistence: there is no snapshot to %s", ref.GetName(), ref.GetLab(), what)
 	}
 	st := dev.Status.State
 	if st == nil || st.Image == "" {
-		return status.Errorf(codes.FailedPrecondition, "device %s of lab %s has no snapshot yet (nothing differs from its base image, or the first snapshot is not taken)", ref.GetName(), ref.GetLab())
+		return nil, status.Errorf(codes.FailedPrecondition, "device %s of lab %s has no snapshot yet (nothing differs from its base image, or the first snapshot is not taken)", ref.GetName(), ref.GetLab())
 	}
 	if h.registryAddr == "" {
-		return status.Error(codes.FailedPrecondition, "the snapshot registry is not configured on the agent")
+		return nil, status.Error(codes.FailedPrecondition, "the snapshot registry is not configured on the agent")
 	}
 	repo, digest, err := splitSnapshotRef(st.Image)
 	if err != nil {
-		return status.Errorf(codes.Internal, "snapshot reference %q: %v", st.Image, err)
+		return nil, status.Errorf(codes.Internal, "snapshot reference %q: %v", st.Image, err)
 	}
 	var nameOpts []name.Option
 	if h.registryTLS == nil {
@@ -89,22 +102,94 @@ func (h *Handler) ExportDeviceSnapshot(in *protobuf.DeviceSnapshotRequest, strea
 	}
 	imgRef, err := name.NewDigest(fmt.Sprintf("%s/%s@%s", h.registryAddr, repo, digest), nameOpts...)
 	if err != nil {
-		return status.Errorf(codes.Internal, "snapshot reference: %v", err)
+		return nil, status.Errorf(codes.Internal, "snapshot reference: %v", err)
 	}
 	img, err := remote.Image(imgRef, h.registryOptions(ctx)...)
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "read the snapshot %s from the registry: %v", imgRef.Name(), err)
+		return nil, status.Errorf(codes.Unavailable, "read the snapshot %s from the registry: %v", imgRef.Name(), err)
 	}
+	return &deviceSnapshot{dev: dev, img: img, digest: digest, ref: ref}, nil
+}
+
+// profileName is how a device runs, as the proto says it.
+func profileName(dev *laboratoryv1alpha1.Device) string {
+	if dev.Spec.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM {
+		return "vm"
+	}
+	return "container"
+}
+
+// ExportDeviceSnapshot streams the latest state of a snapshot-backed device as one
+// archive: the squashed difference to its base image. See the proto for the format.
+func (h *Handler) ExportDeviceSnapshot(in *protobuf.DeviceSnapshotRequest, stream protobuf.LabManager_ExportDeviceSnapshotServer) error {
+	ctx := stream.Context()
+	snap, err := h.latestSnapshot(ctx, in.GetRef(), "export")
+	if err != nil {
+		return err
+	}
+	dev, st := snap.dev, snap.dev.Status.State
 	meta := &protobuf.SnapshotMeta{
-		Ref:             ref,
+		Ref:             in.GetRef(),
 		BaseImage:       dev.Spec.Image,
 		BaseImageDigest: dev.Spec.ImageDigests[dev.Spec.Image],
-		SnapshotDigest:  digest,
+		SnapshotDigest:  snap.digest,
+		Profile:         profileName(dev),
 	}
 	if st.SnapshotAt != nil {
 		meta.SnapshotUnixMs = st.SnapshotAt.UnixMilli()
 	}
-	return exportImage(ctx, img, meta, exportChunkSize, stream.Send)
+	if meta.Profile == "vm" {
+		top, err := diskTopOf(snap.img)
+		if err != nil {
+			return status.Errorf(codes.FailedPrecondition, "the snapshot of the VM %s has no disk layers: %v", in.GetRef().GetName(), err)
+		}
+		meta.DiskTop = top
+	}
+	return exportImage(ctx, snap.img, meta, exportChunkSize, stream.Send)
+}
+
+// diskTopOf is the content of /disk/top of the newest snapshot layer that has one: the name of the newest qcow2 layer of a vm device's state.
+func diskTopOf(img v1.Image) (string, error) {
+	chain, err := snapshot.ChainOf(img)
+	if err != nil {
+		return "", err
+	}
+	layers, err := img.Layers()
+	if err != nil {
+		return "", err
+	}
+	for i := len(layers) - 1; i >= chain.Base; i-- {
+		top, found, err := topInLayer(layers[i])
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return top, nil
+		}
+	}
+	return "", fmt.Errorf("no layer names the newest disk file (/disk/top)")
+}
+
+func topInLayer(l v1.Layer) (string, bool, error) {
+	rc, err := l.Uncompressed()
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = rc.Close() }()
+	tr := tar.NewReader(rc)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if path.Clean(h.Name) == "disk/top" && h.Typeflag == tar.TypeReg && h.Size <= 256 {
+			b, err := io.ReadAll(io.LimitReader(tr, 257))
+			return strings.TrimSpace(string(b)), err == nil, err
+		}
+	}
 }
 
 // splitSnapshotRef splits "<host>/<repo>@<digest>" into the repository path and the digest.
@@ -149,6 +234,9 @@ func exportImage(ctx context.Context, img v1.Image, meta *protobuf.SnapshotMeta,
 	meta.SquashedLayers = int32(chain.Layers())
 	meta.LayersSizeBytes = chain.Bytes()
 	meta.Format = exportFormat
+	if meta.Profile == "vm" {
+		meta.Format = exportFormatVM
+	}
 	meta.ChunkSize = int32(chunkSize)
 	if err := send(&protobuf.SnapshotChunk{Content: &protobuf.SnapshotChunk_Meta{Meta: meta}}); err != nil {
 		return err

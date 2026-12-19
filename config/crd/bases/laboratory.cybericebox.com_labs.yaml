@@ -285,11 +285,12 @@ spec:
                             properties:
                               kind:
                                 description: |-
-                                  Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is reserved
-                                  with the vm profile and not in the enum yet, like the profile itself.
+                                  Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is set by the
+                                  platform for console0 of a vm-profile device (the guest's first serial port); consolespec.Validate refuses it anywhere else.
                                 enum:
                                 - stdio
                                 - tcp
+                                - vm-serial
                                 type: string
                               port:
                                 description: Port on 127.0.0.1 inside the device (tcp
@@ -517,11 +518,13 @@ spec:
                           type: boolean
                       type: object
                     profile:
-                      description: 'Profile is how the device runs: container (the
-                        default when empty) or microvm. vm is reserved and refused.'
+                      description: |-
+                        Profile is how the device runs: container (the default when empty), microvm, or vm (a full VM booted from the disk in the image;
+                        refused by a laboratory that does not offer it).
                       enum:
                       - container
                       - microvm
+                      - vm
                       type: string
                     resources:
                       description: Resources sets the container resource requests/limits
@@ -544,6 +547,14 @@ spec:
                           pattern: ^([1-9][0-9]*(\.[0-9]+)?|0?\.[0-9]*[1-9][0-9]*)(m|k|[KMGTPE]i?)?$
                           type: string
                       type: object
+                    revision:
+                      description: |-
+                        Revision identifies the incarnation of the device template: a change of any other field, or of the revision, makes the operator
+                        replace the device (delete it and create it again from the new template). The management agent raises it when it replaces a
+                        device whose template did not change (new files in the bootstrap list). Stopped does not count.
+                      format: int32
+                      minimum: 0
+                      type: integer
                     securityPreset:
                       description: |-
                         SecurityPreset names a device security profile (standard or extended). Only the name is exposed here; the concrete Linux capabilities behind it
@@ -610,6 +621,12 @@ spec:
                           maxLength: 4096
                           type: string
                       type: object
+                    stopped:
+                      description: |-
+                        Stopped keeps the device switched off: its pod is gone and nothing is scheduled for it, and a device with state persistence takes
+                        its exit snapshot first and starts from it again when this is false (the same as a suspended group does for every device). The
+                        management agent sets it (StopDevices, StartDevices); it does not recreate the device.
+                      type: boolean
                     type:
                       description: DeviceType distinguishes network device kinds.
                       enum:
@@ -617,6 +634,34 @@ spec:
                       - unmanaged-switch
                       - hub
                       type: string
+                    vm:
+                      description: VM holds the settings of a vm-profile device; set
+                        exactly when the profile is vm.
+                      properties:
+                        diskSizeGi:
+                          description: |-
+                            DiskSizeGi is the size in GiB of the writable layer over the image disk: how much the guest may write. Zero is the platform
+                            default.
+                          format: int32
+                          maximum: 1024
+                          minimum: 0
+                          type: integer
+                        firmware:
+                          description: Firmware is bios (the default when empty) or
+                            uefi.
+                          enum:
+                          - bios
+                          - uefi
+                          type: string
+                        os:
+                          description: OS is the guest operating system family.
+                          enum:
+                          - linux
+                          - windows
+                          type: string
+                      required:
+                      - os
+                      type: object
                     waitReadyFile:
                       description: |-
                         WaitReadyFile makes the device Ready only once the application has created /run/ready inside the container.
@@ -644,6 +689,11 @@ spec:
                   - message: at most one console port of a device has kernelLog
                     rule: '!has(self.consolePorts) || self.consolePorts.filter(c,
                       has(c.kernelLog) && c.kernelLog).size() <= 1'
+                  - message: vm settings are given exactly for a vm-profile device
+                    rule: has(self.vm) == (has(self.profile) && self.profile == 'vm')
+                  - message: 'a vm-profile device needs an image: it carries the disk'
+                    rule: '!has(self.profile) || self.profile != ''vm'' || (has(self.image)
+                      && size(self.image) > 0)'
                 maxItems: 64
                 type: array
               gateways:
@@ -1097,6 +1147,11 @@ spec:
                           format: int64
                           type: integer
                       type: object
+                    stopped:
+                      description: 'Stopped says the device is switched off (Spec.Stopped
+                        of its template): it has no pod and the lab does not wait
+                        for it.'
+                      type: boolean
                   required:
                   - name
                   type: object

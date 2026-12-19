@@ -624,6 +624,30 @@ only in a room that runs it; `scaleUpProfiles` tells which profiles the autoscal
 (running now, after scale-up, overhead) in `GetCapacity.node_profiles` and refuses a lab with `PROFILE_UNSUPPORTED` / `PROFILE_UNAVAILABLE`. The guest
 kernel is built by `.github/workflows/guest-kernel.yml` from `kernel/microvm/cybericebox.fragment`. A microVM pod sets no `hostUsers: false` and no TUN resource.
 
+**The vm profile (full virtual machine).** `vm.enabled` (off by default) offers `profile: vm`: the pod of the device is an ordinary pod whose one container is the
+launcher image `vm.launcherImage` (QEMU, `/vm run`), pulled through the image cache and pinned like the node-agent image. The disk is not delivered by
+the node-agent: it ships inside the device's own OCI image (files under `/disk/`, `/disk/top` names the qcow2 to boot) and is mounted read-only at
+`/disk` as a Kubernetes image volume (Kubernetes 1.35, containerd 2.1 or newer). The team's writes go to an overlay on an emptyDir (the device's
+`vm.diskSizeGi`, else `vm.defaultDiskSizeGi`, plus 1 GiB), kept over container restarts and guest reboots and lost with the pod. The guest gets the device's
+`cpuLimit` (rounded up) and `memoryLimit`, else `vm.defaultCPUs` and `vm.defaultMemory`; the pod requests and limits that plus `vm.overhead`, and the
+scheduler, the quotas and the reservations count the overhead too. The pod asks for the extended resources `devices.cybericebox.com/kvm` and
+`cybericebox.com/tun` (both from the node-agent's device plugin), carries only the capability NET_ADMIN, has no RuntimeClass and no user namespace, and
+runs only on nodes labelled `cybericebox.com/profile-vm=true` (the node-agent sets it where `/dev/kvm` exists on an amd64 node). The pod is Ready when
+QEMU runs the guest (`/vm ready`). `console0` of a vm device is `native: {kind: vm-serial}`, the guest's first serial port, served by QEMU as TCP 5000 of the
+pod's loopback and bridged by the port keeper. `vm.allowTCG` lets a guest run without KVM (tests only). The guest agent that the disk image must carry (Linux binary and systemd unit, Windows binary and service) is shipped as the file-only image `cybericebox/laboratory-guestagent` (same tag as the other images); `/guestagent/INSTALL.md` in it describes the install.
+
+**What a guest is told at boot.** The launcher attaches a cloud-init NoCloud seed (a read-only disk labelled `cidata`, built per launch in the memory volume) to every guest. It carries the host name (the device name), the addresses of the interfaces that have one (static or `dhcp-preset`; the guest's interfaces are named as the lab interfaces), and, for a **linux** guest, the variables of the device (`/etc/cybericebox/device.env`) and its bootstrap list (files, and the script run once under its time limit). The instance id is the UID of the Device, so a guest restored from its saved state does not run its first boot again. A **Windows** guest gets its host name from the seed (cloudbase-init) and its addresses from the guest agent command `cib-set-network`, which the launcher sends once the agent answers (up to 30 minutes after the start); a Windows device takes no variables and no bootstrap, and the agent refuses a list for it. A bootstrap of a vm has one attempt and reports no phase: the Device stays without `status.bootstrap`. Recipes for the Ubuntu and Windows Server disk images are in `hack/vm-images` (`mise run vm-image:ubuntu`, `vm-image:windows`).
+
+**Mutable labs (contract 3.5).** A lab that runs can be edited through the agent: `AddDevices` (devices, connections and console cables of a spec fragment, with
+their variables and bootstrap lists), `RemoveDevices` (the device with its connections and cables; the variables of the device are removed), `ReplaceDevices`
+(the same name from a new template: the old device is deleted and a fresh one is made from the base image, its snapshots are not kept), `StopDevices` and
+`StartDevices` (the pod goes, a device with state persistence takes its exit snapshot first and starts from it again; the lab is ready without a stopped device
+and it holds no room in the reservation). The agent checks an edit as `CreateLabs` checks a lab (limits, images, profiles, console rules, the graph of the lab, the
+room left in the lab's reservation: `RESERVATION_FULL`) and only then writes `Lab.spec`; the operator does the work: it creates what is new, deletes what is gone,
+and makes a device again when its template changed (it records the hash of the template on the Device). Images of added devices are pinned like the first ones, and
+the digests a lab already has stay. A stopped, retired or deleted lab is not edited. A device cannot be removed while a check of the lab is about it. Registry
+credentials of a lab are not changed by an edit: a new private image must be pullable with the credentials of the lab or of its tenant.
+
 **Maintenance of a node.** The `lab-group` budget blocks every voluntary eviction in a group namespace, the VPN and gateway pods included, so
 `kubectl drain`, an autopilot upgrade or the autoscaler's scale-down wait on a node that still has lab pods. That is intended: a running lab is
 never cut for maintenance (a cluster autoscaler too: lab pods also carry `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`,
@@ -1657,6 +1681,11 @@ tenants:
       allow:                      # optional; "registry/repository-prefix", equal or below
         - ghcr.io/acme/
         - docker.io/library
+      push:                       # PromoteSnapshot writes a device's snapshot as an image; absent = the tenant cannot push
+        secret: acme-push         # kubernetes.io/dockerconfigjson Secret in laboratory-push-secrets (create it there yourself;
+                                  #   that namespace holds nothing else, the agent can get a Secret there by name)
+        allow:                    # "registry/repository-prefix"; the repository must be equal or below an entry
+          - registry.acme.example/team/
 images:
   tenantDeny:                     # platform-wide, every tenant: the platform's private registries and organizations
     - ghcr.io/cybericebox-platform/
@@ -2685,13 +2714,15 @@ Every service pod, the node-agent included (the node-agent container, the OVS si
 points: measure on your nodes. The kubelet's `podPidsLimit` is a node setting (infrastructure). The directory of the node-agent's socket
 (`/run/cybericebox`) is `0700`: only root can reach the socket that drives pod networking.
 
-Images (one `Dockerfile`, five targets), all bases pinned by digest:
+Images (one `Dockerfile`, six targets), all bases pinned by digest:
 
 - controller, agent and proxy: `gcr.io/distroless/static:nonroot`, user 65532, no shell, no package manager; the final stage holds only the binary.
 - lab (the VPN and gateway pods): built **from scratch** with only the alpine `iptables` and `ip6tables` and their libraries and the `/lab` binary: no shell, no
   busybox, no package manager. It stays root: Kubernetes gives capabilities (NET_ADMIN) only to root.
 - node: alpine with Open vSwitch, iproute2 and a shell, as root: the OVS start script and the host-prep and CNI-install init containers are shell, and the
   node-agent drives the host. It is the one image that keeps a shell, because the role needs it.
+- vm (the pod of a device with the `vm` profile): alpine with QEMU (x86_64), qemu-img, OVMF, iproute2 and the `/vm` launcher, `linux/amd64` only, as root (taps and
+  `tc` need NET_ADMIN). The guest disk is not in it: it comes in the device's own image, mounted at `/disk`.
 
 ### Operator permissions
 
@@ -3288,6 +3319,25 @@ snapshot is taken at once.
 
 ---
 
+
+## Running a command in a device (ExecDevice)
+
+`ExecDevice(ExecDeviceRequest{ref, command, env, stdin, timeout_seconds}) returns (stream ExecDeviceChunk)` (contract 3.5) runs one command in one
+device of the caller's tenant and streams stdout and stderr chunks, then one exit message. It is for the brain's create-time work and for tools of a
+tenant that must look into a device; it is **off by default** (`agent.exec.enabled`), because it lets the holder of a tenant certificate run code in that
+tenant's devices. When it is on, the agent gets `pods/exec: create` in `laboratory-agent-role`, which is bound only in the group namespaces, never in the
+cluster-wide role, and `AGENT_EXEC_ENABLED=true`; when it is off the call answers `FAILED_PRECONDITION`.
+
+- The command is an argument vector (no shell). A container or microVM device runs it in its main container through `pods/exec`, with the container's
+  user; `env` goes through `env(1)` of the image. A **vm** device runs it in the guest through the guest agent (`guest-exec`, then `guest-exec-status`
+  every 0.2 to 2 seconds): each step is `/vm ga` run in the launcher container, so the device image must carry the guest agent (image
+  `cybericebox/laboratory-guestagent`) and the guest must have booted. A guest command's output arrives when it has ended.
+- Limits: 256 elements and 128 KiB for command and env, 1 MiB of stdin, 16 MiB of output in all (the rest is dropped and `output_truncated` is set),
+  `timeout_seconds` 60 by default and 900 at most. When the time ends the call answers `timed_out` and stops waiting; the process may keep running in
+  the device.
+- The device must belong to the caller's tenant (`NOT_FOUND` otherwise) and have a running pod (`FAILED_PRECONDITION` otherwise).
+- The guest agent also takes one configuration command of its own, `cib-set-network` (host name, and static addresses, routes, name servers or DHCP by
+  the MAC of the interface; Linux with `ip`, Windows with PowerShell): see `cmd/guestagent/INSTALL.md`.
 ## Priority and sizing of the pods
 
 ### Priority classes

@@ -19,6 +19,7 @@ import (
 
 	"github.com/cybericebox/laboratory/internal/agent/config"
 	grpcserver "github.com/cybericebox/laboratory/internal/agent/grpc"
+	"github.com/cybericebox/laboratory/internal/agent/podexec"
 	"github.com/cybericebox/laboratory/internal/crdcheck"
 	"github.com/cybericebox/laboratory/internal/errorlog"
 	"github.com/cybericebox/laboratory/internal/grouppods"
@@ -94,6 +95,9 @@ func Run() {
 	h.SetReservationNotice(time.Duration(cfg.ReservationEndingNoticeSeconds) * time.Second)
 	h.SetRenewMinInterval(cfg.Server.RenewMinInterval)
 	h.SetClientCA(cfg.MTLS.ClientCAFile, cfg.MTLS.ClientCAKeyFile, cfg.MTLS.ClientCertTTL)
+	if cfg.ExecEnabled {
+		h.SetExec(podexec.New(restCfg, k8s))
+	}
 	h.SetRegistryAddr(cfg.RegistryAddr)
 	exportTLS, err := gateTLS(cfg)
 	if err != nil {
@@ -219,9 +223,7 @@ func features(cfg *config.Config) (f grpcserver.Features, err error) {
 		return f, err
 	}
 	f.DeviceDefaults = limits.DeviceDefaults{CPU: cfg.Limits.DeviceDefaultCPU, Memory: cfg.Limits.DeviceDefaultMemory, MaxCPU: cfg.Limits.DeviceMaxCPU, MaxMemory: cfg.Limits.DeviceMaxMemory}
-	if f.Profiles.MicroVM {
-		f.DeviceDefaults.MicroVMOverheadCPU, f.DeviceDefaults.MicroVMOverheadMemory = cfg.Profiles.MicroVMOverheadCPU, cfg.Profiles.MicroVMOverheadMemory
-	}
+	cfg.Profiles.ApplyTo(&f.DeviceDefaults)
 	if f.GroupPods.Sizing, err = cfg.GroupSizing.Parse(); err != nil {
 		return f, err
 	}
@@ -248,6 +250,20 @@ func features(cfg *config.Config) (f grpcserver.Features, err error) {
 			return f, fmt.Errorf("%s %q is not a valid quantity", c.env, c.val)
 		}
 		*c.dst = q.Value()
+	}
+	if cfg.State.VMWriteQuota != "" {
+		q, err := resource.ParseQuantity(cfg.State.VMWriteQuota)
+		if err != nil || q.Sign() <= 0 {
+			return f, fmt.Errorf("STATE_VM_WRITE_QUOTA %q is not a valid quantity", cfg.State.VMWriteQuota)
+		}
+		f.VMWriteQuota, f.VMMaxFileSize = q.Value(), q.Value() // an empty file limit is the quota
+		if cfg.State.VMMaxFileSize != "" {
+			m, err := resource.ParseQuantity(cfg.State.VMMaxFileSize)
+			if err != nil || m.Sign() <= 0 {
+				return f, fmt.Errorf("STATE_VM_MAX_FILE_SIZE %q is not a valid quantity", cfg.State.VMMaxFileSize)
+			}
+			f.VMMaxFileSize = m.Value()
+		}
 	}
 	return f, nil
 }

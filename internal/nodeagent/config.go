@@ -36,6 +36,12 @@ type Config struct {
 	// (the container's own /dev has no tun even when the host does).
 	TunCheckPath string `env:"TUN_CHECK_PATH"   envDefault:"/sys/class/misc/tun/dev"`
 	TunSlots     int    `env:"TUN_SLOTS"         envDefault:"1000"`
+	// VMEnabled is the chart's vm.enabled: the node-agent then also advertises the KVM resource (devices.cybericebox.com/kvm) and
+	// labels the node cybericebox.com/profile-vm=true while the node can run VMs. Off: neither, and the label is left alone.
+	// KVMCheckPath is what the plugin looks at to see that /dev/kvm exists on the HOST (sysfs, as for tun); KVMSlots bounds the VMs per node.
+	VMEnabled    bool   `env:"VM_ENABLED"        envDefault:"false"`
+	KVMCheckPath string `env:"KVM_CHECK_PATH"    envDefault:"/sys/class/misc/kvm/dev"`
+	KVMSlots     int    `env:"KVM_SLOTS"         envDefault:"1000"`
 	// PortPolicingKbps is the rate (kbit/s) a device's veth port may send into the bridge: the storm control of the shared switch
 	// (0 = off). OVSWatchInterval is how often the node-agent asks OVS (database and OpenFlow) for a sign of life; after
 	// OVSWatchFailures misses in a row it exits so that it is restarted and the bridge is programmed again.
@@ -95,6 +101,10 @@ type Config struct {
 	// how many bytes of temporary layer files in StateWorkDir all the running diffs may hold together.
 	StateMaxConcurrentDiffs int    `env:"STATE_MAX_CONCURRENT_DIFFS" envDefault:"2"`
 	StateTempBudget         string `env:"STATE_TEMP_BUDGET"`
+	// StateVMExitTimeout bounds the exit snapshot of a vm device (the last disk layer is the largest thing to read and push).
+	StateVMExitTimeout time.Duration `env:"STATE_VM_EXIT_TIMEOUT" envDefault:"120s"`
+	// StateVMMinInterval is the least time between two live captures of a vm device's disk that make a layer (each is one more layer of its chain).
+	StateVMMinInterval time.Duration `env:"STATE_VM_MIN_INTERVAL" envDefault:"10m"`
 	// StateWorkDir holds the temporary layer files of a snapshot.
 	StateWorkDir string `env:"STATE_WORK_DIR" envDefault:"/var/cache/cybericebox/state"`
 }

@@ -525,3 +525,38 @@ func TestGroupImageUnpinnableIsRefusedWhenDigestsAreRequired(t *testing.T) {
 		t.Fatalf("no \"pulled by tag\" warning for an image that is not pulled: %q", w)
 	}
 }
+
+// A device added to a lab that runs gets its image pinned like the first ones; what is pinned stays, whatever the tag does meanwhile.
+const digR = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
+func TestAddedDeviceImageIsPinnedAndTheOldDigestsStay(t *testing.T) {
+	ctx := context.Background()
+	lab := pinLab()
+	res := &fakeResolver{digests: map[string]string{"nginx:1.25": digA, "ghcr.io/cybericebox/laboratory-node:v1": digN}}
+	r := cachedLabReconciler(t, true, lab)
+	r.Pinner, r.NetConfigImage = pinnerOf(res), "ghcr.io/cybericebox/laboratory-node:v1"
+	if _, err := settleModes(ctx, r, lab); err != nil {
+		t.Fatal(err)
+	}
+	// nothing new: no resolution at all
+	before := len(res.called())
+	if _, err := r.ensureModes(ctx, lab); err != nil || len(res.called()) != before {
+		t.Fatalf("pinned labs ask nothing: %v %v", err, res.called())
+	}
+	// a device is added, and the tag of the first one has moved
+	res.mu.Lock()
+	res.digests["nginx:1.25"], res.digests["redis:7"] = "sha256:moved", digR
+	res.mu.Unlock()
+	lab.Spec.Devices = append(lab.Spec.Devices, laboratoryv1alpha1.DeviceTemplate{Name: "cache", Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "redis:7"})
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if _, err := r.ensureModes(ctx, lab); !reconcileutil.IsWaiting(err) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if lab.Status.ImageDigests["redis:7"] != digR || lab.Status.ImageDigests["nginx:1.25"] != digA || lab.Status.ImageDigests["ghcr.io/cybericebox/laboratory-node:v1"] != digN {
+		t.Fatalf("digests %v", lab.Status.ImageDigests)
+	}
+}

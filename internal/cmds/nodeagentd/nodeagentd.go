@@ -249,23 +249,34 @@ func Run() {
 	// It is optional: this process is also the CNI, so a failure here (no kubelet directory, no socket) is only logged and retried;
 	// it never stops the node-agent. Without the plugin only the tun device of the `extended` profile is missing.
 	tun := &deviceplugin.Plugin{Resource: profiles.TUNResource, Dir: cfg.DevicePluginDir, Slots: cfg.TunSlots, CheckPath: cfg.TunCheckPath, Log: log.WithName("device-plugin")}
-	go func() {
-		for ctx.Err() == nil {
-			if err := tun.Serve(ctx); err != nil {
-				log.Error(err, "tun device plugin stopped; extended devices will not get /dev/net/tun until it runs (retry in 30s)")
-			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(30 * time.Second):
-			}
+	go serveDevicePlugin(ctx, tun, log, "extended devices will not get /dev/net/tun")
+	if cfg.VMEnabled {
+		// The same for /dev/kvm (resource devices.cybericebox.com/kvm), only when the chart turned vm on: without it no vm device runs here.
+		kvm := &deviceplugin.Plugin{
+			Resource: profiles.KVMResource, Dir: cfg.DevicePluginDir, Slots: cfg.KVMSlots, CheckPath: cfg.KVMCheckPath, Log: log.WithName("device-plugin-kvm"),
+			Kind: "kvm", HostPath: deviceplugin.KVMDevice, ContainerPath: deviceplugin.KVMDevice, Permissions: "rw",
 		}
-	}()
+		go serveDevicePlugin(ctx, kvm, log, "vm devices will not get /dev/kvm")
+	}
 
 	log.Info("starting node-agent", "node", cfg.NodeName, "bridge", cfg.Bridge)
 	errorlog.Start(ctx, journal, ctrl.GetConfigOrDie(), errorlog.Namespace("laboratory-system"), ctrl.Log.WithName("error-journal"))
 	if err := mgr.Start(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "manager error: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+// serveDevicePlugin runs a device plugin until ctx ends, starting it again 30 seconds after it stops.
+func serveDevicePlugin(ctx context.Context, p *deviceplugin.Plugin, log logr.Logger, effect string) {
+	for ctx.Err() == nil {
+		if err := p.Serve(ctx); err != nil {
+			log.Error(err, "device plugin stopped; "+effect+" until it runs (retry in 30s)", "resource", p.Resource)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(30 * time.Second):
+		}
 	}
 }
 

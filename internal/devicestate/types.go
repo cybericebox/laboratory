@@ -48,6 +48,10 @@ type PodInfo struct {
 	Repo     string
 	// Tenant is the tenant the device belongs to (names.DefaultTenant when the device carries no tenant label).
 	Tenant string
+	// VM says the device runs as a full VM (its container is the launcher). VMDisk is the image its disk volume was pulled from: the image a
+	// snapshot of the device grows, as the device's container image is for any other device.
+	VM     bool
+	VMDisk string
 }
 
 // Container is the runtime view of a device container.
@@ -68,6 +72,8 @@ type Container struct {
 	IDs snapshot.IDMaps
 	// OwnershipKnown distinguishes a read OCI no-userns map from missing metadata.
 	OwnershipKnown bool
+	// VM marks the launcher container of a vm device; ImageRef is then the disk image (see VMRuntime).
+	VM bool
 }
 
 // Runtime is the container runtime facade.

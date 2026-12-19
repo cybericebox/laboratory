@@ -54,6 +54,16 @@ type DeviceReconciler struct {
 	// Profiles says how device profiles map to nodes; MicroVMRuntimeClass is the RuntimeClass of the pods of a microVM device.
 	Profiles            nodecap.ProfilePolicy
 	MicroVMRuntimeClass string
+	// VMLauncherImage is the image of the launcher of a vm-profile device's pod (QEMU), pinned and mirrored like NetConfigImage; empty:
+	// the vm profile cannot run here. VMAllowTCG lets the guest run without KVM (tests only).
+	VMLauncherImage string
+	VMAllowTCG      bool
+	// VMSnapshotMaxDepth is the most images a vm device's disk chain may reach when its state is saved (default 32); VMTerminationGraceSeconds is
+	// the grace period of the pod of a vm device with saved state (default 120: the guest powers down, then its last disk layer is saved).
+	VMSnapshotMaxDepth        int
+	VMTerminationGraceSeconds int64
+	// VMExitTimeout is how long the node-state engine may take for the exit snapshot of a vm device (default 120s).
+	VMExitTimeout time.Duration
 	// TerminationGraceSeconds is the terminationGracePeriodSeconds of the device pods; 0 = the Kubernetes default.
 	TerminationGraceSeconds int64
 	// NetConfigImage is the image used for the optional init-container that
@@ -133,6 +143,9 @@ func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	if deviceStateEnabled(&device) {
+		if err := r.refuseVMRescue(&device); err != nil {
+			return ctrl.Result{}, err
+		}
 		return r.reconcilePod(ctx, &device)
 	}
 	return r.reconcileWorkload(ctx, &device)
@@ -227,7 +240,7 @@ func connectionRefsDevice(c *laboratoryv1alpha1.Connection, deviceName string) b
 // NodeName/PodIP come from the live pod (looked up by label), since a Deployment
 // pod's name is non-deterministic.
 func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *laboratoryv1alpha1.Device) (ctrl.Result, error) {
-	suspended, err := r.labGroupSuspended(ctx, device.Namespace)
+	suspended, err := r.deviceSuspended(ctx, device)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -561,19 +574,30 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 	// the pod netns (node-agent only wires the L2 veth), so those device pods
 	// need no capabilities of their own. addr.type=dhcp interfaces are handled by
 	// the image's own client instead. Skipped when neither mode is present.
-	if ic := r.netConfigInitContainer(device); ic != nil {
+	vmDevice := isVM(device)
+	if ic := r.netConfigInitContainer(device); ic != nil && !vmDevice {
 		podSpec.InitContainers = append(podSpec.InitContainers, *ic)
 	}
-	mode := launchModeFor(device, plan)
-	r.withReadiness(device, &podSpec, mode == launchRun)
-	r.withLauncher(device, &podSpec, annotations, mode, plan)
+	if vmDevice {
+		// A VM has no launcher, bootstrap or service of its own: the guest owns its addresses and its readiness is QEMU's.
+		r.withVM(device, &podSpec, annotations)
+	} else {
+		mode := launchModeFor(device, plan)
+		r.withReadiness(device, &podSpec, mode == launchRun)
+		r.withLauncher(device, &podSpec, annotations, mode, plan)
+	}
 	// The participant is root in the device: it gets no service account token, the runtime's seccomp profile, and
 	// optionally its own user namespace.
 	hardenPod(&podSpec, false, r.TerminationGraceSeconds)
+	if vmDevice && deviceStateEnabled(device) {
+		// The guest powers down, QEMU quits, and the last disk layer is saved, all before the pod ends.
+		setTerminationGrace(&podSpec, r.vmGraceSeconds())
+	}
 	// Every device may ping: unprivileged ICMP echo sockets (a safe sysctl), so ping needs no NET_RAW.
 	podSpec.SecurityContext.Sysctls = []corev1.Sysctl{{Name: "net.ipv4.ping_group_range", Value: profiles.PingGroupRange}}
 	// A microVM has its own kernel: the VM is the wall, and Kata does not run a pod in a user namespace of the host.
-	if r.Security.UserNamespaces && podSpec.RuntimeClassName == nil {
+	// A vm has its own kernel too, and QEMU needs the host's /dev/kvm and /dev/net/tun, which a user namespace would not map.
+	if r.Security.UserNamespaces && podSpec.RuntimeClassName == nil && !vmDevice {
 		hostUsers := false
 		podSpec.HostUsers = &hostUsers
 	}
@@ -589,7 +613,11 @@ func (r *DeviceReconciler) refuseUncached(device *laboratoryv1alpha1.Device) err
 		return nil
 	}
 	rw := imagecache.Rewriter{Prefix: device.Spec.ImageMirror, Registries: r.MirrorRegistries}.For(names.TenantOf(device.Labels))
-	for _, img := range []string{device.Spec.Image, r.NetConfigImage} {
+	images := []string{device.Spec.Image, r.NetConfigImage}
+	if isVM(device) {
+		images = append(images, r.VMLauncherImage)
+	}
+	for _, img := range images {
 		if _, err := rw.RewriteRequired(img); err != nil {
 			return err
 		}
@@ -706,30 +734,9 @@ func canonicalIP(s string) (string, bool) {
 	return ip.String(), true
 }
 
-// netconfigIface is one entry passed to the netconfig binary via the NETCONFIG
-// env var (JSON). No user value is ever interpolated into a shell.
-type netconfigIface struct {
-	Name    string           `json:"name"`
-	Mode    string           `json:"mode"` // "static" | "dhcp-preset"
-	IP      string           `json:"ip,omitempty"`
-	Gateway string           `json:"gateway,omitempty"`
-	Routes  []netconfigRoute `json:"routes,omitempty"`
-}
-
-type netconfigRoute struct {
-	Dst string `json:"dst"`
-	Via string `json:"via"`
-}
-
-// netConfigInitContainer builds the init-container that addresses interfaces the
-// device image does not handle itself: static (apply the fixed IP/routes) and
-// dhcp-preset (lease a dynamic address for images with no DHCP client). Values
-// are canonicalised and passed as JSON, so nothing user-controlled reaches a
-// shell. Returns nil when there is no such interface or no NetConfigImage.
-func (r *DeviceReconciler) netConfigInitContainer(device *laboratoryv1alpha1.Device) *corev1.Container {
-	if r.NetConfigImage == "" {
-		return nil
-	}
+// netconfigIfaces is the address configuration of the interfaces of a device: the static and the dhcp-preset ones, canonicalised. An interface without
+// an address, or with a value that is not canonical, has no entry.
+func netconfigIfaces(device *laboratoryv1alpha1.Device) []netconfigIface {
 	var ifaces []netconfigIface
 	for _, iface := range device.Spec.Interfaces {
 		name, ok := validIfaceName(iface.Name)
@@ -761,6 +768,34 @@ func (r *DeviceReconciler) netConfigInitContainer(device *laboratoryv1alpha1.Dev
 			ifaces = append(ifaces, netconfigIface{Name: name, Mode: "dhcp-preset"})
 		}
 	}
+	return ifaces
+}
+
+// netconfigIface is one entry passed to the netconfig binary via the NETCONFIG
+// env var (JSON). No user value is ever interpolated into a shell.
+type netconfigIface struct {
+	Name    string           `json:"name"`
+	Mode    string           `json:"mode"` // "static" | "dhcp-preset"
+	IP      string           `json:"ip,omitempty"`
+	Gateway string           `json:"gateway,omitempty"`
+	Routes  []netconfigRoute `json:"routes,omitempty"`
+}
+
+type netconfigRoute struct {
+	Dst string `json:"dst"`
+	Via string `json:"via"`
+}
+
+// netConfigInitContainer builds the init-container that addresses interfaces the
+// device image does not handle itself: static (apply the fixed IP/routes) and
+// dhcp-preset (lease a dynamic address for images with no DHCP client). Values
+// are canonicalised and passed as JSON, so nothing user-controlled reaches a
+// shell. Returns nil when there is no such interface or no NetConfigImage.
+func (r *DeviceReconciler) netConfigInitContainer(device *laboratoryv1alpha1.Device) *corev1.Container {
+	if r.NetConfigImage == "" {
+		return nil
+	}
+	ifaces := netconfigIfaces(device)
 	if len(ifaces) == 0 {
 		return nil
 	}
@@ -835,6 +870,14 @@ func (r *DeviceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // namespace's group label (the namespace is lg-<name>-<hash>, not the group
 // name). A namespace without a LabGroup is retained for standalone controller
 // tests and runs its devices normally.
+// deviceSuspended says the device keeps no pod: its group is suspended, or the device itself was switched off (Spec.Stopped).
+func (r *DeviceReconciler) deviceSuspended(ctx context.Context, device *laboratoryv1alpha1.Device) (bool, error) {
+	if device.Spec.Stopped {
+		return true, nil
+	}
+	return r.labGroupSuspended(ctx, device.Namespace)
+}
+
 func (r *DeviceReconciler) labGroupSuspended(ctx context.Context, namespace string) (bool, error) {
 	group, err := r.labGroupOfNamespace(ctx, namespace)
 	if err != nil || group == nil {
@@ -988,14 +1031,20 @@ func (r *DeviceReconciler) publishDevicePlacement(ctx context.Context, device *l
 // errProfileUnsupported: the device asks for a profile this laboratory does not run. No pod is made, whatever the path.
 var errProfileUnsupported = stderrors.New("the device profile is not supported by this laboratory")
 
-// profileRunnable says the profile can start here: it is offered, and a microVM has its RuntimeClass. An unrunnable profile must never
+// profileRunnable says the profile can start here: it is offered, a microVM has its RuntimeClass and a vm has its launcher image. An unrunnable profile must never
 // become a plain container (weaker isolation), so every path that makes a pod asks first.
 func (r *DeviceReconciler) profileRunnable(profile laboratoryv1alpha1.DeviceProfile) bool {
 	p := string(profile.Effective())
 	if !r.Profiles.Supported(p) {
 		return false
 	}
-	return p != nodecap.ProfileMicroVM || r.runtimeClassFor(p) != nil
+	switch p {
+	case nodecap.ProfileMicroVM:
+		return r.runtimeClassFor(p) != nil
+	case nodecap.ProfileVM:
+		return r.VMLauncherImage != ""
+	}
+	return true
 }
 
 // refuseUnrunnableProfile fails closed: it records the reason and returns errProfileUnsupported for a device whose profile cannot run.

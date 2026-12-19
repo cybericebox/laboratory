@@ -1,6 +1,6 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1
 
-# One Dockerfile, five images (build targets): controller, agent, proxy, node, lab.
+# One Dockerfile, seven images (build targets): controller, agent, proxy, node, lab, vm, guestagent.
 # Each image carries only the code of its own domain, on a minimal base pinned by digest:
 #   controller  /manager                                  distroless static, non-root, no shell
 #   agent       /agent                                    distroless static, non-root, no shell
@@ -9,9 +9,15 @@
 #               it drives OVS and pod networking on the host, and start-ovs.sh and the init scripts are shell)
 #   lab         /lab    (vpn, gateway) + the iptables and nft binaries only                     built from scratch: no shell,
 #               no package manager (root: the pods need NET_ADMIN, which Kubernetes gives only to root)
+#   vm          /vm     (run, ready, ga) + QEMU, qemu-img, OVMF, ip and tc                     alpine, amd64 only (QEMU runs
+#               with KVM on amd64 nodes), root: taps and tc need NET_ADMIN
+#   guestagent  /guestagent (linux-amd64/guestagent, windows-amd64/guestagent.exe, the systemd unit, INSTALL.md)   scratch, amd64: only
+#               files, for the authors of VM disk images; it is not run
 # Multi-component binaries pick the component by first argument, or by the name they
 # are started as (the host copy of cni-gate).
 ARG ALPINE=mirror.gcr.io/library/alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+# The platform of the vm image: QEMU runs with KVM on amd64 nodes only.
+ARG VM_PLATFORM=linux/amd64
 ARG DISTROLESS=gcr.io/distroless/static:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
 
 # The Go stage always runs on the build host and cross-compiles, so multi-arch builds
@@ -51,6 +57,18 @@ FROM builder AS build-lab
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/lab ./cmd/lab
 
+# The VM image is amd64 only, whatever the platform of the build.
+FROM builder AS build-vm
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/vm ./cmd/vm
+
+# The guest agent (cmd/guestagent) for both guest systems: the binaries are cross-compiled here, whatever the platform of the build.
+FROM builder AS build-guestagent
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/guestagent/linux-amd64/guestagent ./cmd/guestagent && \
+    GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/guestagent/windows-amd64/guestagent.exe ./cmd/guestagent && \
+    cp cmd/guestagent/cybericebox-guestagent.service cmd/guestagent/INSTALL.md /out/guestagent/
+
 # CNI plugins for the node image: only the ones the node-agent installs on the host. They run on
 # the HOST, which is glibc, so they must be static: the alpine package builds them against musl
 # (they fail there with "fork/exec ...: no such file or directory"). The upstream release is
@@ -78,7 +96,7 @@ ENTRYPOINT ["/manager"]
 
 FROM ${DISTROLESS} AS agent
 # The API contract of pkg/agent/client.ContractVersion; a test keeps the two equal.
-LABEL com.cybericebox.laboratory.api-contract="3.4"
+LABEL com.cybericebox.laboratory.api-contract="3.5"
 COPY --from=build-agent /out/agent /agent
 USER 65532:65532
 ENTRYPOINT ["/agent"]
@@ -119,3 +137,19 @@ COPY --chmod=0755 scripts/start-ovs.sh /node-agent/bin/start-ovs.sh
 COPY --from=build-node /out/node /node
 # The readiness probe of the device pods: an init container copies it into the pod (the device image may have no shell).
 COPY --from=build-node /out/probe /probe
+
+# The launcher of a full virtual machine (the vm device profile): one pod, one QEMU. The disk is not in this image: it comes in the
+# device's own image, mounted at /disk. The packages are exactly what /vm run starts: QEMU (x86_64 only), qemu-img (the overlay),
+# OVMF (uefi guests), ip and tc (the taps) and genisoimage (the cloud-init seed disk of every launch). The paths of the firmware files
+# are the constants of internal/vm; the check below fails the build when a package moves them or leaves out a tool.
+FROM --platform=${VM_PLATFORM} ${ALPINE} AS vm
+RUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf iproute2 cdrkit && \
+    test -f /usr/share/OVMF/OVMF_CODE.fd && test -f /usr/share/OVMF/OVMF_VARS.fd && qemu-img --version >/dev/null && genisoimage --version >/dev/null
+COPY --from=build-vm /out/vm /vm
+ENTRYPOINT ["/vm"]
+CMD ["run"]
+
+# The guest agent for the authors of VM disk images: a carrier of files, never run as a container (no entrypoint, no shell). A disk image
+# build copies from it (COPY --from=cybericebox/laboratory-guestagent:<tag> /guestagent/ ...); /guestagent/INSTALL.md says how.
+FROM --platform=${VM_PLATFORM} scratch AS guestagent
+COPY --from=build-guestagent /out/guestagent/ /guestagent/

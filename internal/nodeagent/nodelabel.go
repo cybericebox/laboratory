@@ -28,7 +28,10 @@ type NodeLabeler struct {
 	// the start-up check (Preflight). Recorder, when set, tells a failed check as a Warning Event on the node, once.
 	Annotations map[string]string
 	Recorder    record.EventRecorder
-	told        bool
+	// VM, when set, is asked at every assertion whether this node can run VMs: the label names.LabelProfileVM is then set to "true",
+	// or removed when the answer is no (the kvm module went away). Nil: the label is not touched (vm is off in the chart).
+	VM   func() bool
+	told bool
 
 	// mu guards Annotations: the retry of the start-up check changes a value (SetAnnotation) while Start asserts the others again.
 	mu sync.Mutex
@@ -92,9 +95,18 @@ func (l *NodeLabeler) Start(ctx context.Context) error {
 func (l *NodeLabeler) set(ctx context.Context, ready bool) error {
 	var value any
 	if ready {
-		value = "true"
+		value = labelValueTrue
 	}
-	meta := map[string]any{"labels": map[string]any{names.LabelNodeAgentReady: value}}
+	labels := map[string]any{names.LabelNodeAgentReady: value}
+	if l.VM != nil {
+		// removed (null) when the node cannot run VMs and when this node-agent stops
+		var vm any
+		if ready && l.VM() {
+			vm = labelValueTrue
+		}
+		labels[names.LabelProfileVM] = vm
+	}
+	meta := map[string]any{"labels": labels}
 	annotations := l.annotations()
 	if ready && len(annotations) > 0 {
 		meta["annotations"] = annotations

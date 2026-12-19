@@ -36,15 +36,18 @@ func podRequests(pod *corev1.Pod) amount {
 type nodeRoom struct {
 	Name        string
 	CPU, Memory int64
-	// noContainer and noMicroVM say the room cannot run a pod of that device profile (set by capacitySnapshot.rooms from the
+	// noContainer, noMicroVM and noVM say the room cannot run a pod of that device profile (set by capacitySnapshot.rooms from the
 	// profile policy; the zero value runs everything).
-	noContainer, noMicroVM bool
+	noContainer, noMicroVM, noVM bool
 }
 
 // runs says a pod of the profile can be placed in the room.
 func (r nodeRoom) runs(profile string) bool {
-	if profile == nodecap.ProfileMicroVM {
+	switch profile {
+	case nodecap.ProfileMicroVM:
 		return !r.noMicroVM
+	case nodecap.ProfileVM:
+		return !r.noVM
 	}
 	return !r.noContainer
 }
@@ -94,12 +97,14 @@ func (c capacitySnapshot) rooms() []nodeRoom {
 	for i := range out {
 		labels := c.nodeLabels[out[i].Name]
 		out[i].noMicroVM = !c.profiles.NodeRuns(labels, nodecap.ProfileMicroVM)
+		out[i].noVM = !c.profiles.NodeRuns(labels, nodecap.ProfileVM)
 		out[i].noContainer = !c.profiles.NodeRuns(labels, nodecap.ProfileContainer)
 	}
 	if v := virtualRoom(c.vmax); len(v) > 0 {
 		// Nodes the autoscaler adds: a profile runs there when the chart says a node group can add it (microVM: only then; a container
 		// when the profile labels are off or the groups are not known).
 		v[0].noMicroVM = !c.profiles.CanScaleUp(nodecap.ProfileMicroVM)
+		v[0].noVM = !c.profiles.CanScaleUp(nodecap.ProfileVM)
 		v[0].noContainer = c.profiles.Labels && c.profiles.ScaleUpKnown() && !c.profiles.CanScaleUp(nodecap.ProfileContainer)
 		out = append(out, v...)
 	}

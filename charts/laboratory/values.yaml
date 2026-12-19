@@ -310,7 +310,51 @@ microvm:
   overhead:
     cpu: 50m
     memory: 120Mi
-# The device profiles the autoscaler node groups can add a node for (container, microvm); empty = not known, so the agent reports no
+vm:
+  # Offer the vm profile: a full virtual machine (QEMU on KVM) in an ordinary pod, booted from the disk the device image carries (files under
+  # /disk/ of the image, /disk/top names the qcow2 to boot). It runs only on nodes labelled cybericebox.com/profile-vm=true (the node-agent sets
+  # it where /dev/kvm exists on an amd64 node) and asks the node-agent's device plugin for /dev/kvm (devices.cybericebox.com/kvm) and /dev/net/tun.
+  # The disk is an image volume: needs Kubernetes 1.35 (on by default) and containerd 2.1 or newer.
+  enabled: false
+  # The launcher in the pod (QEMU, qemu-img, firmware, iproute2; amd64 only). Pulled like the node-agent image, through the image cache.
+  launcherImage:
+    repository: cybericebox/laboratory-vm
+    tag: ""
+  # The guest of a device that declares no size: vCPUs and memory (the device's cpuLimit and memoryLimit set them otherwise).
+  defaultCPUs: 2
+  defaultMemory: 2Gi
+  # The writable layer over the image disk, in GiB, of a device that names no size (the overlay volume is this plus 1 GiB).
+  defaultDiskSizeGi: 20
+  # What the launcher and QEMU cost on top of the guest: added to the pod's requests and limits, and counted by the scheduler and the
+  # reservations like the microVM overhead.
+  overhead:
+    cpu: 100m
+    memory: 256Mi
+  # Let the guest run without KVM (software emulation, very slow). Only for tests on a cluster with no /dev/kvm; the pods still select the profile label.
+  allowTCG: false
+  # State persistence of a vm device (devices.statePersistence.enabled and the device's persistence.enabled). The launcher freezes the guest's
+  # overlay and saves each frozen qcow2 layer as a layer of the device's snapshot image; a restored device boots the saved chain. Crash-consistent
+  # only (as after a power loss).
+  statePersistence:
+    # The most disk images a saved chain may have (the image's own chain and one layer per capture). At the limit the saved layers are squashed
+    # into one (qemu-img convert against the base of the chain; the layers it replaces are deleted from the state); a chain whose base is already so
+    # long that a squash would leave no room is refused instead: the last saved state is kept and the device shows a warning until it is reset.
+    # The running guest keeps its own chain of frozen layers until the pod is restarted. Up to 128.
+    maxDepth: 32
+    # The write quota of a vm device and the largest file of its snapshot (a disk layer is one file; a layer over it is refused, not skipped), in place
+    # of devices.statePersistence.writeQuota and maxFileSize for the devices of the vm profile; a tenant may still be given less. Empty maxFileBytes is
+    # the quota. The node-state engine keeps a layer in its work directory while it pushes it, and reserves the quota of the device there.
+    writeQuota: 8Gi
+    maxFileBytes: ""
+    # The least time between two captures of a vm device's disk that make a layer (the first one, a capture at the stop and a required capture are
+    # not held back): every capture is one more disk layer of the chain, which maxDepth limits.
+    minInterval: 10m
+    # How long the node-state engine may take for the exit snapshot of a vm device (the last layer is saved before the pod ends and is pushed after).
+    exitTimeout: 120s
+    # terminationGracePeriodSeconds of a vm device with saved state: the guest powers down (20s at most), QEMU quits and the last layer is saved
+    # (60s at most) before the pod ends.
+    terminationGraceSeconds: 120
+# The device profiles the autoscaler node groups can add a node for (container, microvm, vm); empty = not known, so the agent reports no
 # "available after scale-up" and refuses a profile that no running node can run.
 scaleUpProfiles: []
 
@@ -827,6 +871,9 @@ nodeAgent:
   devicePlugin:
     dir: /var/lib/kubelet/device-plugins
     tunSlots: 1000
+    # With vm.enabled the node-agent also advertises devices.cybericebox.com/kvm (the host's /dev/kvm; a vm device requests one) and
+    # labels a node that can run VMs (kvm present, amd64) cybericebox.com/profile-vm=true. kvmSlots bounds the VMs per node.
+    kvmSlots: 1000
 
   # Requests and limits of the node-agent pod, so that one runaway process cannot starve the node (the pod is privileged
   # and the cluster's other pods share the node). Three groups: the node-agent container, the OVS sidecar, and the short init
@@ -1385,6 +1432,11 @@ agent:
   id: laboratory-agent
   # How often the agent refreshes the status of the Tenant objects (Go duration).
   tenantStatusInterval: 30s
+  # ExecDevice: the agent runs a command in a device of the calling tenant (the brain's create-time work, checks of a device image). It
+  # needs the pods/exec right, which is then added to the agent's role in the group namespaces (laboratory-agent-role), nowhere else.
+  # Off by default: it lets a holder of a tenant certificate run code in that tenant's devices.
+  exec:
+    enabled: false
 
   image:
     repository: cybericebox/laboratory-agent
@@ -1574,6 +1626,10 @@ cert-manager:
 #                                     #   own registry credentials for its devices. With the image cache
 #                                     #   on they go through it (re-keyed for the cache path, the tenant
 #                                     #   in the username) and the registry gate proves every pull.
+#         push:                       # optional; PromoteSnapshot: where the tenant may write images
+#           secret: acme-push         #   a dockerconfigjson Secret in laboratory-push-secrets (create it there yourself)
+#           allow:                    #   registry/repository prefixes the push may go to; absent = no push
+#             - registry.acme.example/team/
 #         allow:                      # optional; absent = any image `images.tenantDeny` does not exclude
 #           - ghcr.io/acme/           # registry/repository prefixes; a reference equal to an entry
 #           - docker.io/library       #   or under it is allowed

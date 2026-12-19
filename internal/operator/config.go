@@ -337,6 +337,10 @@ type StateConfig struct {
 	WriteQuota string `env:"STATE_WRITE_QUOTA" envDefault:"512Mi"`
 	// MaxFileSize: a regular file larger than this is left out of a snapshot (a Kubernetes quantity).
 	MaxFileSize string `env:"STATE_MAX_FILE_SIZE" envDefault:"256Mi"`
+	// VMWriteQuota and VMMaxFileSize are WriteQuota and MaxFileSize of a vm device (a Kubernetes quantity each): a qcow2 layer of a busy guest is
+	// large, and a layer over the file size limit is refused, not skipped. An empty VMMaxFileSize is the quota.
+	VMWriteQuota  string `env:"STATE_VM_WRITE_QUOTA" envDefault:"8Gi"`
+	VMMaxFileSize string `env:"STATE_VM_MAX_FILE_SIZE"`
 	// MaxEntries caps the entries of one snapshot layer (the byte quota does not count empty files).
 	MaxEntries int `env:"STATE_MAX_ENTRIES" envDefault:"100000"`
 	// TenantQuota is what the snapshots of all of one tenant's devices may take in the registry together (a Kubernetes
@@ -367,6 +371,30 @@ func (c StateConfig) TenantQuotaBytes() (int64, error) {
 	q, err := resource.ParseQuantity(c.TenantQuota)
 	if err != nil || q.Sign() < 0 {
 		return 0, fmt.Errorf("STATE_TENANT_QUOTA %q is not a non-negative quantity", c.TenantQuota)
+	}
+	return q.Value(), nil
+}
+
+// VMWriteQuotaBytes parses VMWriteQuota.
+func (c StateConfig) VMWriteQuotaBytes() (int64, error) {
+	if c.VMWriteQuota == "" {
+		return 0, nil // no setting of its own: the vm device has the container values
+	}
+	q, err := resource.ParseQuantity(c.VMWriteQuota)
+	if err != nil || q.Sign() <= 0 {
+		return 0, fmt.Errorf("STATE_VM_WRITE_QUOTA %q is not a positive quantity", c.VMWriteQuota)
+	}
+	return q.Value(), nil
+}
+
+// VMMaxFileBytes parses VMMaxFileSize; empty is the VM write quota.
+func (c StateConfig) VMMaxFileBytes() (int64, error) {
+	if c.VMMaxFileSize == "" {
+		return c.VMWriteQuotaBytes()
+	}
+	q, err := resource.ParseQuantity(c.VMMaxFileSize)
+	if err != nil || q.Sign() <= 0 {
+		return 0, fmt.Errorf("STATE_VM_MAX_FILE_SIZE %q is not a positive quantity", c.VMMaxFileSize)
 	}
 	return q.Value(), nil
 }
@@ -444,7 +472,7 @@ func LoadConfig() (*Config, error) {
 	if err := cfg.resolveLabNetwork(); err != nil {
 		return nil, err
 	}
-	for name, image := range map[string]string{"VPN_IMAGE": cfg.VPNImage, "GATEWAY_IMAGE": cfg.GatewayImage, "NETCONFIG_IMAGE": cfg.NetConfigImage} {
+	for name, image := range exactImages(cfg) {
 		if err := checkExactImage(image); err != nil {
 			return nil, fmt.Errorf("%s %q: %w", name, image, err)
 		}
@@ -586,4 +614,14 @@ func validateThroughput(cfg *Config) error {
 // Switches is what the laboratory serves, from the chart: the rule that says what a Lab may ask for (package switches).
 func (c *Config) Switches() switches.Cluster {
 	return switches.Cluster{VPN: c.VPNEnabled, Internet: c.InternetEnabled, L7: c.ProxyL7Enabled, Terminal: c.TerminalEnabled, RDP: c.ProxyRDPEnabled, VNC: c.ProxyVNCEnabled, Checks: c.ChecksEnabled, ConsoleCables: c.ConsoleCablesEnabled}
+}
+
+// exactImages are the images the operator puts in pods, by the variable that names them: each must carry an exact tag. The vm launcher
+// is one of them when the vm profile is offered.
+func exactImages(cfg *Config) map[string]string {
+	images := map[string]string{"VPN_IMAGE": cfg.VPNImage, "GATEWAY_IMAGE": cfg.GatewayImage, "NETCONFIG_IMAGE": cfg.NetConfigImage}
+	if cfg.Profiles.VMEnabled {
+		images["VM_LAUNCHER_IMAGE"] = cfg.Profiles.VMLauncherImage
+	}
+	return images
 }

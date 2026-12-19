@@ -35,8 +35,8 @@ func deviceRan(d *laboratoryv1alpha1.Device) bool {
 
 // refusedForMemory says a container device of this name and resources is refused for its memory: above limits.device.maxMemory and
 // it never ran (d is its Device, nil when there is none yet). The device controller, the scheduler and the allocation count by it.
-func refusedForMemory(d *laboratoryv1alpha1.Device, name string, res *laboratoryv1alpha1.DeviceResources, defaults DeviceDefaults) bool {
-	return limits.CheckDeviceMemory(name, res, defaults) != nil && !deviceRan(d)
+func refusedForMemory(d *laboratoryv1alpha1.Device, profile laboratoryv1alpha1.DeviceProfile, name string, res *laboratoryv1alpha1.DeviceResources, defaults DeviceDefaults) bool {
+	return limits.CheckProfileDeviceMemory(profile, name, res, defaults) != nil && !deviceRan(d)
 }
 
 // memoryAboveMaximum is the refusal of a device whose memory is above limits.device.maxMemory (nil when it fits).
@@ -44,7 +44,7 @@ func (r *DeviceReconciler) memoryAboveMaximum(device *laboratoryv1alpha1.Device)
 	if device.Spec.Type != laboratoryv1alpha1.DeviceTypeContainer {
 		return nil
 	}
-	return limits.CheckDeviceMemory(device.Spec.Name, device.Spec.Resources, r.Defaults)
+	return limits.CheckProfileDeviceMemory(device.Spec.Profile, device.Spec.Name, device.Spec.Resources, r.Defaults)
 }
 
 // isMemoryRefusal says err is the refusal of limits.CheckDeviceMemory.

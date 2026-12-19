@@ -139,6 +139,11 @@ spec:
             - name: AGENT_REGISTRY_ENABLED
               value: "false"
           {{- end }}
+          {{- if .Values.agent.exec.enabled }}
+            # ExecDevice: the agent runs a command in a device of its tenant (pods/exec, granted in the group namespaces only).
+            - name: AGENT_EXEC_ENABLED
+              value: "true"
+          {{- end }}
             # The Monitoring stream (see DEPLOY.md, "Monitoring stream").
             - name: AGENT_MONITORING_JOURNAL_SIZE
               value: {{ .Values.agent.monitoring.journalSize | quote }}

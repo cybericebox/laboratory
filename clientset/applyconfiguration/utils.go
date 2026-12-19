@@ -117,6 +117,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationlaboratoryv1alpha1.DeviceStatusApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceTemplate"):
 		return &applyconfigurationlaboratoryv1alpha1.DeviceTemplateApplyConfiguration{}
+	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceVMSpec"):
+		return &applyconfigurationlaboratoryv1alpha1.DeviceVMSpecApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DHCPRange"):
 		return &applyconfigurationlaboratoryv1alpha1.DHCPRangeApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DHCPServer"):
@@ -281,6 +283,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationlaboratoryv1alpha1.TenantImagesApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("TenantPersistence"):
 		return &applyconfigurationlaboratoryv1alpha1.TenantPersistenceApplyConfiguration{}
+	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("TenantPush"):
+		return &applyconfigurationlaboratoryv1alpha1.TenantPushApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("TenantQuota"):
 		return &applyconfigurationlaboratoryv1alpha1.TenantQuotaApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("TenantSpec"):

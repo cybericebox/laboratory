@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +36,9 @@ type StatePolicy struct {
 	MaxEntries      int32
 	TenantQuota     int64
 	MaxLayers       int32
+	// VMWriteQuotaBytes and VMMaxFileBytes replace WriteQuotaBytes and MaxFileBytes for a vm device (zero: the container values).
+	VMWriteQuotaBytes int64
+	VMMaxFileBytes    int64
 }
 
 // ensureModes decides, once, whether the lab's images are pulled through the image
@@ -43,7 +48,7 @@ type StatePolicy struct {
 // device decides at its creation (deviceStateSpec). It reports whether it wrote the status.
 func (r *LabReconciler) ensureModes(ctx context.Context, lab *laboratoryv1alpha1.Lab) (bool, error) {
 	if lab.Status.ImageCache != nil {
-		return false, nil
+		return false, r.pinAddedImages(ctx, lab)
 	}
 	// Every lab goes through the cache when it is on, also one with registry credentials of its own or of its tenant: the gate proves each
 	// pull with the pull's own credentials (re-keyed for the cache path by the Device controller), so a private image is never fetched with
@@ -115,7 +120,15 @@ func (r *LabReconciler) tenantOf(ctx context.Context, lab *laboratoryv1alpha1.La
 // stamped, so later changes of the platform switch never change an existing device. One lab
 // may mix both kinds.
 func (r *LabReconciler) deviceStateSpec(ten *laboratoryv1alpha1.Tenant, tmpl laboratoryv1alpha1.DeviceTemplate) *laboratoryv1alpha1.DeviceStateSpec {
-	pers := tenant.EffectivePersistence(ten, r.State.Enabled, r.State.WriteQuotaBytes, r.State.MaxFileBytes, r.State.TenantQuota)
+	quota, maxFile := r.State.WriteQuotaBytes, r.State.MaxFileBytes
+	if tmpl.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM && r.State.VMWriteQuotaBytes > 0 {
+		// A disk layer is large: the guest's quota and file limit are its own (a tenant may still be given less).
+		quota, maxFile = r.State.VMWriteQuotaBytes, r.State.VMMaxFileBytes
+		if maxFile <= 0 {
+			maxFile = quota
+		}
+	}
+	pers := tenant.EffectivePersistence(ten, r.State.Enabled, quota, maxFile, r.State.TenantQuota)
 	if !pers.Allowed || tmpl.Persistence == nil || !tmpl.Persistence.Enabled || tmpl.Type != laboratoryv1alpha1.DeviceTypeContainer {
 		return nil
 	}
@@ -186,8 +199,8 @@ const pinningRecheck = 5 * time.Second
 
 // sourceOf is the credential source a tag is resolved with: the lab's own, except the netconfig image, which is the platform's and is
 // resolved with the operator's pull secrets whatever credentials the lab has.
-func sourceOf(labSource, ref, netConfig string) string {
-	if ref == netConfig {
+func sourceOf(labSource, ref string, platform ...string) string {
+	if slices.Contains(platform, ref) {
 		return imagecache.OperatorSource
 	}
 	return labSource
@@ -261,23 +274,31 @@ func (r *LabReconciler) pinImages(ctx context.Context, lab *laboratoryv1alpha1.L
 	var refs []string
 	seen := map[string]bool{}
 	add := func(ref string) {
+		if _, pinned := lab.Status.ImageDigests[ref]; pinned {
+			return // the digest the lab was pinned to stays: a moved tag never changes what a lab runs
+		}
 		if ref != "" && !seen[ref] && r.Mirror.RewriteFor(names.TenantOf(lab.Labels), ref) != ref {
 			seen[ref] = true
 			refs = append(refs, ref)
 		}
 	}
+	vms := false
 	for _, d := range lab.Spec.Devices {
 		if d.Type == laboratoryv1alpha1.DeviceTypeContainer {
 			add(d.Image)
+			vms = vms || d.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM
 		}
 	}
 	if len(refs) > 0 {
 		add(r.NetConfigImage)
 	}
+	if vms {
+		add(r.VMLauncherImage)
+	}
 	waiter := lab.Namespace + "/" + lab.Name
 	answers := make([]imagecache.Lookup, len(refs))
 	for i, ref := range refs {
-		answers[i] = r.Pinner.Lookup(ctx, sourceOf(source, ref, r.NetConfigImage), ref, waiter)
+		answers[i] = r.Pinner.Lookup(ctx, sourceOf(source, ref, r.NetConfigImage, r.VMLauncherImage), ref, waiter)
 		if answers[i].Pending {
 			pending = true
 		}
@@ -295,10 +316,13 @@ func (r *LabReconciler) pinImages(ctx context.Context, lab *laboratoryv1alpha1.L
 		digests[ref] = answers[i].Digest
 	}
 	for _, ref := range refs {
-		r.Pinner.Done(ctx, sourceOf(source, ref, r.NetConfigImage), waiter, ref)
+		r.Pinner.Done(ctx, sourceOf(source, ref, r.NetConfigImage, r.VMLauncherImage), waiter, ref)
 	}
 	if len(digests) > 0 {
-		lab.Status.ImageDigests = digests
+		merged := make(map[string]string, len(lab.Status.ImageDigests)+len(digests))
+		maps.Copy(merged, lab.Status.ImageDigests)
+		maps.Copy(merged, digests)
+		lab.Status.ImageDigests = merged
 	}
 	if len(failed) > 0 && r.RequireDigest {
 		// The gate refuses a pull by tag (GATE_REQUIRE_DIGEST): a lab whose tag cannot be pinned cannot start, and says so now and not
@@ -321,7 +345,11 @@ func (r *LabReconciler) deviceDigests(lab *laboratoryv1alpha1.Lab, tmpl laborato
 		return nil
 	}
 	out := map[string]string{}
-	for _, ref := range []string{tmpl.Image, r.NetConfigImage} {
+	refs := []string{tmpl.Image, r.NetConfigImage}
+	if tmpl.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM {
+		refs = append(refs, r.VMLauncherImage)
+	}
+	for _, ref := range refs {
 		if d, ok := lab.Status.ImageDigests[ref]; ok {
 			out[ref] = d
 		}

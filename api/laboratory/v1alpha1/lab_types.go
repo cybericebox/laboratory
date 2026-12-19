@@ -111,6 +111,8 @@ type DHCPRange struct {
 // +kubebuilder:validation:XValidation:rule="self.type == 'container' || (!has(self.consolePorts) && !has(self.serialPorts))",message="only a container device has console and serial ports"
 // +kubebuilder:validation:XValidation:rule="!has(self.consolePorts) || !self.consolePorts.exists(c, has(c.kernelLog) && c.kernelLog) || (has(self.profile) && self.profile == 'microvm')",message="kernelLog is only for a microvm device: a container device shares the node's kernel, whose log is never shown"
 // +kubebuilder:validation:XValidation:rule="!has(self.consolePorts) || self.consolePorts.filter(c, has(c.kernelLog) && c.kernelLog).size() <= 1",message="at most one console port of a device has kernelLog"
+// +kubebuilder:validation:XValidation:rule="has(self.vm) == (has(self.profile) && self.profile == 'vm')",message="vm settings are given exactly for a vm-profile device"
+// +kubebuilder:validation:XValidation:rule="!has(self.profile) || self.profile != 'vm' || (has(self.image) && size(self.image) > 0)",message="a vm-profile device needs an image: it carries the disk"
 type DeviceTemplate struct {
 	// Name becomes part of the lab's web address (<name>-<code>.<domain>), so
 	// it is a DNS label of at most 35 characters (names.MaxDeviceNameLen).
@@ -123,9 +125,13 @@ type DeviceTemplate struct {
 	// +kubebuilder:validation:Required
 	Type  DeviceType `json:"type"`
 	Image string     `json:"image,omitempty"`
-	// Profile is how the device runs: container (the default when empty) or microvm. vm is reserved and refused.
+	// Profile is how the device runs: container (the default when empty), microvm, or vm (a full VM booted from the disk in the image;
+	// refused by a laboratory that does not offer it).
 	// +optional
 	Profile DeviceProfile `json:"profile,omitempty"`
+	// VM holds the settings of a vm-profile device; set exactly when the profile is vm.
+	// +optional
+	VM *DeviceVMSpec `json:"vm,omitempty"`
 	// SecurityPreset names a device security profile (standard or extended). Only the name is exposed here; the concrete Linux capabilities behind it
 	// are an internal platform decision. Empty means standard.
 	SecurityPreset SecurityPreset `json:"securityPreset,omitempty"`
@@ -179,6 +185,17 @@ type DeviceTemplate struct {
 	// replaced. The list is in the Secret <device>-bootstrap, never here.
 	// +optional
 	Bootstrap *DeviceBootstrapSpec `json:"bootstrap,omitempty"`
+	// Stopped keeps the device switched off: its pod is gone and nothing is scheduled for it, and a device with state persistence takes
+	// its exit snapshot first and starts from it again when this is false (the same as a suspended group does for every device). The
+	// management agent sets it (StopDevices, StartDevices); it does not recreate the device.
+	// +optional
+	Stopped bool `json:"stopped,omitempty"`
+	// Revision identifies the incarnation of the device template: a change of any other field, or of the revision, makes the operator
+	// replace the device (delete it and create it again from the new template). The management agent raises it when it replaces a
+	// device whose template did not change (new files in the bootstrap list). Stopped does not count.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Revision int32 `json:"revision,omitempty"`
 }
 
 // InternetPolicy is whether a device may use an Internet gateway of its lab.
@@ -284,6 +301,9 @@ type DeviceRef struct {
 	// Bootstrap is the bootstrap state of the device (see DeviceStatus.Bootstrap); absent without a bootstrap.
 	// +optional
 	Bootstrap *DeviceBootstrapStatus `json:"bootstrap,omitempty"`
+	// Stopped says the device is switched off (Spec.Stopped of its template): it has no pod and the lab does not wait for it.
+	// +optional
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // DeviceStateInfo is the organizer-facing view of a device's snapshots.

@@ -2,6 +2,8 @@ package grpc
 
 import (
 	"context"
+	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -116,9 +118,16 @@ type Handler struct {
 	allowedRegistries []string
 
 	// registryAddr is the registry gate (host:port) snapshot export reads from; registryTLS and registryToken are how the agent speaks to it.
-	registryAddr  string
+	registryAddr string
+	// pushTransport is how a promoted snapshot reaches the tenant's registry (nil: the default transport).
+	pushTransport http.RoundTripper
+	// pushResolver resolves the names of pushes (nil: the system resolver); tests name an address with it.
+	pushResolver  *net.Resolver
 	registryTLS   *tls.Config
 	registryToken *imagecache.TokenFile
+
+	// exec runs commands in the pods of devices (SetExec); nil: ExecDevice is off.
+	exec PodExecutor
 }
 
 // NewHandler builds a Handler backed by the given typed clientset, plain

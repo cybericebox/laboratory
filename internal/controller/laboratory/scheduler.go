@@ -713,11 +713,11 @@ func (s *Scheduler) devicePod(snap *clusterView, lab *laboratoryv1alpha1.Lab, t 
 	}
 	key := devicePodKey(lab.Namespace, lab.Name, t.Name)
 	p := &schedPod{key: key, lookup: key, name: t.Name, kind: kindDevicePod, tenant: names.TenantOf(lab.Labels)}
-	if need := deviceRequests(t.Resources, s.Defaults); need != nil {
+	if need := deviceRequests(t.Resources, s.Defaults.For(t.Profile)); need != nil {
 		p.need = amount{cpu: need.Cpu().MilliValue(), mem: need.Memory().Value()}
 	}
-	if t.Profile.Effective() == laboratoryv1alpha1.DeviceProfileMicroVM {
-		p.profile = nodecap.ProfileMicroVM
+	if profile := t.Profile.Effective(); profile == laboratoryv1alpha1.DeviceProfileMicroVM || profile == laboratoryv1alpha1.DeviceProfileVM {
+		p.profile = string(profile)
 		oh := s.Config.Profiles.OverheadOf(p.profile)
 		p.need = p.need.add(amount{cpu: oh.CPU, mem: oh.Memory})
 	}
@@ -735,7 +735,7 @@ func (s *Scheduler) devicePod(snap *clusterView, lab *laboratoryv1alpha1.Lab, t 
 	// A device refused for its memory (above limits.device.maxMemory, and it never ran) never starts: like a failed lab's, it waits for
 	// nothing and counts nothing, at a clamped size or any other (limits.LabNeed skips it the same way). One that ran is sent again and
 	// counted at its declared size, the size the device controller recreates it with.
-	if (lab.Status.Phase == laboratoryv1alpha1.PhaseFailed || refusedForMemory(snap.devices[key], t.Name, t.Resources, s.Defaults)) && !p.dispatched() {
+	if (lab.Status.Phase == laboratoryv1alpha1.PhaseFailed || refusedForMemory(snap.devices[key], t.Profile, t.Name, t.Resources, s.Defaults)) && !p.dispatched() {
 		return nil
 	}
 	return p

@@ -230,6 +230,16 @@ MICROVM_RUNTIME_CLASS: {{ .Values.microvm.runtimeClassName | quote }}
 MICROVM_IMPLEMENTATION_LABEL: {{ .Values.microvm.implementationLabel | quote }}
 MICROVM_OVERHEAD_CPU: {{ .Values.microvm.overhead.cpu | quote }}
 MICROVM_OVERHEAD_MEMORY: {{ .Values.microvm.overhead.memory | quote }}
+VM_ENABLED: {{ .Values.vm.enabled | quote }}
+VM_OVERHEAD_CPU: {{ .Values.vm.overhead.cpu | quote }}
+VM_OVERHEAD_MEMORY: {{ .Values.vm.overhead.memory | quote }}
+VM_DEFAULT_CPUS: {{ .Values.vm.defaultCPUs | quote }}
+VM_DEFAULT_MEMORY: {{ .Values.vm.defaultMemory | quote }}
+VM_DEFAULT_DISK_SIZE_GI: {{ .Values.vm.defaultDiskSizeGi | quote }}
+VM_ALLOW_TCG: {{ .Values.vm.allowTCG | quote }}
+VM_SNAPSHOT_MAX_DEPTH: {{ .Values.vm.statePersistence.maxDepth | quote }}
+VM_TERMINATION_GRACE_SECONDS: {{ .Values.vm.statePersistence.terminationGraceSeconds | quote }}
+VM_EXIT_TIMEOUT: {{ .Values.vm.statePersistence.exitTimeout | quote }}
 SCALE_UP_PROFILES: {{ join "," .Values.scaleUpProfiles | quote }}
 GROUP_MAX_USERS: {{ .Values.groupLimits.maxUsers | quote }}
 GROUP_MAX_LABS: {{ .Values.groupLimits.maxLabs | quote }}
@@ -254,6 +264,8 @@ STATE_DEBOUNCE: {{ .Values.devices.statePersistence.debounce | quote }}
 STATE_EXCLUDE_PATHS: {{ join "," .Values.devices.statePersistence.excludePaths | quote }}
 STATE_WRITE_QUOTA: {{ .Values.devices.statePersistence.writeQuota | quote }}
 STATE_MAX_FILE_SIZE: {{ .Values.devices.statePersistence.maxFileSize | quote }}
+STATE_VM_WRITE_QUOTA: {{ .Values.vm.statePersistence.writeQuota | quote }}
+STATE_VM_MAX_FILE_SIZE: {{ default .Values.vm.statePersistence.writeQuota .Values.vm.statePersistence.maxFileBytes | quote }}
 STATE_MAX_ENTRIES: {{ .Values.devices.statePersistence.maxEntries | quote }}
 STATE_TENANT_QUOTA: {{ .Values.devices.statePersistence.tenantQuota | quote }}
 IMAGE_CACHE_ENABLED: {{ .Values.registry.cache.enabled | quote }}

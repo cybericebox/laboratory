@@ -147,3 +147,93 @@ func TestLabNeedAddsTheMicroVMOverhead(t *testing.T) {
 		t.Fatalf("no overhead configured: %dm %d", cpu, mem)
 	}
 }
+
+var vmDefaults = DeviceDefaults{CPU: "100m", Memory: "256Mi", MaxCPU: "8", VMCPU: "2", VMMemory: "2Gi", VMOverheadCPU: "100m", VMOverheadMemory: "256Mi", VMDiskSizeGi: 20}
+
+func TestVMProfileResources(t *testing.T) {
+	vm := laboratoryv1alpha1.DeviceProfileVM
+	// no size declared: the guest default, plus the overhead in the pod
+	req, lim := ProfilePodResources(vm, nil, vmDefaults)
+	if req.Cpu().MilliValue() != 2100 || lim.Cpu().MilliValue() != 2100 || req.Memory().Value() != 2<<30+256<<20 || lim.Memory().Value() != req.Memory().Value() {
+		t.Errorf("defaults: %v / %v", req, lim)
+	}
+	// a declared size is the guest's; the overhead comes on top of requests and limits
+	spec := &laboratoryv1alpha1.DeviceResources{CPURequest: "1", CPULimit: "3", MemoryLimit: "4Gi"}
+	req, lim = ProfilePodResources(vm, spec, vmDefaults)
+	if req.Cpu().MilliValue() != 1100 || lim.Cpu().MilliValue() != 3100 || lim.Memory().Value() != 4<<30+256<<20 {
+		t.Errorf("declared: %v / %v", req, lim)
+	}
+	// no cpu limit (NoCPULimit): the request carries the overhead and no limit appears
+	nl := vmDefaults
+	nl.NoCPULimit = true
+	req, lim = ProfilePodResources(vm, nil, nl)
+	if req.Cpu().MilliValue() != 2100 || lim.Cpu() != nil && !lim.Cpu().IsZero() {
+		t.Errorf("no cpu limit: %v / %v", req, lim)
+	}
+	// containers and microVMs: byte for byte what DevicePodResources gives, with the container defaults
+	for _, p := range []laboratoryv1alpha1.DeviceProfile{"", laboratoryv1alpha1.DeviceProfileContainer, laboratoryv1alpha1.DeviceProfileMicroVM} {
+		wantReq, wantLim := DevicePodResources(spec, vmDefaults)
+		gotReq, gotLim := ProfilePodResources(p, spec, vmDefaults)
+		if !wantReq.Cpu().Equal(*gotReq.Cpu()) || !wantLim.Memory().Equal(*gotLim.Memory()) || len(gotReq) != len(wantReq) {
+			t.Errorf("profile %q changed: %v / %v", p, gotReq, gotLim)
+		}
+	}
+}
+
+func TestVMGuestSize(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec         *laboratoryv1alpha1.DeviceResources
+		cpus, memMiB int64
+	}{
+		"defaults":         {nil, 2, 2048},
+		"cpu limit rounds": {&laboratoryv1alpha1.DeviceResources{CPULimit: "1500m", MemoryLimit: "3Gi"}, 2, 3072},
+		"request only":     {&laboratoryv1alpha1.DeviceResources{CPURequest: "4", MemoryRequest: "512Mi"}, 4, 512},
+		"tiny cpu":         {&laboratoryv1alpha1.DeviceResources{CPULimit: "100m"}, 1, 2048},
+		"clamped":          {&laboratoryv1alpha1.DeviceResources{CPULimit: "64"}, 8, 2048},
+	} {
+		if cpus, mem := VMGuest(tc.spec, vmDefaults); cpus != tc.cpus || mem != tc.memMiB {
+			t.Errorf("%s: %d cpus %d MiB, want %d / %d", name, cpus, mem, tc.cpus, tc.memMiB)
+		}
+	}
+}
+
+func TestVMOverheadInTheLabNeed(t *testing.T) {
+	spec := &laboratoryv1alpha1.LabSpec{Devices: []laboratoryv1alpha1.DeviceTemplate{
+		{Name: "c", Type: laboratoryv1alpha1.DeviceTypeContainer},
+		{Name: "v", Type: laboratoryv1alpha1.DeviceTypeContainer, Profile: laboratoryv1alpha1.DeviceProfileVM},
+	}}
+	cpu, mem := LabNeed(spec, vmDefaults)
+	// the container at its default, the vm at the guest default plus the overhead (the same as its pod requests)
+	if cpu != 100+2100 || mem != 256<<20+2<<30+256<<20 {
+		t.Errorf("need %d m / %d", cpu, mem)
+	}
+	if oc, om := ProfileOverhead(laboratoryv1alpha1.DeviceProfileVM, vmDefaults); oc != 100 || om != 256<<20 {
+		t.Errorf("vm overhead %d / %d", oc, om)
+	}
+}
+
+func TestVMDefaultMemoryIsCheckedAgainstTheMaximum(t *testing.T) {
+	d := vmDefaults
+	d.MaxMemory = "1Gi" // the guest default of 2Gi is above it
+	vm := laboratoryv1alpha1.DeviceProfileVM
+	if CheckProfileDeviceMemory(vm, "v", nil, d) == nil {
+		t.Error("a default guest above the maximum must be refused")
+	}
+	if CheckProfileDeviceMemory(vm, "v", &laboratoryv1alpha1.DeviceResources{MemoryLimit: "512Mi"}, d) != nil {
+		t.Error("an explicit size within the maximum is accepted")
+	}
+	if CheckProfileDeviceMemory(vm, "v", &laboratoryv1alpha1.DeviceResources{MemoryLimit: "2Gi"}, d) == nil {
+		t.Error("an explicit size above the maximum is refused")
+	}
+	// the container default (256Mi) is within it: containers are measured as before
+	if CheckProfileDeviceMemory("", "c", nil, d) != nil || CheckDeviceMemory("c", nil, d) != nil {
+		t.Error("a container at its default is accepted")
+	}
+	spec := &laboratoryv1alpha1.LabSpec{Devices: []laboratoryv1alpha1.DeviceTemplate{{Name: "v", Type: laboratoryv1alpha1.DeviceTypeContainer, Profile: vm}}}
+	if CheckLabDeviceMemory(spec, d) == nil {
+		t.Error("the lab check sees the vm default too")
+	}
+	if cpu, mem := LabNeed(spec, d); cpu != 0 || mem != 0 {
+		t.Errorf("a refused device counts nothing: %d %d", cpu, mem)
+	}
+}

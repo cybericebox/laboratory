@@ -31,8 +31,11 @@ type DeviceTemplateApplyConfiguration struct {
 	Name  *string                        `json:"name,omitempty"`
 	Type  *laboratoryv1alpha1.DeviceType `json:"type,omitempty"`
 	Image *string                        `json:"image,omitempty"`
-	// Profile is how the device runs: container (the default when empty) or microvm. vm is reserved and refused.
+	// Profile is how the device runs: container (the default when empty), microvm, or vm (a full VM booted from the disk in the image;
+	// refused by a laboratory that does not offer it).
 	Profile *laboratoryv1alpha1.DeviceProfile `json:"profile,omitempty"`
+	// VM holds the settings of a vm-profile device; set exactly when the profile is vm.
+	VM *DeviceVMSpecApplyConfiguration `json:"vm,omitempty"`
 	// SecurityPreset names a device security profile (standard or extended). Only the name is exposed here; the concrete Linux capabilities behind it
 	// are an internal platform decision. Empty means standard.
 	SecurityPreset *laboratoryv1alpha1.SecurityPreset `json:"securityPreset,omitempty"`
@@ -67,6 +70,14 @@ type DeviceTemplateApplyConfiguration struct {
 	// Bootstrap is set by the management agent when it received a bootstrap list for the device; a value sent in the spec is
 	// replaced. The list is in the Secret <device>-bootstrap, never here.
 	Bootstrap *DeviceBootstrapSpecApplyConfiguration `json:"bootstrap,omitempty"`
+	// Stopped keeps the device switched off: its pod is gone and nothing is scheduled for it, and a device with state persistence takes
+	// its exit snapshot first and starts from it again when this is false (the same as a suspended group does for every device). The
+	// management agent sets it (StopDevices, StartDevices); it does not recreate the device.
+	Stopped *bool `json:"stopped,omitempty"`
+	// Revision identifies the incarnation of the device template: a change of any other field, or of the revision, makes the operator
+	// replace the device (delete it and create it again from the new template). The management agent raises it when it replaces a
+	// device whose template did not change (new files in the bootstrap list). Stopped does not count.
+	Revision *int32 `json:"revision,omitempty"`
 }
 
 // DeviceTemplateApplyConfiguration constructs a declarative configuration of the DeviceTemplate type for use with
@@ -104,6 +115,14 @@ func (b *DeviceTemplateApplyConfiguration) WithImage(value string) *DeviceTempla
 // If called multiple times, the Profile field is set to the value of the last call.
 func (b *DeviceTemplateApplyConfiguration) WithProfile(value laboratoryv1alpha1.DeviceProfile) *DeviceTemplateApplyConfiguration {
 	b.Profile = &value
+	return b
+}
+
+// WithVM sets the VM field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the VM field is set to the value of the last call.
+func (b *DeviceTemplateApplyConfiguration) WithVM(value *DeviceVMSpecApplyConfiguration) *DeviceTemplateApplyConfiguration {
+	b.VM = value
 	return b
 }
 
@@ -212,5 +231,21 @@ func (b *DeviceTemplateApplyConfiguration) WithService(value *DeviceServiceApply
 // If called multiple times, the Bootstrap field is set to the value of the last call.
 func (b *DeviceTemplateApplyConfiguration) WithBootstrap(value *DeviceBootstrapSpecApplyConfiguration) *DeviceTemplateApplyConfiguration {
 	b.Bootstrap = value
+	return b
+}
+
+// WithStopped sets the Stopped field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Stopped field is set to the value of the last call.
+func (b *DeviceTemplateApplyConfiguration) WithStopped(value bool) *DeviceTemplateApplyConfiguration {
+	b.Stopped = &value
+	return b
+}
+
+// WithRevision sets the Revision field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Revision field is set to the value of the last call.
+func (b *DeviceTemplateApplyConfiguration) WithRevision(value int32) *DeviceTemplateApplyConfiguration {
+	b.Revision = &value
 	return b
 }

@@ -156,11 +156,12 @@ spec:
                       properties:
                         kind:
                           description: |-
-                            Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is reserved
-                            with the vm profile and not in the enum yet, like the profile itself.
+                            Kind is stdio (the service's own terminal) or tcp (a port on the device's loopback). vm-serial (NativeConsoleVMSerial) is set by the
+                            platform for console0 of a vm-profile device (the guest's first serial port); consolespec.Validate refuses it anywhere else.
                           enum:
                           - stdio
                           - tcp
+                          - vm-serial
                           type: string
                         port:
                           description: Port on 127.0.0.1 inside the device (tcp only).
@@ -374,6 +375,7 @@ spec:
                 enum:
                 - container
                 - microvm
+                - vm
                 type: string
               resources:
                 description: Resources sets the container resource requests/limits
@@ -574,6 +576,11 @@ spec:
                     format: int64
                     type: integer
                 type: object
+              stopped:
+                description: |-
+                  Stopped is the Stopped of the device template, kept up to date by the Lab: the device has no pod, and one with state persistence has
+                  taken its exit snapshot.
+                type: boolean
               type:
                 description: DeviceType distinguishes network device kinds.
                 enum:
@@ -581,6 +588,32 @@ spec:
                 - unmanaged-switch
                 - hub
                 type: string
+              vm:
+                description: VM holds the settings of a vm-profile device (see DeviceTemplate.VM).
+                properties:
+                  diskSizeGi:
+                    description: |-
+                      DiskSizeGi is the size in GiB of the writable layer over the image disk: how much the guest may write. Zero is the platform
+                      default.
+                    format: int32
+                    maximum: 1024
+                    minimum: 0
+                    type: integer
+                  firmware:
+                    description: Firmware is bios (the default when empty) or uefi.
+                    enum:
+                    - bios
+                    - uefi
+                    type: string
+                  os:
+                    description: OS is the guest operating system family.
+                    enum:
+                    - linux
+                    - windows
+                    type: string
+                required:
+                - os
+                type: object
               waitReadyFile:
                 description: 'WaitReadyFile: the device is Ready only once /run/ready
                   exists inside the container (see DeviceTemplate).'
@@ -606,6 +639,11 @@ spec:
             - message: at most one console port of a device has kernelLog
               rule: '!has(self.consolePorts) || self.consolePorts.filter(c, has(c.kernelLog)
                 && c.kernelLog).size() <= 1'
+            - message: vm settings are given exactly for a vm-profile device
+              rule: has(self.vm) == (has(self.profile) && self.profile == 'vm')
+            - message: 'a vm-profile device needs an image: it carries the disk'
+              rule: '!has(self.profile) || self.profile != ''vm'' || (has(self.image)
+                && size(self.image) > 0)'
           status:
             description: DeviceStatus defines the observed state of Device.
             properties:

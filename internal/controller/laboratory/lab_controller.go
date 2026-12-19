@@ -111,6 +111,9 @@ type LabReconciler struct {
 	// NetConfigImage is the image of the device netconfig init-container, pinned
 	// together with the device images.
 	NetConfigImage string
+	// VMLauncherImage is the image of the launcher of a vm-profile device's pod, pinned with the images of a lab that has one; empty: no
+	// vm profile.
+	VMLauncherImage string
 	// Workers is how many labs are reconciled at once (0 = 1). A lab is never reconciled by two workers at once; what the
 	// reconciles of different labs share (the codes of one namespace, the pools) is guarded, see device_code.go.
 	Workers int
@@ -506,11 +509,11 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 			existing = *found
 			deviceName = existing.Name
 			// The user labels of the lab follow it onto its devices.
-			orig := existing.DeepCopy()
-			if applyUserLabels(&existing, wantLabels) {
-				if err := r.Patch(ctx, &existing, client.MergeFrom(orig)); err != nil {
-					return err
-				}
+			if err := r.syncExistingDevice(ctx, tmpl, &existing, wantLabels); err != nil {
+				return err
+			}
+			if tmpl.Type == laboratoryv1alpha1.DeviceTypeContainer {
+				continue
 			}
 			// For switch/hub devices, ensure VNI is written even if the status update failed on a previous reconcile.
 			isSwitch := deviceTypeIsSwitch(existing.Spec.Type)
@@ -551,10 +554,11 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 		}
 		d := &laboratoryv1alpha1.Device{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:       deviceName,
-				Namespace:  lab.Namespace,
-				Labels:     deviceLabels(lab),
-				Finalizers: []string{names.FinalizerOVSCleanup},
+				Name:        deviceName,
+				Namespace:   lab.Namespace,
+				Labels:      deviceLabels(lab),
+				Annotations: map[string]string{names.AnnotationTemplateHash: templateHash(tmpl)},
+				Finalizers:  []string{names.FinalizerOVSCleanup},
 			},
 			Spec: laboratoryv1alpha1.DeviceSpec{
 				LabRef:         lab.Name,
@@ -563,6 +567,7 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 				Type:           tmpl.Type,
 				Image:          tmpl.Image,
 				Profile:        tmpl.Profile,
+				VM:             tmpl.VM,
 				SecurityPreset: tmpl.SecurityPreset,
 				Interfaces:     resolvedInterfaces[tmpl.Name],
 				Access:         tmpl.Access,
@@ -572,6 +577,7 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 				WaitReadyFile:  tmpl.WaitReadyFile,
 				Service:        tmpl.Service,
 				Bootstrap:      tmpl.Bootstrap,
+				Stopped:        tmpl.Stopped,
 				State:          r.deviceStateSpec(ten, tmpl),
 				ImageMirror:    r.deviceMirror(lab, tmpl.Type),
 				ImageDigests:   r.deviceDigests(lab, tmpl),
@@ -781,21 +787,26 @@ func (r *LabReconciler) pruneDevices(ctx context.Context, lab *laboratoryv1alpha
 		if desired[d.Spec.Name] || !d.DeletionTimestamp.IsZero() {
 			continue
 		}
-		if !r.RuntimeObservation && d.Status.VNI != nil {
-			if err := r.releaseDefaultOffVNI(ctx, *d.Status.VNI, d.Status.VNILease, string(d.UID)); err != nil {
-				return fmt.Errorf("release switch VNI %d for device %s: %w", *d.Status.VNI, d.Name, err)
-			}
-			d.Status.VNI = nil
-			d.Status.VNILease = nil
-			if err := r.Status().Update(ctx, d); err != nil {
-				return err
-			}
-		}
-		if err := r.Delete(ctx, d); client.IgnoreNotFound(err) != nil {
+		if err := r.deleteDevice(ctx, d); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// deleteDevice releases the switch VNI of a Device and deletes it.
+func (r *LabReconciler) deleteDevice(ctx context.Context, d *laboratoryv1alpha1.Device) error {
+	if !r.RuntimeObservation && d.Status.VNI != nil {
+		if err := r.releaseDefaultOffVNI(ctx, *d.Status.VNI, d.Status.VNILease, string(d.UID)); err != nil {
+			return fmt.Errorf("release switch VNI %d for device %s: %w", *d.Status.VNI, d.Name, err)
+		}
+		d.Status.VNI = nil
+		d.Status.VNILease = nil
+		if err := r.Status().Update(ctx, d); err != nil {
+			return err
+		}
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, d))
 }
 
 // connectionName produces a deterministic, length-bounded Connection name from lab name + endpoints.
@@ -873,8 +884,12 @@ func (r *LabReconciler) updateStatus(ctx context.Context, lab *laboratoryv1alpha
 		if sc := d.Status.Scheduling; sc != nil && sc.State == laboratoryv1alpha1.PodFailed {
 			failure = sc.Failure
 		}
-		refs = append(refs, laboratoryv1alpha1.DeviceRef{Name: d.Spec.Name, Ready: d.Status.Ready, State: deviceStateInfo(&d), Failure: failure, CPUThrottle: d.Status.CPUThrottle, Bootstrap: d.Status.Bootstrap})
+		refs = append(refs, laboratoryv1alpha1.DeviceRef{Name: d.Spec.Name, Ready: d.Status.Ready, State: deviceStateInfo(&d), Failure: failure, CPUThrottle: d.Status.CPUThrottle, Bootstrap: d.Status.Bootstrap, Stopped: d.Spec.Stopped})
 		ready := d.Status.Ready
+		if d.Spec.Stopped {
+			// switched off on purpose: nothing to wait for, no pod to count
+			continue
+		}
 		if intent := lab.Spec.Lifecycle; intent != nil && intent.DesiredState == lifecycleStateRunning && d.Spec.Type == laboratoryv1alpha1.DeviceTypeContainer {
 			ready = false
 			for _, report := range d.Status.RuntimeReports {

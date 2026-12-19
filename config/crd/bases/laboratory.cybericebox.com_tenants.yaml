@@ -72,6 +72,26 @@ spec:
                       pull with them. Absent: the tenant's images are public.
                     maxLength: 253
                     type: string
+                  push:
+                    description: 'Push is where the tenant may write images (PromoteSnapshot)
+                      and with what credentials. Absent: the tenant cannot push.'
+                    properties:
+                      allow:
+                        description: |-
+                          Allow lists the registries and repositories the tenant may push to, as "registry/repository-prefix" ("registry.example/team/",
+                          "ghcr.io/acme/"). A repository is allowed when it equals an entry or lies under it. Absent: no push.
+                        items:
+                          maxLength: 255
+                          type: string
+                        maxItems: 16
+                        type: array
+                      secret:
+                        description: |-
+                          Secret names a kubernetes.io/dockerconfigjson Secret of the push secrets namespace (laboratory-push-secrets, which holds nothing else)
+                          with the credentials that may push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
+                        maxLength: 253
+                        type: string
+                    type: object
                 type: object
               persistence:
                 description: Persistence is what the tenant may do with device state

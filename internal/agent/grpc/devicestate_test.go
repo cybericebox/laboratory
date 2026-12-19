@@ -152,3 +152,32 @@ func TestImageWarningsReachTheAgentStatus(t *testing.T) {
 		t.Fatal("no warning unless there is one")
 	}
 }
+
+// A VM has no entrypoint to replace with a shell: rescue is refused for it, and ending rescue is not.
+func TestRescueIsRefusedForAVM(t *testing.T) {
+	h, k8s := newTestHandler(t)
+	ctx := context.Background()
+	readyGroup(t, h, k8s, "team-vm", "team-vm", nil)
+	_, err := h.cs.LaboratoryV1alpha1().Devices("team-vm").Create(ctx, &laboratoryv1alpha1.Device{
+		ObjectMeta: metav1.ObjectMeta{Name: "ctf-vm", Namespace: "team-vm"},
+		Spec: laboratoryv1alpha1.DeviceSpec{
+			LabRef: "ctf", Name: "vm", Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "disk", Profile: laboratoryv1alpha1.DeviceProfileVM,
+			VM: &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSLinux}, State: &laboratoryv1alpha1.DeviceStateSpec{Enabled: true},
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := &protobuf.DevicesRequest{Items: []*protobuf.ItemRef{{LabGroup: "team-vm", Lab: "ctf", Name: "vm"}}}
+	res, err := h.RescueDevices(ctx, &protobuf.RescueDevicesRequest{Devices: ref, Enable: true})
+	wantStates(t, res, err, stFailed)
+	if !strings.Contains(res.Results[0].Error, "runs as a VM") {
+		t.Fatalf("%v", res.Results[0])
+	}
+	got, _ := h.cs.LaboratoryV1alpha1().Devices("team-vm").Get(ctx, "ctf-vm", metav1.GetOptions{})
+	if got.Spec.State.Rescue {
+		t.Fatal("rescue was set")
+	}
+	res, err = h.RescueDevices(ctx, &protobuf.RescueDevicesRequest{Devices: ref})
+	wantStates(t, res, err, stUpdated)
+}

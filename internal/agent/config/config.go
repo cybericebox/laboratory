@@ -189,6 +189,9 @@ type Config struct {
 	RegistryInsecureDev bool `env:"AGENT_REGISTRY_INSECURE_DEV" envDefault:"false"`
 	// Cache lets the agent prewarm the platform image cache.
 	Cache CacheConfig
+	// ExecEnabled turns ExecDevice on (the chart's agent.exec.enabled): the agent runs a command in a device of its tenant through the pods/exec
+	// subresource, which the chart then lets it use in the group namespaces. Off by default.
+	ExecEnabled bool `env:"AGENT_EXEC_ENABLED" envDefault:"false"`
 	// ImageDeny are "registry/repository-prefix" entries no tenant may use (the platform's
 	// private repositories); a tenant's own allow list narrows the rest.
 	ImageDeny []string `env:"AGENT_IMAGE_DENY" envSeparator:","`
@@ -204,6 +207,9 @@ type StateConfig struct {
 	// WriteQuota and MaxFileSize are Kubernetes quantities.
 	WriteQuota  string `env:"STATE_WRITE_QUOTA" envDefault:"512Mi"`
 	MaxFileSize string `env:"STATE_MAX_FILE_SIZE" envDefault:"256Mi"`
+	// VMWriteQuota and VMMaxFileSize are the same two limits of a device of the vm profile (empty VMMaxFileSize: the quota).
+	VMWriteQuota  string `env:"STATE_VM_WRITE_QUOTA" envDefault:"8Gi"`
+	VMMaxFileSize string `env:"STATE_VM_MAX_FILE_SIZE"`
 	// TenantQuota is what all of one tenant's snapshots may take in the registry together; MaxEntries caps one layer.
 	TenantQuota string `env:"STATE_TENANT_QUOTA" envDefault:"10Gi"`
 	MaxEntries  int    `env:"STATE_MAX_ENTRIES" envDefault:"100000"`

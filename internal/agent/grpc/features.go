@@ -48,8 +48,11 @@ type Features struct {
 	ExcludePaths     []string
 	WriteQuota       int64
 	MaxFileSize      int64
-	TenantQuota      int64
-	MaxEntries       int
+	// VMWriteQuota and VMMaxFileSize are the same two ceilings for the devices of the vm profile.
+	VMWriteQuota  int64
+	VMMaxFileSize int64
+	TenantQuota   int64
+	MaxEntries    int
 	// CacheEnabled and CacheRegistries describe the image cache.
 	CacheEnabled    bool
 	CacheRegistries []string
@@ -164,6 +167,11 @@ func (h *Handler) tenantFeatures(ctx context.Context) (*protobuf.FeaturesRespons
 				return nil, err
 			}
 			p := tenant.EffectivePersistence(ten, f.StatePersistence, f.WriteQuota, f.MaxFileSize, f.TenantQuota)
+			vmQuota, vmMaxFile := f.VMWriteQuota, f.VMMaxFileSize
+			if vmQuota <= 0 { // not configured: a vm device has the container values
+				vmQuota, vmMaxFile = f.WriteQuota, f.MaxFileSize
+			}
+			pvm := tenant.EffectivePersistence(ten, f.StatePersistence, vmQuota, vmMaxFile, f.TenantQuota)
 			base = &protobuf.FeaturesResponse{
 				Tenant:            name,
 				ContractVersion:   client.ContractVersion,
@@ -181,6 +189,8 @@ func (h *Handler) tenantFeatures(ctx context.Context) (*protobuf.FeaturesRespons
 					DefaultDebounceMs:  f.Debounce.Milliseconds(),
 					WriteQuotaBytes:    p.WriteQuota,
 					MaxFileSizeBytes:   p.MaxFileSize,
+					VmWriteQuotaBytes:  pvm.WriteQuota,
+					VmMaxFileSizeBytes: pvm.MaxFileSize,
 					RegistryQuotaBytes: p.RegistryQuota,
 					MaxEntries:         int32(f.MaxEntries),
 					ExcludedPaths:      append([]string(nil), f.ExcludePaths...),

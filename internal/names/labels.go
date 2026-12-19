@@ -62,12 +62,20 @@ const (
 	// node-agent (a pod there would have no cni-gate and no OVS wiring).
 	LabelNodeAgentReady = LabelPrefix + "node-agent-ready"
 
-	// LabelProfileContainer and LabelProfileMicroVM are set on a node for every device profile it can run (a KVM node usually
-	// carries both). LabelRuntimeKataCLH is the implementation label: the node has Kata with Cloud Hypervisor. It stays inside the
+	// VMDiskVolume is the name of the image volume of a vm device's pod that holds its disk (/disk); the node-state engine reads the image it was
+	// pulled from to know what a snapshot of the device grows.
+	VMDiskVolume = "vm-disk"
+
+	// LabelProfileContainer, LabelProfileMicroVM and LabelProfileVM are set on a node for every device profile it can run (a KVM node
+	// usually carries all three; the node-agent sets LabelProfileVM itself, from /dev/kvm). LabelRuntimeKataCLH is the implementation label: the node has Kata with Cloud Hypervisor. It stays inside the
 	// laboratory; the microVM RuntimeClass selects it.
 	LabelProfileContainer = "cybericebox.com/profile-container"
 	LabelProfileMicroVM   = "cybericebox.com/profile-microvm"
-	LabelRuntimeKataCLH   = "cybericebox.com/runtime-kata-clh"
+	// VMSerialPort is the TCP port on the loopback of a vm pod where QEMU serves the first serial port of the guest (console0).
+	VMSerialPort = 5000
+	// LabelProfileVM is set on a node that can run a full-VM device: /dev/kvm is there, the CPU is amd64 and the chart offers the profile.
+	LabelProfileVM      = "cybericebox.com/profile-vm"
+	LabelRuntimeKataCLH = "cybericebox.com/runtime-kata-clh"
 
 	// AnnotationStatePersistence and AnnotationRuntimeObservation are set on a node with the result of the check made at
 	// start (state persistence by its node-state, runtime observation by its node-agent): "ready", "disabled" (not asked for) or "unavailable: <reason>". The management agent reports what the cluster really
@@ -78,6 +86,9 @@ const (
 	// node answers on cable.sock with the relay of this release, "disabled" with the switch off, else "unavailable: <CODE>: <detail>". The
 	// management agent reports console cables only when every lab node says ready.
 	AnnotationConsoleRelay = "cybericebox.com/console-relay"
+	// AnnotationTemplateHash is on a Device: the hash of the Lab's device template it was made from (without Stopped). A template that
+	// no longer matches replaces the device. A Device without it (made before) is taken as current and gets it.
+	AnnotationTemplateHash = "laboratory.cybericebox.com/template-hash"
 	// AnnotationConsoleKernelLog is set on a node by its node-agent while console cables are on: "ready" when the device access service of
 	// the node understands port lists with the kernel log of a console port (wire.FeatureKernelLog), else "unavailable: <CODE>: <detail>".
 	// The management agent reports console_cables.kernel_log only when every lab node says ready, so a port list with kernel_log never

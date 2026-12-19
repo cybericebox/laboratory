@@ -511,3 +511,27 @@ func TestEmptyServiceUserIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestSameIdentity(t *testing.T) {
+	root := Identity{UID: 0, GID: 0, Groups: []int{0}}
+	for name, tc := range map[string]struct {
+		id     Identity
+		uid    int
+		gid    int
+		groups []int
+		want   bool
+	}{
+		"root already root":     {root, 0, 0, []int{0}, true},
+		"order does not matter": {Identity{Groups: []int{1, 2}}, 0, 0, []int{2, 1}, true},
+		"no groups either side": {Identity{}, 0, 0, nil, true},
+		"another user":          {Identity{UID: 1000, GID: 1000}, 0, 0, nil, false},
+		"another group":         {Identity{UID: 0, GID: 5}, 0, 0, nil, false},
+		"a group more":          {Identity{Groups: []int{0, 4}}, 0, 0, []int{0}, false},
+		"a group less":          {Identity{Groups: []int{0}}, 0, 0, []int{0, 4}, false},
+		"a different group":     {Identity{Groups: []int{4}}, 0, 0, []int{0}, false},
+	} {
+		if got := sameIdentity(tc.id, tc.uid, tc.gid, tc.groups); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
