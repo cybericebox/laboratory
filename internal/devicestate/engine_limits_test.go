@@ -361,6 +361,51 @@ func TestExitSnapshotGivesUpWhenTheGateWaitIsTooLong(t *testing.T) {
 	}
 }
 
+// A periodic snapshot taken just before the exit makes the gate refuse the exit snapshot for the least interval until it sees the pod as ended
+// (the kubelet shows it a moment after the container has ended). The exit snapshot is not given up for the interval, which is longer than the
+// exit deadline: it asks again soon and is saved as soon as the gate lets it.
+func TestExitSnapshotIsNotLostToThePushInterval(t *testing.T) {
+	fastGateRetry(t)
+	r, _ := rigWithClock(t)
+	r.e.ExitTimeout = 30 * time.Second
+	tr := r.track(t)
+	r.gate.refuse(&gateAnswer{status: http.StatusTooManyRequests, code: snapshot.CodePushInterval, retry: 55, msg: "a snapshot of this device was accepted a moment ago"})
+	go func() {
+		for r.gate.refusals() < maxExitAttempts+3 { // more refusals than any bound of attempts
+			time.Sleep(2 * time.Millisecond)
+		}
+		r.gate.refuse(nil) // the gate now sees the pod as ended
+	}()
+	r.rt.setDiff(tarOf(map[string]string{"x": "exit state"}))
+	started := time.Now()
+	r.e.finish(context.Background(), tr)
+	recs, warns, exits := r.cl.snapshot()
+	if len(recs) != 1 || len(warns) != 0 || len(exits) != 1 {
+		t.Fatalf("the exit state must be saved: %v %v %v", recs, warns, exits)
+	}
+	if time.Since(started) > 10*time.Second {
+		t.Fatalf("took %s: the interval was waited out", time.Since(started))
+	}
+}
+
+// A gate that never lets the exit snapshot through is still given up at the exit deadline, with the warning.
+func TestExitSnapshotAfterTheIntervalGivesUpAtTheDeadline(t *testing.T) {
+	fastGateRetry(t)
+	r, _ := rigWithClock(t)
+	r.e.ExitTimeout = 300 * time.Millisecond
+	tr := r.track(t)
+	r.gate.refuse(&gateAnswer{status: http.StatusTooManyRequests, code: snapshot.CodePushInterval, retry: 55, msg: "a moment ago"})
+	r.rt.setDiff(tarOf(map[string]string{"x": "exit state"}))
+	r.e.finish(context.Background(), tr)
+	recs, warns, exits := r.cl.snapshot()
+	if len(recs) != 0 || len(exits) != 1 {
+		t.Fatalf("%v %v %v", recs, warns, exits)
+	}
+	if r.gate.refusals() < 3 {
+		t.Fatalf("it asked again soon: %d refusals", r.gate.refusals())
+	}
+}
+
 // A gate that keeps asking to wait is tried a bounded number of times.
 func TestExitSnapshotAttemptsAreBounded(t *testing.T) {
 	fastGateRetry(t)

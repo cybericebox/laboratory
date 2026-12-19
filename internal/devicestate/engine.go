@@ -142,6 +142,8 @@ const quotaHold = 5 * time.Minute
 type errDeferred struct {
 	after  time.Duration
 	reason string
+	// code is the CIB_* code of the gate's refusal, when a gate refused it.
+	code string
 }
 
 func (d *errDeferred) Error() string { return "snapshot deferred: " + d.reason }
@@ -626,7 +628,8 @@ const maxExitAttempts = 4
 // exitSnapshot takes the exit snapshot, and when the gate answers with a wait (429 or 503 with Retry-After, a restart code) it waits that
 // long and tries again, a bounded number of times and never past the exit deadline (sctx): the pod is gone and nothing will ask again. When
 // the gate's time is longer than what is left (the hourly limit of exit snapshots, a view that stays out of contact), or the attempts are
-// used up, the exit state is given up and the lab status says that it was not saved.
+// used up, the exit state is given up and the lab status says that it was not saved. A refusal for the least interval between pushes is not
+// waited out but asked again soon, with no bound on the attempts but the deadline (see below).
 func (t *tracked) exitSnapshot(ctx, sctx context.Context) error {
 	for attempt := 1; ; attempt++ {
 		err := t.snapshot(sctx, false)
@@ -638,14 +641,21 @@ func (t *tracked) exitSnapshot(ctx, sctx context.Context) error {
 		if dl, ok := sctx.Deadline(); ok {
 			left = time.Until(dl)
 		}
-		if attempt >= maxExitAttempts || (left >= 0 && def.after >= left) {
+		wait := def.after
+		if def.code == snapshot.CodePushInterval {
+			// The gate lets an exit snapshot through the least interval, but judges "exit" from the pod it sees: the container has ended
+			// here a moment before the kubelet shows the pod as ended there. The interval is therefore not a wait to sit out (it is longer
+			// than the exit deadline when a periodic snapshot came just before): ask again soon, until the pod shows as ended or the deadline.
+			wait = minGateRetry
+		}
+		if (def.code != snapshot.CodePushInterval && attempt >= maxExitAttempts) || (left >= 0 && wait >= left) {
 			t.mu.Lock()
 			t.warn(ctx, snapshot.TruncateWarning("the state of the device at its exit was not saved: "+def.reason))
 			t.mu.Unlock()
 			return nil
 		}
-		t.e.Log.Info("exit snapshot deferred by the registry", "device", t.pod.Device, "pod", t.pod.Pod, "after", def.after.String(), "attempt", attempt)
-		timer := time.NewTimer(def.after)
+		t.e.Log.Info("exit snapshot deferred by the registry", "device", t.pod.Device, "pod", t.pod.Pod, "after", wait.String(), "attempt", attempt)
+		timer := time.NewTimer(wait)
 		select {
 		case <-sctx.Done():
 			timer.Stop()
