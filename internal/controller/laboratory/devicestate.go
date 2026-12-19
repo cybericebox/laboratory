@@ -20,6 +20,7 @@ import (
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/names"
+	"github.com/cybericebox/laboratory/internal/nodeagent"
 	"github.com/cybericebox/laboratory/internal/snapshot"
 )
 
@@ -415,6 +416,9 @@ func (r *DeviceReconciler) reconcileCurrentPod(ctx context.Context, device *labo
 	if err := r.reportSnapshotPull(ctx, device, cur); err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.reportNodePersistence(ctx, device, cur); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.syncStateBootstrap(ctx, device, cur); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -445,9 +449,48 @@ func (r *DeviceReconciler) reportSnapshotPull(ctx context.Context, device *labor
 	}
 	switch {
 	case failing != "" && !strings.HasPrefix(st.Warning, pullWarning):
-		return r.patchState(ctx, device, statePatch{"warning": pullWarning + " (" + failing + "): the registry cannot be reached; reset the device to start from the base image"})
+		return r.patchState(ctx, device, statePatch{warningKey: pullWarning + " (" + failing + "): the registry cannot be reached; reset the device to start from the base image"})
 	case failing == "" && strings.HasPrefix(st.Warning, pullWarning) && pod.Status.Phase == corev1.PodRunning:
-		return r.patchState(ctx, device, statePatch{"warning": nil})
+		return r.patchState(ctx, device, statePatch{warningKey: nil})
+	}
+	return nil
+}
+
+// warningKey is the field of the state status that holds the warning of a device.
+const warningKey = "warning"
+
+// nodePersistenceWarning prefixes the warning set while the node of the pod says state persistence is not working on it.
+const nodePersistenceWarning = "snapshots are not taken on this node"
+
+// reportNodePersistence warns while a device with state persistence runs on a node whose node-state says the feature is unavailable (its
+// start-up check failed): the pod runs, but nothing is saved, and without the warning that is invisible. The warning goes away when the
+// node reports ready. A node that is not there, or a pod not placed yet, says nothing.
+func (r *DeviceReconciler) reportNodePersistence(ctx context.Context, device *laboratoryv1alpha1.Device, pod *corev1.Pod) error {
+	st := device.Status.State
+	if st == nil || pod.Spec.NodeName == "" {
+		return nil
+	}
+	var node corev1.Node
+	if err := r.reader().Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, &node); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	v, ok := node.Annotations[names.AnnotationStatePersistence]
+	reason := ""
+	switch {
+	case ok && v == nodeagent.PreflightReady:
+	case !ok:
+		reason = "the node has not confirmed it"
+	case v == nodeagent.PreflightDisabled:
+		reason = "it is switched off on the node"
+	default:
+		detail, _ := nodeagent.IsUnavailable(v)
+		reason = clipReason(strings.Join(strings.Fields(detail), " "))
+	}
+	switch {
+	case reason != "" && !strings.HasPrefix(st.Warning, nodePersistenceWarning):
+		return r.patchState(ctx, device, statePatch{warningKey: nodePersistenceWarning + " (" + node.Name + "): " + reason})
+	case reason == "" && strings.HasPrefix(st.Warning, nodePersistenceWarning):
+		return r.patchState(ctx, device, statePatch{warningKey: nil})
 	}
 	return nil
 }
