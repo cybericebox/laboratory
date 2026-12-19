@@ -135,6 +135,18 @@ func TestOperatorPodsAdmissionForVMDevices(t *testing.T) {
 			vm(p)
 			p.Spec.Containers[0].SecurityContext.Capabilities.Add = []corev1.Capability{"SYS_ADMIN"}
 		}), false},
+		{"a vm pod whose disk comes from a registry that is not allowed", pod("x12", launcher, func(p *corev1.Pod) {
+			vm(p)
+			p.Spec.Volumes[0].Image.Reference = "evil.example.com/disks/win:1"
+		}), false},
+		{"a vm pod with a second image volume from a registry that is not allowed", pod("x13", launcher, func(p *corev1.Pod) {
+			vm(p)
+			p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "second", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: "quay.evil.example/x:1"}}})
+		}), false},
+		{"a vm pod with the disk from an allowed registry", pod("vm3", launcher, func(p *corev1.Pod) {
+			vm(p)
+			p.Spec.Volumes[0].Image.Reference = "ghcr.io/cybericebox/disks/win:1"
+		}), true},
 		{"a vm pod on a host path", pod("x10", launcher, func(p *corev1.Pod) {
 			vm(p)
 			p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "h", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/dev"}}})

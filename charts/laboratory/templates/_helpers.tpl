@@ -345,6 +345,7 @@ the operator puts in lab namespaces (VPN, gateway, netconfig), so the list can n
 {{- range list .Values.vpn.image.repository .Values.inetGateway.image.repository .Values.nodeAgent.image.repository -}}
 {{- $list = append $list (include "laboratory.imageHost" .) -}}
 {{- end -}}
+{{- if .Values.vm.enabled -}}{{- $list = append $list (include "laboratory.imageHost" .Values.vm.launcherImage.repository) -}}{{- end -}}
 {{- $list | uniq | sortAlpha | join "," -}}
 {{- end -}}
 {{- end }}

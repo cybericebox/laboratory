@@ -159,15 +159,18 @@ spec:
     # registry.allowedRegistries: the registry of an image is its first path part when that looks like a host (a dot, a port or localhost),
     # docker.io otherwise; the Docker Hub spellings are docker.io. The node's forwarder (localhost:5035) serves the cache and the
     # platform registry and always passes.
+    # The disk of a vm device is an image volume: its reference is judged like the image of a container.
+    - name: images
+      expression: "variables.containers.map(c, c.image) + (has(variables.podSpec.volumes) ? variables.podSpec.volumes.filter(v, has(v.image)).map(v, v.image.reference) : [])"
     - name: imageHosts
       expression: >-
-        variables.containers.map(c, c.image.contains('/') && (c.image.split('/')[0].contains('.') || c.image.split('/')[0].contains(':') || c.image.split('/')[0] == 'localhost')
-        ? c.image.split('/')[0].lowerAscii() : 'docker.io').map(h, h in ['index.docker.io', 'registry-1.docker.io', 'registry.hub.docker.com'] ? 'docker.io' : h)
+        variables.images.map(i, i.contains('/') && (i.split('/')[0].contains('.') || i.split('/')[0].contains(':') || i.split('/')[0] == 'localhost')
+        ? i.split('/')[0].lowerAscii() : 'docker.io').map(h, h in ['index.docker.io', 'registry-1.docker.io', 'registry.hub.docker.com'] ? 'docker.io' : h)
 {{- end }}
   validations:
 {{- if ne $registries "*" }}
     - expression: "variables.podUpdate || variables.imageHosts.all(h, h == 'localhost:5035' || h in [{{ range $i, $r := splitList "," $registries }}{{ if $i }}, {{ end }}{{ printf "'%s'" $r }}{{ end }}])"
-      message: "REGISTRY_NOT_ALLOWED: the operator may create only pods whose images come from the registries of registry.allowedRegistries"
+      message: "REGISTRY_NOT_ALLOWED: the operator may create only pods whose images (and image volumes) come from the registries of registry.allowedRegistries"
       reason: Forbidden
 {{- end }}
     - expression: "!(has(variables.podSpec.hostNetwork) && variables.podSpec.hostNetwork) && !(has(variables.podSpec.hostPID) && variables.podSpec.hostPID) && !(has(variables.podSpec.hostIPC) && variables.podSpec.hostIPC)"
