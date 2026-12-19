@@ -433,3 +433,26 @@ func TestVMRuntimeMinInterval(t *testing.T) {
 		t.Fatalf("no layer, no interval: %v %v", err, l.signals)
 	}
 }
+
+// A squash leaves the layers of the image it replaced to be deleted by the layer of the snapshot: whiteouts, and none for a file that is
+// part of the layer itself.
+func TestVMDiskLayerDeletesTheLayersASquashReplaced(t *testing.T) {
+	in := vmTar(map[string]string{
+		"var/lib/vmcap/out/snap-0005.qcow2":     "squashed",
+		"var/lib/vmcap/out/top":                 "snap-0005.qcow2\n",
+		"var/lib/vmcap/out/superseded":          "snap-0001.qcow2\nsnap-0002.qcow2\nsnap-0005.qcow2\nevil\n../x\n",
+		"var/lib/vmcap/out/snap-0006.qcow2.tmp": "partial",
+	})
+	rc := vmDiskLayer(io.NopCloser(bytes.NewReader(in)), snapshot.NewPolicy(time.Hour, nil, 1<<20, 10))
+	got := readTar(t, rc)
+	_ = rc.Close()
+	want := map[string]string{"disk/": "", "disk/snap-0005.qcow2": "squashed", "disk/top": "snap-0005.qcow2\n", "disk/.wh.snap-0001.qcow2": "", "disk/.wh.snap-0002.qcow2": ""}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for k, v := range want {
+		if g, ok := got[k]; !ok || g != v {
+			t.Errorf("%s = %q (%v), want %q", k, g, ok, v)
+		}
+	}
+}

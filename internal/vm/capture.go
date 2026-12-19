@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -34,14 +35,17 @@ const (
 	CaptureOutDir    = CaptureDir + "/out"
 	CaptureCtlDir    = CaptureDir + "/ctl"
 	CaptureDirtyFile = CaptureDir + "/dirty"
-	CaptureStateFile = CaptureCtlDir + "/state"
-	CaptureFinalFile = CaptureCtlDir + "/final"
+	// CaptureSupersededName is the file of out/ that lists the layer files of the image a squash replaced (one name per line): the layer of a
+	// snapshot deletes them (whiteouts), so the squashed state does not keep the layers it was made of.
+	CaptureSupersededName = "superseded"
+	CaptureStateFile      = CaptureCtlDir + "/state"
+	CaptureFinalFile      = CaptureCtlDir + "/final"
 	// CaptureTopName is the file of out/ that holds the name of the newest layer.
 	CaptureTopName = "top"
 	// FinalCaptureLimit bounds the capture after the guest has stopped.
 	FinalCaptureLimit = 60 * time.Second
 	// captureLimit bounds one live capture (the QMP commands and the copy of the frozen layer).
-	captureLimit  = 90 * time.Second
+	captureLimit  = 150 * time.Second // a live capture; a squash reads the whole chain, so it takes the same time at most
 	dirtyInterval = 2 * time.Second
 	qmpWait       = 60 * time.Second
 )
@@ -96,8 +100,15 @@ type Capturer struct {
 	unsaved   []string // frozen layers that are not in out/ yet (a capture failed after the freeze), oldest first
 	next      int
 	layers    int
-	disabled  string
-	varsSum   string
+	// genesisName and genesisFmt are the newest image of the chain that is not a layer of a saved state (its name relative to the disk
+	// directory); genesisDepth is the images of the chain from it down. restored are the layers of earlier saved states above it, newest
+	// first; saved are the layer files this run has put in out/; superseded are the names a squash replaced (every squash of this run).
+	genesisName, genesisFmt string
+	genesisDepth            int
+	restored, saved         []string
+	superseded              []string
+	disabled                string
+	varsSum                 string
 
 	writes, capturedWrites int64
 	dirtySeq               int64
@@ -116,6 +127,15 @@ func (c *Capturer) Init(chain []Image, fresh bool) {
 		if raw, err := os.ReadFile(c.Disk.TopFile); err == nil {
 			c.prevName, _ = TopName(string(raw))
 		}
+	}
+	for i, img := range chain {
+		rel := strings.TrimPrefix(img.Path, c.Disk.DiskDir+"/")
+		if snapName.MatchString(path.Base(rel)) {
+			c.restored = append(c.restored, rel)
+			continue
+		}
+		c.genesisName, c.genesisFmt, c.genesisDepth = rel, img.Format, len(chain)-i
+		break
 	}
 	if ents, err := os.ReadDir(c.Disk.DiskDir); err == nil {
 		for _, e := range ents {
@@ -236,14 +256,13 @@ func (c *Capturer) publish(s CaptureState) {
 // capture freezes the overlay (live) or takes it as it is (final), and saves the layers that are not saved yet, oldest first. Every failure
 // leaves the files of the last good state as they were: a layer is written under a temporary name, checked, and only then renamed, and top
 // is renamed last. A layer that was frozen but not saved stays in the list and is saved by the next capture, so the chain never skips one.
+// When the chain would pass the depth limit the saved layers are squashed into one (squash); only when that cannot be done the capture is
+// refused and the last saved state stays.
 func (c *Capturer) capture(ctx context.Context, final bool) CaptureState {
 	if c.disabled != "" {
 		return c.state(CaptureState{Code: CodeDisabled, Error: c.disabled})
 	}
-	if c.baseDepth+c.layers+len(c.unsaved)+1 > c.MaxDepth {
-		return c.state(CaptureState{Code: CodeDepth, Error: fmt.Sprintf(
-			"the saved state of the VM has reached the limit of %d disk layers: the last saved state is kept and nothing newer is saved until the device is reset", c.MaxDepth)})
-	}
+	liveNew := false
 	if final {
 		if info, err := os.Stat(c.topPath); err != nil || (info.Size() == c.topSize && c.writes == c.capturedWrites) {
 			if len(c.unsaved) == 0 {
@@ -257,14 +276,34 @@ func (c *Capturer) capture(ctx context.Context, final bool) CaptureState {
 			// nothing was written since the last capture: the state on file is current
 			return c.state(CaptureState{OK: true})
 		}
-		if c.writes != c.capturedWrites {
-			frozen := c.topPath
-			if err := c.freeze(ctx); err != nil {
-				c.logf("capture: %v", err)
-				return c.state(CaptureState{Code: CodeFailed, Error: err.Error()})
-			}
-			c.unsaved = append(c.unsaved, frozen)
+		liveNew = c.writes != c.capturedWrites
+	}
+	pending := len(c.unsaved)
+	if liveNew {
+		pending++
+	}
+	squash := false
+	if c.baseDepth+c.layers+pending > c.MaxDepth {
+		if !c.canSquash() {
+			return c.state(CaptureState{Code: CodeDepth, Error: fmt.Sprintf(
+				"the saved state of the VM has reached the limit of %d disk layers: the last saved state is kept and nothing newer is saved until the device is reset", c.MaxDepth)})
 		}
+		squash = true
+	}
+	if liveNew {
+		frozen := c.topPath
+		if err := c.freeze(ctx); err != nil {
+			c.logf("capture: %v", err)
+			return c.state(CaptureState{Code: CodeFailed, Error: err.Error()})
+		}
+		c.unsaved = append(c.unsaved, frozen)
+	}
+	if squash {
+		if err := c.squash(ctx); err != nil {
+			c.logf("capture: squash: %v", err)
+			return c.state(CaptureState{Code: CodeFailed, Error: "the disk layers could not be squashed: " + err.Error()})
+		}
+		return c.state(CaptureState{OK: true})
 	}
 	for len(c.unsaved) > 0 {
 		name := fmt.Sprintf("snap-%04d.qcow2", c.next)
@@ -274,10 +313,69 @@ func (c *Capturer) capture(ctx context.Context, final bool) CaptureState {
 		}
 		c.unsaved = c.unsaved[1:]
 		c.prevName, c.prevFmt = name, FormatQcow2
+		c.saved = append(c.saved, name)
 		c.next++
 		c.layers++
 	}
 	return c.state(CaptureState{OK: true})
+}
+
+// canSquash says a squash would leave room for the layer it makes and one more.
+func (c *Capturer) canSquash() bool {
+	return c.genesisName != "" && c.genesisDepth+2 <= c.MaxDepth
+}
+
+// squash replaces every saved layer of the state (those of earlier runs, in the image, and those of this run) with one layer that holds
+// everything they changed, backed by the newest image that is not such a layer. qemu-img reads the whole chain through the newest frozen
+// layer (the files of /overlay name their backing by absolute path, and QEMU has them open, so the share lock is not taken) and writes only
+// what differs from the base. The new layer is checked like any other, and top is renamed last; the layers it replaces are deleted from out/
+// after that, and the ones of the image are listed in "superseded" for the layer of the snapshot to delete.
+func (c *Capturer) squash(ctx context.Context) error {
+	if len(c.unsaved) == 0 {
+		return errors.New("nothing frozen to squash")
+	}
+	name := fmt.Sprintf("snap-%04d.qcow2", c.next)
+	tmp := path.Join(c.Dirs.Out, ".tmp-"+name)
+	defer func() { _ = os.Remove(tmp) }()
+	src := c.unsaved[len(c.unsaved)-1]
+	if _, err := c.Runner.Output(ctx, "qemu-img", "convert", "-U", "-f", FormatQcow2, "-O", FormatQcow2, "-B", c.genesisName, "-F", c.genesisFmt, src, tmp); err != nil {
+		return err
+	}
+	img, h, err := c.Disk.readImage(tmp)
+	if err != nil {
+		return fmt.Errorf("the squashed layer is not usable: %w", err)
+	}
+	if h.Format != FormatQcow2 || h.Backing != c.genesisName {
+		return fmt.Errorf("the squashed layer has format %q and backing %q, want qcow2 and %q", h.Format, h.Backing, c.genesisName)
+	}
+	if err := c.Disk.sanity(ctx, img); err != nil {
+		return fmt.Errorf("the squashed layer is not usable: %w", err)
+	}
+	if err := syncFile(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path.Join(c.Dirs.Out, name)); err != nil {
+		return err
+	}
+	if err := c.saveVars(ctx); err != nil {
+		return err
+	}
+	superseded := append(append([]string{}, c.superseded...), c.restored...)
+	if err := atomicWrite(path.Join(c.Dirs.Out, CaptureSupersededName), []byte(strings.Join(superseded, "\n")+"\n")); err != nil {
+		return err
+	}
+	if err := atomicWrite(path.Join(c.Dirs.Out, CaptureTopName), []byte(name+"\n")); err != nil {
+		return err
+	}
+	for _, old := range c.saved {
+		_ = os.Remove(path.Join(c.Dirs.Out, old))
+	}
+	c.superseded, c.restored, c.unsaved = superseded, nil, nil
+	c.saved = []string{name}
+	c.prevName, c.prevFmt = name, FormatQcow2
+	c.baseDepth, c.layers = c.genesisDepth, 1
+	c.next++
+	return nil
 }
 
 // freeze makes the current overlay a read-only backing layer and puts a new, empty overlay on top of it.

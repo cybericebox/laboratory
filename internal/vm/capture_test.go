@@ -18,7 +18,8 @@ import (
 // capRunner is the fake qemu-img of a capture: create makes an empty overlay with its backing name, rebase rewrites the backing name of a copy.
 type capRunner struct {
 	*fakeRunner
-	failRebase int // the number of rebase calls that fail
+	failRebase  int // the number of rebase calls that fail
+	failConvert bool
 }
 
 func (r *capRunner) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -29,6 +30,14 @@ func (r *capRunner) Output(ctx context.Context, name string, args ...string) ([]
 			r.calls = append(r.calls, append([]string{name}, args...))
 			r.mu.Unlock()
 			return nil, os.WriteFile(args[len(args)-2], qcow2(qcow2Opts{backing: args[slices.Index(args, "-b")+1]}), 0o644)
+		case "convert":
+			if r.failConvert {
+				return nil, errors.New("convert failed")
+			}
+			r.mu.Lock()
+			r.calls = append(r.calls, append([]string{name}, args...))
+			r.mu.Unlock()
+			return nil, os.WriteFile(args[len(args)-1], qcow2(qcow2Opts{backing: args[slices.Index(args, "-B")+1]}), 0o644)
 		case "rebase":
 			if r.failRebase > 0 {
 				r.failRebase--
@@ -445,5 +454,113 @@ func TestLauncherFinalCaptureAfterTheGuestStops(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(dirs.Ctl, "final"))
 	if err != nil || json.Unmarshal(b, &fin) != nil || !fin.OK {
 		t.Fatalf("final %q %v", b, err)
+	}
+}
+
+// At the depth limit the saved layers are squashed into one layer backed by the base, and the layers it replaces are gone from out/.
+func TestCaptureSquashesAtTheDepthLimit(t *testing.T) {
+	r := newCapRig(t, 5) // the image chain has 3 images: two captures fit
+	for i := 0; i < 2; i++ {
+		r.guestWrites(t)
+		if st := r.c.capture(context.Background(), false); !st.OK {
+			t.Fatalf("%d: %+v", i, st)
+		}
+	}
+	r.guestWrites(t)
+	st := r.c.capture(context.Background(), false)
+	if !st.OK || st.Layers != 1 || st.Depth != 4 {
+		t.Fatalf("squash: %+v", st)
+	}
+	var conv []string
+	for _, c := range r.run.calls {
+		if len(c) > 1 && c[1] == "convert" {
+			conv = c
+		}
+	}
+	if !slices.Contains(conv, "-U") || !slices.Contains(conv, "-B") || conv[slices.Index(conv, "-B")+1] != "top.qcow2" || conv[slices.Index(conv, "-f")+1] != "qcow2" {
+		t.Fatalf("convert: %v", conv)
+	}
+	if src := conv[len(conv)-2]; src != filepath.Join(r.dir, "overlay", "ovl2.qcow2") {
+		t.Fatalf("the squash reads the newest frozen layer, got %s", src)
+	}
+	if h := r.header(t, "snap-0003.qcow2"); h.Backing != "top.qcow2" {
+		t.Fatalf("the squashed layer is backed by the base: %+v", h)
+	}
+	if Exists(r.out("snap-0001.qcow2")) || Exists(r.out("snap-0002.qcow2")) {
+		t.Fatal("the layers it replaced are deleted")
+	}
+	if b, _ := os.ReadFile(r.out(CaptureTopName)); string(b) != "snap-0003.qcow2\n" {
+		t.Fatalf("top %q", b)
+	}
+	// the chain goes on from the squashed layer
+	r.guestWrites(t)
+	if st := r.c.capture(context.Background(), false); !st.OK || st.Layers != 2 || st.Depth != 5 {
+		t.Fatalf("%+v", st)
+	}
+	if h := r.header(t, "snap-0004.qcow2"); h.Backing != "snap-0003.qcow2" {
+		t.Fatalf("%+v", h)
+	}
+}
+
+// The layers of a restored state are replaced too: the image holds them, so the layer of the snapshot has to delete them.
+func TestCaptureSquashListsTheRestoredLayersItReplaces(t *testing.T) {
+	files := goodDisk()
+	files["snap-0001.qcow2"] = qcow2(qcow2Opts{backing: "top.qcow2"})
+	files["snap-0002.qcow2"] = qcow2(qcow2Opts{backing: "snap-0001.qcow2"})
+	d, fr, dir := diskRig(t, files, "snap-0002.qcow2")
+	run := &capRunner{fakeRunner: fr}
+	d.Runner = run
+	chain, err := d.Prepare(context.Background(), Config{DiskSizeGi: 1})
+	if err != nil || len(chain) != 5 {
+		t.Fatal(chain, err)
+	}
+	mon := &fakeMonitor{node: "overlay", writes: 3}
+	dirs := CaptureDirs{Out: filepath.Join(dir, "out"), Ctl: filepath.Join(dir, "ctl"), Dirty: filepath.Join(dir, "dirty"), OverlayDir: filepath.Join(dir, "overlay")}
+	_ = os.MkdirAll(dirs.Out, 0o755)
+	_ = os.MkdirAll(dirs.Ctl, 0o755)
+	c := &Capturer{Disk: d, Runner: run, Dial: mon.dial(t), Dirs: dirs, MaxDepth: 5, Log: func(string, ...any) {}}
+	c.Init(chain, true)
+	c.pollDirty(context.Background())
+	st := c.capture(context.Background(), false)
+	if !st.OK || st.Depth != 4 {
+		t.Fatalf("%+v", st)
+	}
+	b, _ := os.ReadFile(filepath.Join(dirs.Out, CaptureSupersededName))
+	if string(b) != "snap-0002.qcow2\nsnap-0001.qcow2\n" {
+		t.Fatalf("superseded %q", b)
+	}
+	if _, h, err := d.readImage(filepath.Join(dirs.Out, "snap-0003.qcow2")); err != nil || h.Backing != "top.qcow2" {
+		t.Fatalf("%+v %v", h, err)
+	}
+}
+
+// A failed squash keeps everything as it was; the frozen layer is kept for the next capture.
+func TestCaptureSquashFailureKeepsTheState(t *testing.T) {
+	r := newCapRig(t, 4) // 3 images: a squash would leave no room (3+2 > 4) -> refused, not attempted
+	r.guestWrites(t)
+	r.c.capture(context.Background(), false)
+	r.guestWrites(t)
+	if st := r.c.capture(context.Background(), false); st.OK || st.Code != CodeDepth {
+		t.Fatalf("no room to squash: %+v", st)
+	}
+	r2 := newCapRig(t, 5)
+	for i := 0; i < 2; i++ {
+		r2.guestWrites(t)
+		r2.c.capture(context.Background(), false)
+	}
+	r2.guestWrites(t)
+	r2.run.failConvert = true
+	st := r2.c.capture(context.Background(), false)
+	if st.OK || st.Code != CodeFailed || !strings.Contains(st.Error, "squash") {
+		t.Fatalf("%+v", st)
+	}
+	if b, _ := os.ReadFile(r2.out(CaptureTopName)); string(b) != "snap-0002.qcow2\n" || !Exists(r2.out("snap-0001.qcow2")) {
+		t.Fatal("the last good state stays")
+	}
+	r2.run.failConvert = false
+	r2.mon.write(1)
+	r2.c.pollDirty(context.Background())
+	if st := r2.c.capture(context.Background(), false); !st.OK || st.Layers != 1 || !Exists(r2.out("snap-0003.qcow2")) {
+		t.Fatalf("the frozen layer is squashed with the next one: %+v", st)
 	}
 }

@@ -336,8 +336,10 @@ vm:
   # overlay and saves each frozen qcow2 layer as a layer of the device's snapshot image; a restored device boots the saved chain. Crash-consistent
   # only (as after a power loss).
   statePersistence:
-    # The most disk images a saved chain may have (the image's own chain and one layer per capture). A capture past it is refused, the last saved
-    # state is kept and the device shows a warning until it is reset. Up to 128.
+    # The most disk images a saved chain may have (the image's own chain and one layer per capture). At the limit the saved layers are squashed
+    # into one (qemu-img convert against the base of the chain; the layers it replaces are deleted from the state); a chain whose base is already so
+    # long that a squash would leave no room is refused instead: the last saved state is kept and the device shows a warning until it is reset.
+    # The running guest keeps its own chain of frozen layers until the pod is restarted. Up to 128.
     maxDepth: 32
     # The write quota of a vm device and the largest file of its snapshot (a disk layer is one file; a layer over it is refused, not skipped), in place
     # of devices.statePersistence.writeQuota and maxFileSize for the devices of the vm profile; a tenant may still be given less. Empty maxFileBytes is
@@ -1624,6 +1626,10 @@ cert-manager:
 #                                     #   own registry credentials for its devices. With the image cache
 #                                     #   on they go through it (re-keyed for the cache path, the tenant
 #                                     #   in the username) and the registry gate proves every pull.
+#         push:                       # optional; PromoteSnapshot: where the tenant may write images
+#           secret: acme-push         #   a dockerconfigjson Secret in laboratory-push-secrets (create it there yourself)
+#           allow:                    #   registry/repository prefixes the push may go to; absent = no push
+#             - registry.acme.example/team/
 #         allow:                      # optional; absent = any image `images.tenantDeny` does not exclude
 #           - ghcr.io/acme/           # registry/repository prefixes; a reference equal to an entry
 #           - docker.io/library       #   or under it is allowed

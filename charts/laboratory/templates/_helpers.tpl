@@ -264,6 +264,8 @@ STATE_DEBOUNCE: {{ .Values.devices.statePersistence.debounce | quote }}
 STATE_EXCLUDE_PATHS: {{ join "," .Values.devices.statePersistence.excludePaths | quote }}
 STATE_WRITE_QUOTA: {{ .Values.devices.statePersistence.writeQuota | quote }}
 STATE_MAX_FILE_SIZE: {{ .Values.devices.statePersistence.maxFileSize | quote }}
+STATE_VM_WRITE_QUOTA: {{ .Values.vm.statePersistence.writeQuota | quote }}
+STATE_VM_MAX_FILE_SIZE: {{ default .Values.vm.statePersistence.writeQuota .Values.vm.statePersistence.maxFileBytes | quote }}
 STATE_MAX_ENTRIES: {{ .Values.devices.statePersistence.maxEntries | quote }}
 STATE_TENANT_QUOTA: {{ .Values.devices.statePersistence.tenantQuota | quote }}
 IMAGE_CACHE_ENABLED: {{ .Values.registry.cache.enabled | quote }}
@@ -294,8 +296,6 @@ EGRESS_MAX_CONN_SECONDS: {{ .Values.internetEgress.proxy.maxConnSeconds | quote 
 EGRESS_TUNNEL_SUFFIXES: {{ .Values.internetEgress.proxy.tunnelSuffixes | quote }}
 EGRESS_ICMP_PER_SECOND: {{ .Values.internetEgress.icmpPerSecond | quote }}
 VNI_RETIRE_FLUSH: {{ .Values.vni.retireFlush | quote }}
-STATE_VM_WRITE_QUOTA: {{ .Values.vm.statePersistence.writeQuota | quote }}
-STATE_VM_MAX_FILE_SIZE: {{ default .Values.vm.statePersistence.writeQuota .Values.vm.statePersistence.maxFileBytes | quote }}
 LAB_RECONCILE_WORKERS: {{ .Values.operator.workers.lab | quote }}
 GROUP_RECONCILE_WORKERS: {{ .Values.operator.workers.group | quote }}
 DEVICE_RECONCILE_WORKERS: {{ .Values.operator.workers.device | quote }}

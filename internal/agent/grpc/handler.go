@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"time"
 
@@ -116,7 +117,9 @@ type Handler struct {
 	allowedRegistries []string
 
 	// registryAddr is the registry gate (host:port) snapshot export reads from; registryTLS and registryToken are how the agent speaks to it.
-	registryAddr  string
+	registryAddr string
+	// pushTransport is how a promoted snapshot reaches the tenant's registry (nil: the default transport).
+	pushTransport http.RoundTripper
 	registryTLS   *tls.Config
 	registryToken *imagecache.TokenFile
 

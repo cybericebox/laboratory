@@ -59,7 +59,8 @@ type CapturePreparer interface {
 type VMRuntime struct {
 	Runtime
 	Signaler Signaler
-	// Wait is how long a request for a capture may take (90s when zero); Poll is how often the answer is looked at (100ms when zero).
+	// Wait is how long a request for a capture may take (170s when zero: a squash of the saved layers is the longest, and the live snapshot
+	// gives up at 3 minutes); Poll is how often the answer is looked at (100ms when zero).
 	Wait, Poll time.Duration
 	// MinInterval is the least time between two live captures of one VM that made a layer (zero: none). Every capture is one more disk layer of
 	// the chain, so a busy guest must not make one per debounce. A required capture and the exit snapshot are never held back.
@@ -104,7 +105,7 @@ func (r *VMRuntime) wait() time.Duration {
 	if r.Wait > 0 {
 		return r.Wait
 	}
-	return 90 * time.Second
+	return 170 * time.Second
 }
 
 func (r *VMRuntime) poll() time.Duration {
@@ -267,7 +268,13 @@ func readVMState(upper, rel string) (vm.CaptureState, bool) {
 	return st, true
 }
 
-var vmLayerFile = regexp.MustCompile(`^(snap-[0-9]{4,}\.qcow2|top|` + regexp.QuoteMeta(vm.VarsName) + `)$`)
+var (
+	vmLayerFile = regexp.MustCompile(`^(snap-[0-9]{4,}\.qcow2|top|` + regexp.QuoteMeta(vm.VarsName) + `|` + regexp.QuoteMeta(vm.CaptureSupersededName) + `)$`)
+	vmSnapFile  = regexp.MustCompile(`^snap-[0-9]{4,}\.qcow2$`)
+)
+
+// maxVMSupersededBytes bounds the list of layer files a squash replaced.
+const maxVMSupersededBytes = 64 << 10
 
 // maxVMTopBytes bounds the file that names the newest layer.
 const maxVMTopBytes = 256
@@ -298,6 +305,7 @@ func rewriteVMLayer(in io.Reader, out io.Writer, pol snapshot.Policy) error {
 	tw := tar.NewWriter(out)
 	prefix := strings.TrimPrefix(vm.CaptureOutDir, "/") + "/"
 	seen := map[string]bool{}
+	var superseded []string
 	top := ""
 	wroteDir := false
 	for {
@@ -311,6 +319,21 @@ func rewriteVMLayer(in io.Reader, out io.Writer, pol snapshot.Policy) error {
 		name := path.Clean(h.Name)
 		rest, ok := strings.CutPrefix(name, prefix)
 		if !ok || h.Typeflag != tar.TypeReg || !vmLayerFile.MatchString(rest) {
+			continue
+		}
+		if rest == vm.CaptureSupersededName {
+			if h.Size > maxVMSupersededBytes {
+				return fmt.Errorf("the list of replaced disk layers is %d bytes", h.Size)
+			}
+			b, err := io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			for _, line := range strings.Split(string(b), "\n") {
+				if line = strings.TrimSpace(line); vmSnapFile.MatchString(line) {
+					superseded = append(superseded, line)
+				}
+			}
 			continue
 		}
 		if rest == vm.CaptureTopName && h.Size > maxVMTopBytes {
@@ -346,6 +369,21 @@ func rewriteVMLayer(in io.Reader, out io.Writer, pol snapshot.Policy) error {
 	}
 	if top != "" && !seen[top] {
 		return fmt.Errorf("the newest disk layer %q is not among the saved layers", top)
+	}
+	// The layers a squash replaced and the image still holds are deleted by this layer, so the state is the squashed layer alone.
+	for _, name := range superseded {
+		if seen[name] {
+			continue
+		}
+		if !wroteDir {
+			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "disk/", Mode: 0o755}); err != nil {
+				return err
+			}
+			wroteDir = true
+		}
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "disk/.wh." + name, Mode: 0o644}); err != nil {
+			return err
+		}
 	}
 	return tw.Close()
 }
