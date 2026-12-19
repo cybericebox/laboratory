@@ -19,6 +19,7 @@ import (
 
 	"github.com/cybericebox/laboratory/internal/agent/config"
 	grpcserver "github.com/cybericebox/laboratory/internal/agent/grpc"
+	"github.com/cybericebox/laboratory/internal/agent/podexec"
 	"github.com/cybericebox/laboratory/internal/crdcheck"
 	"github.com/cybericebox/laboratory/internal/errorlog"
 	"github.com/cybericebox/laboratory/internal/grouppods"
@@ -94,6 +95,9 @@ func Run() {
 	h.SetReservationNotice(time.Duration(cfg.ReservationEndingNoticeSeconds) * time.Second)
 	h.SetRenewMinInterval(cfg.Server.RenewMinInterval)
 	h.SetClientCA(cfg.MTLS.ClientCAFile, cfg.MTLS.ClientCAKeyFile, cfg.MTLS.ClientCertTTL)
+	if cfg.ExecEnabled {
+		h.SetExec(podexec.New(restCfg, k8s))
+	}
 	h.SetRegistryAddr(cfg.RegistryAddr)
 	exportTLS, err := gateTLS(cfg)
 	if err != nil {
