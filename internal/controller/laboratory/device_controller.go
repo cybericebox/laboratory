@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"regexp"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -607,6 +608,61 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 	return labels, selectorLabels, annotations, podSpec
 }
 
+// errPlatformPinPending is why a device waits: the lab has not pinned the current platform images yet.
+var errPlatformPinPending = stderrors.New("pinning pending: the digests of the platform images are not recorded yet")
+
+// repinPlatformImages gives the device the digests of the platform images it injects (the netconfig image, the vm launcher) when its own
+// spec has none for them: after an upgrade the tags are new, the digests of the lab and the device were taken before it, and the registry
+// gate refuses a reference that is not pinned. The lab pins the current images (its status); the device copies them. A tag the lab could not
+// pin (named in its warning) is left to the tag, as at creation. Waiting: the lab has not recorded them yet.
+func (r *DeviceReconciler) repinPlatformImages(ctx context.Context, device *laboratoryv1alpha1.Device) error {
+	if device.Spec.ImageMirror == "" || device.Spec.Type != laboratoryv1alpha1.DeviceTypeContainer {
+		return nil
+	}
+	refs := []string{r.NetConfigImage}
+	if isVM(device) {
+		refs = append(refs, r.VMLauncherImage)
+	}
+	rw := imagecache.Rewriter{Prefix: device.Spec.ImageMirror, Registries: r.MirrorRegistries}.For(names.TenantOf(device.Labels))
+	var missing []string
+	for _, ref := range refs {
+		if _, ok := device.Spec.ImageDigests[ref]; ref != "" && !ok && rw.Rewrite(ref) != ref {
+			missing = append(missing, ref)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	var lab laboratoryv1alpha1.Lab
+	if err := r.reader().Get(ctx, client.ObjectKey{Name: device.Spec.LabRef, Namespace: device.Namespace}, &lab); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	add := map[string]string{}
+	waiting := false
+	for _, ref := range missing {
+		switch d, ok := lab.Status.ImageDigests[ref]; {
+		case ok:
+			add[ref] = d
+		case len(lab.Status.ImageDigests) > 0 && !strings.Contains(lab.Status.ImageWarning, ref):
+			waiting = true // the lab pins its images, and has not pinned this one yet (a lab that pins nothing leaves the tag)
+		}
+	}
+	if len(add) > 0 {
+		patch := client.MergeFrom(device.DeepCopy())
+		merged := make(map[string]string, len(device.Spec.ImageDigests)+len(add))
+		maps.Copy(merged, device.Spec.ImageDigests)
+		maps.Copy(merged, add)
+		device.Spec.ImageDigests = merged
+		if err := r.Patch(ctx, device, patch); err != nil {
+			return err
+		}
+	}
+	if waiting {
+		return reconcileutil.Waiting(errPlatformPinPending, pinningRecheck)
+	}
+	return nil
+}
+
 // refuseUncached refuses to start a device made for the image cache whose image the cache cannot serve (the list of served registries
 // changed since the lab was admitted): it is never pulled directly.
 func (r *DeviceReconciler) refuseUncached(device *laboratoryv1alpha1.Device) error {
@@ -644,6 +700,9 @@ func (r *DeviceReconciler) createDeployment(ctx context.Context, device *laborat
 		return err
 	}
 	if err := r.refuseUnbootstrappable(device); err != nil {
+		return err
+	}
+	if err := r.repinPlatformImages(ctx, device); err != nil {
 		return err
 	}
 	if err := r.refuseUncached(device); err != nil {

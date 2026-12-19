@@ -282,14 +282,16 @@ func (r *LabReconciler) pinImages(ctx context.Context, lab *laboratoryv1alpha1.L
 			refs = append(refs, ref)
 		}
 	}
-	vms := false
+	vms, containers := false, false
 	for _, d := range lab.Spec.Devices {
 		if d.Type == laboratoryv1alpha1.DeviceTypeContainer {
 			add(d.Image)
+			containers = true
 			vms = vms || d.Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM
 		}
 	}
-	if len(refs) > 0 {
+	if containers {
+		// The platform images are pinned on their own too: after an upgrade they are new tags, absent from a lab pinned before it.
 		add(r.NetConfigImage)
 	}
 	if vms {
