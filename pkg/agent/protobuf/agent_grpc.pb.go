@@ -57,6 +57,7 @@ const (
 	LabManager_RunChecks_FullMethodName              = "/labmanager.LabManager/RunChecks"
 	LabManager_ExportDeviceSnapshot_FullMethodName   = "/labmanager.LabManager/ExportDeviceSnapshot"
 	LabManager_GetLabGroupActivity_FullMethodName    = "/labmanager.LabManager/GetLabGroupActivity"
+	LabManager_ExecDevice_FullMethodName             = "/labmanager.LabManager/ExecDevice"
 )
 
 // LabManagerClient is the client API for LabManager service.
@@ -191,6 +192,19 @@ type LabManagerClient interface {
 	// itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
 	// NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
 	GetLabGroupActivity(ctx context.Context, in *GetLabGroupActivityRequest, opts ...grpc.CallOption) (*GetLabGroupActivityResponse, error)
+	// ExecDevice (contract 3.5) runs one command in one device and streams what it prints. The command is an argument vector, not a
+	// shell line: the first element is the program, run as it is (no shell, no variable expansion); to use a shell, name it
+	// (["/bin/sh", "-c", "..."], ["cmd.exe", "/c", "..."]). A container or microVM device runs it in its main container with the
+	// user of the container; a vm device runs it in the guest through the guest agent (guest-exec), as root or SYSTEM, and its output
+	// arrives when the command has ended (the guest agent does not stream), a container's while it runs. The messages are stdout and
+	// stderr chunks in the order they came, then exactly one exit message; a non-zero exit code is an answer, not an error. A command that
+	// is still running when the time limit ends is reported with timed_out: the call stops waiting, and the process may keep running in
+	// the device (neither the container exec nor the guest agent kills it).
+	// FailedPrecondition: the cluster runs without ExecDevice (agent exec disabled), the device has no running pod, the guest agent
+	// does not answer (a vm device whose image does not carry it, or a guest that has not booted), or the command could not be started.
+	// InvalidArgument: an empty command, a malformed variable, too much input, a time limit above the maximum. NotFound: no such device,
+	// or it belongs to another tenant.
+	ExecDevice(ctx context.Context, in *ExecDeviceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecDeviceChunk], error)
 }
 
 type labManagerClient struct {
@@ -599,6 +613,25 @@ func (c *labManagerClient) GetLabGroupActivity(ctx context.Context, in *GetLabGr
 	return out, nil
 }
 
+func (c *labManagerClient) ExecDevice(ctx context.Context, in *ExecDeviceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecDeviceChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &LabManager_ServiceDesc.Streams[2], LabManager_ExecDevice_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ExecDeviceRequest, ExecDeviceChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LabManager_ExecDeviceClient = grpc.ServerStreamingClient[ExecDeviceChunk]
+
 // LabManagerServer is the server API for LabManager service.
 // All implementations must embed UnimplementedLabManagerServer
 // for forward compatibility.
@@ -731,6 +764,19 @@ type LabManagerServer interface {
 	// itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
 	// NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
 	GetLabGroupActivity(context.Context, *GetLabGroupActivityRequest) (*GetLabGroupActivityResponse, error)
+	// ExecDevice (contract 3.5) runs one command in one device and streams what it prints. The command is an argument vector, not a
+	// shell line: the first element is the program, run as it is (no shell, no variable expansion); to use a shell, name it
+	// (["/bin/sh", "-c", "..."], ["cmd.exe", "/c", "..."]). A container or microVM device runs it in its main container with the
+	// user of the container; a vm device runs it in the guest through the guest agent (guest-exec), as root or SYSTEM, and its output
+	// arrives when the command has ended (the guest agent does not stream), a container's while it runs. The messages are stdout and
+	// stderr chunks in the order they came, then exactly one exit message; a non-zero exit code is an answer, not an error. A command that
+	// is still running when the time limit ends is reported with timed_out: the call stops waiting, and the process may keep running in
+	// the device (neither the container exec nor the guest agent kills it).
+	// FailedPrecondition: the cluster runs without ExecDevice (agent exec disabled), the device has no running pod, the guest agent
+	// does not answer (a vm device whose image does not carry it, or a guest that has not booted), or the command could not be started.
+	// InvalidArgument: an empty command, a malformed variable, too much input, a time limit above the maximum. NotFound: no such device,
+	// or it belongs to another tenant.
+	ExecDevice(*ExecDeviceRequest, grpc.ServerStreamingServer[ExecDeviceChunk]) error
 	mustEmbedUnimplementedLabManagerServer()
 }
 
@@ -854,6 +900,9 @@ func (UnimplementedLabManagerServer) ExportDeviceSnapshot(*DeviceSnapshotRequest
 }
 func (UnimplementedLabManagerServer) GetLabGroupActivity(context.Context, *GetLabGroupActivityRequest) (*GetLabGroupActivityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetLabGroupActivity not implemented")
+}
+func (UnimplementedLabManagerServer) ExecDevice(*ExecDeviceRequest, grpc.ServerStreamingServer[ExecDeviceChunk]) error {
+	return status.Error(codes.Unimplemented, "method ExecDevice not implemented")
 }
 func (UnimplementedLabManagerServer) mustEmbedUnimplementedLabManagerServer() {}
 func (UnimplementedLabManagerServer) testEmbeddedByValue()                    {}
@@ -1546,6 +1595,17 @@ func _LabManager_GetLabGroupActivity_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LabManager_ExecDevice_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ExecDeviceRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(LabManagerServer).ExecDevice(m, &grpc.GenericServerStream[ExecDeviceRequest, ExecDeviceChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type LabManager_ExecDeviceServer = grpc.ServerStreamingServer[ExecDeviceChunk]
+
 // LabManager_ServiceDesc is the grpc.ServiceDesc for LabManager service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1707,6 +1767,11 @@ var LabManager_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ExportDeviceSnapshot",
 			Handler:       _LabManager_ExportDeviceSnapshot_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ExecDevice",
+			Handler:       _LabManager_ExecDevice_Handler,
 			ServerStreams: true,
 		},
 	},

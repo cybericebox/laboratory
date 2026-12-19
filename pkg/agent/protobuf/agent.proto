@@ -170,6 +170,20 @@ service LabManager {
   // itself. FailedPrecondition "activity reports disabled": the cluster runs without them (FeaturesResponse.activity.enabled is false).
   // NotFound: no such group, or it belongs to another tenant. InvalidArgument: a cursor that this agent did not give.
   rpc GetLabGroupActivity(GetLabGroupActivityRequest) returns (GetLabGroupActivityResponse) {}
+
+  // ExecDevice (contract 3.5) runs one command in one device and streams what it prints. The command is an argument vector, not a
+  // shell line: the first element is the program, run as it is (no shell, no variable expansion); to use a shell, name it
+  // (["/bin/sh", "-c", "..."], ["cmd.exe", "/c", "..."]). A container or microVM device runs it in its main container with the
+  // user of the container; a vm device runs it in the guest through the guest agent (guest-exec), as root or SYSTEM, and its output
+  // arrives when the command has ended (the guest agent does not stream), a container's while it runs. The messages are stdout and
+  // stderr chunks in the order they came, then exactly one exit message; a non-zero exit code is an answer, not an error. A command that
+  // is still running when the time limit ends is reported with timed_out: the call stops waiting, and the process may keep running in
+  // the device (neither the container exec nor the guest agent kills it).
+  // FailedPrecondition: the cluster runs without ExecDevice (agent exec disabled), the device has no running pod, the guest agent
+  // does not answer (a vm device whose image does not carry it, or a guest that has not booted), or the command could not be started.
+  // InvalidArgument: an empty command, a malformed variable, too much input, a time limit above the maximum. NotFound: no such device,
+  // or it belongs to another tenant.
+  rpc ExecDevice(ExecDeviceRequest) returns (stream ExecDeviceChunk) {}
 }
 
 message Empty {}
@@ -1938,4 +1952,40 @@ message DeviceTouch {
   // Counted only with vpn.firewall nft; zero (not reported per device) with iptables. Contract 3.4.
   int64 connections_out = 8;
   int64 connections_in = 9;
+}
+
+// ExecDeviceRequest is one command in one device (ExecDevice, contract 3.5).
+message ExecDeviceRequest {
+  // The device: lab_group, lab and name (the device name).
+  ItemRef ref = 1;
+  // The program and its arguments; at least the program. At most 256 elements and 128 KiB in all.
+  repeated string command = 2;
+  // Extra variables of the command, "NAME=value", added to the environment the device gives it. A container device runs the command
+  // through env(1) when there are any, so its image must have one; a vm device passes them to the guest agent.
+  repeated string env = 3;
+  // What the command reads from its standard input, at most 1 MiB; empty: nothing (the input is closed at once).
+  bytes stdin = 4;
+  // How long the call waits for the command, in seconds; 0 is 60, the most is 900.
+  int32 timeout_seconds = 5;
+}
+
+// ExecDeviceChunk is one message of the ExecDevice stream: output while the command runs, then one exit.
+message ExecDeviceChunk {
+  oneof content {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    ExecDeviceExit exit = 3;
+  }
+}
+
+// ExecDeviceExit ends an ExecDevice stream.
+message ExecDeviceExit {
+  // The exit code of the command; -1 when it did not exit normally (a signal, or the time limit).
+  int32 exit_code = 1;
+  // The signal that ended the command, when it was one (a vm device on Linux reports it; a container reports it as exit code 128+signal).
+  int32 signal = 2;
+  // The time limit ended before the command did.
+  bool timed_out = 3;
+  // Output beyond 16 MiB in all (stdout and stderr together) was dropped.
+  bool output_truncated = 4;
 }
