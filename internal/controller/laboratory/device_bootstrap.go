@@ -92,12 +92,13 @@ func (e *errBootstrapRefused) Error() string { return "bootstrap refused: " + e.
 // no known service command (nothing to run afterwards), or no launcher image (the node image that carries the program).
 func (r *DeviceReconciler) refuseUnbootstrappable(device *laboratoryv1alpha1.Device) error {
 	if isVM(device) {
-		// Defence in depth (the API requires the settings and the agent refuses the rest): a VM has no service command and no bootstrap yet.
+		// Defence in depth (the API requires the settings and the agent refuses the rest): a VM has no service command, and only a linux one a bootstrap.
 		switch {
 		case device.Spec.VM == nil:
 			return &errBootstrapRefused{reason: "the vm device has no vm settings (os)"}
-		case bootstrapEnabled(device):
-			return &errBootstrapRefused{reason: "a vm device has no bootstrap: the guest is not a container the launcher can start a script in"}
+		case bootstrapEnabled(device) && device.Spec.VM.OS != laboratoryv1alpha1.VMOSLinux:
+			// The list reaches a linux guest through cloud-init; a Windows guest does not run it.
+			return &errBootstrapRefused{reason: "only a linux vm device can have a bootstrap: it is delivered through cloud-init"}
 		case device.Spec.HasPorts() && r.NetConfigImage == "":
 			return &errBootstrapRefused{reason: "the vm device has a console port, and this laboratory has no node image to start the port keeper from"}
 		}

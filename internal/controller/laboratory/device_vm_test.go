@@ -341,3 +341,88 @@ func TestVMStateQuotaDefaults(t *testing.T) {
 		t.Errorf("no vm values: %+v", s)
 	}
 }
+
+func TestVMGuestConfigReachesTheLauncher(t *testing.T) {
+	r := vmReconciler()
+	d := vmDevice()
+	d.UID = "6f1c0b52-ae1d-4c8e-9a1c-0123456789ab"
+	d.Spec.Interfaces = []laboratoryv1alpha1.InterfaceSpec{
+		{Name: "eth0", Addr: &laboratoryv1alpha1.AddrSpec{Type: laboratoryv1alpha1.AddrTypeStatic, IP: "10.0.0.5/24", Gateway: "10.0.0.1",
+			Routes: []laboratoryv1alpha1.Route{{Dst: "10.9.0.0/24", Via: "10.0.0.2"}}}},
+		{Name: "eth1", Addr: &laboratoryv1alpha1.AddrSpec{Type: laboratoryv1alpha1.AddrTypeDHCPPreset}},
+		{Name: "eth2"},
+	}
+	_, _, _, spec := r.workloadTemplate(d)
+	c := spec.Containers[0]
+	env := envOf(c)
+	if env["VM_HOSTNAME"] != d.Spec.Name || env["VM_INSTANCE_ID"] != string(d.UID) {
+		t.Errorf("host name and instance id: %q %q", env["VM_HOSTNAME"], env["VM_INSTANCE_ID"])
+	}
+	want := `[{"name":"eth0","mode":"static","ip":"10.0.0.5/24","gateway":"10.0.0.1","routes":[{"dst":"10.9.0.0/24","via":"10.0.0.2"}]},{"name":"eth1","mode":"dhcp-preset"}]`
+	if env["VM_NETCONFIG"] != want {
+		t.Errorf("VM_NETCONFIG = %s", env["VM_NETCONFIG"])
+	}
+	// still no netconfig init container: the guest owns its addresses
+	if len(spec.InitContainers) != 0 {
+		t.Errorf("init containers: %d", len(spec.InitContainers))
+	}
+	// the variables of the device: an optional Secret mounted into the launcher only
+	var envVol *corev1.Volume
+	for i := range spec.Volumes {
+		if spec.Volumes[i].Name == vmSeedEnvVolume {
+			envVol = &spec.Volumes[i]
+		}
+		if spec.Volumes[i].Name == vmSeedBootstrapVolume {
+			t.Error("a bootstrap volume for a device without a bootstrap")
+		}
+	}
+	if envVol == nil || envVol.Secret.SecretName != d.Name+"-env" || envVol.Secret.Optional == nil || !*envVol.Secret.Optional {
+		t.Fatalf("env volume: %+v", envVol)
+	}
+	mounted := map[string]string{}
+	for _, m := range c.VolumeMounts {
+		mounted[m.Name] = m.MountPath
+	}
+	if mounted[vmSeedEnvVolume] != "/run/vm-seed/env" {
+		t.Errorf("mounts %v", mounted)
+	}
+	// nothing of the device's variables is in the pod spec itself
+	if c.EnvFrom != nil {
+		t.Errorf("envFrom: %v", c.EnvFrom)
+	}
+}
+
+func TestVMBootstrapSecretIsMountedAndRequired(t *testing.T) {
+	r := vmReconciler()
+	d := vmDevice()
+	d.Spec.VM.OS = laboratoryv1alpha1.VMOSLinux
+	d.Spec.Bootstrap = &laboratoryv1alpha1.DeviceBootstrapSpec{Enabled: true}
+	if err := r.refuseUnbootstrappable(d); err != nil {
+		t.Fatalf("a linux vm may have a bootstrap: %v", err)
+	}
+	_, _, _, spec := r.workloadTemplate(d)
+	var vol *corev1.Volume
+	for i := range spec.Volumes {
+		if spec.Volumes[i].Name == vmSeedBootstrapVolume {
+			vol = &spec.Volumes[i]
+		}
+	}
+	if vol == nil || vol.Secret.SecretName != d.Name+"-bootstrap" || vol.Secret.Optional != nil || len(vol.Secret.Items) != 1 {
+		t.Fatalf("bootstrap volume: %+v", vol)
+	}
+	found := false
+	for _, m := range spec.Containers[0].VolumeMounts {
+		found = found || (m.Name == vmSeedBootstrapVolume && m.MountPath == "/run/vm-seed/bootstrap" && m.ReadOnly)
+	}
+	if !found {
+		t.Error("the bootstrap list is not mounted")
+	}
+	// a bootstrap still waits for its Secret: the launcher is the only container, no init container stages it
+	if len(spec.InitContainers) != 0 {
+		t.Errorf("init containers: %d", len(spec.InitContainers))
+	}
+	d.Spec.VM.OS = laboratoryv1alpha1.VMOSWindows
+	if err := r.refuseUnbootstrappable(d); err == nil || !strings.Contains(err.Error(), "linux") {
+		t.Fatalf("a windows vm with a bootstrap: %v", err)
+	}
+}

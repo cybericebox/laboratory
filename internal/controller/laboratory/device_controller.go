@@ -734,30 +734,9 @@ func canonicalIP(s string) (string, bool) {
 	return ip.String(), true
 }
 
-// netconfigIface is one entry passed to the netconfig binary via the NETCONFIG
-// env var (JSON). No user value is ever interpolated into a shell.
-type netconfigIface struct {
-	Name    string           `json:"name"`
-	Mode    string           `json:"mode"` // "static" | "dhcp-preset"
-	IP      string           `json:"ip,omitempty"`
-	Gateway string           `json:"gateway,omitempty"`
-	Routes  []netconfigRoute `json:"routes,omitempty"`
-}
-
-type netconfigRoute struct {
-	Dst string `json:"dst"`
-	Via string `json:"via"`
-}
-
-// netConfigInitContainer builds the init-container that addresses interfaces the
-// device image does not handle itself: static (apply the fixed IP/routes) and
-// dhcp-preset (lease a dynamic address for images with no DHCP client). Values
-// are canonicalised and passed as JSON, so nothing user-controlled reaches a
-// shell. Returns nil when there is no such interface or no NetConfigImage.
-func (r *DeviceReconciler) netConfigInitContainer(device *laboratoryv1alpha1.Device) *corev1.Container {
-	if r.NetConfigImage == "" {
-		return nil
-	}
+// netconfigIfaces is the address configuration of the interfaces of a device: the static and the dhcp-preset ones, canonicalised. An interface without
+// an address, or with a value that is not canonical, has no entry.
+func netconfigIfaces(device *laboratoryv1alpha1.Device) []netconfigIface {
 	var ifaces []netconfigIface
 	for _, iface := range device.Spec.Interfaces {
 		name, ok := validIfaceName(iface.Name)
@@ -789,6 +768,34 @@ func (r *DeviceReconciler) netConfigInitContainer(device *laboratoryv1alpha1.Dev
 			ifaces = append(ifaces, netconfigIface{Name: name, Mode: "dhcp-preset"})
 		}
 	}
+	return ifaces
+}
+
+// netconfigIface is one entry passed to the netconfig binary via the NETCONFIG
+// env var (JSON). No user value is ever interpolated into a shell.
+type netconfigIface struct {
+	Name    string           `json:"name"`
+	Mode    string           `json:"mode"` // "static" | "dhcp-preset"
+	IP      string           `json:"ip,omitempty"`
+	Gateway string           `json:"gateway,omitempty"`
+	Routes  []netconfigRoute `json:"routes,omitempty"`
+}
+
+type netconfigRoute struct {
+	Dst string `json:"dst"`
+	Via string `json:"via"`
+}
+
+// netConfigInitContainer builds the init-container that addresses interfaces the
+// device image does not handle itself: static (apply the fixed IP/routes) and
+// dhcp-preset (lease a dynamic address for images with no DHCP client). Values
+// are canonicalised and passed as JSON, so nothing user-controlled reaches a
+// shell. Returns nil when there is no such interface or no NetConfigImage.
+func (r *DeviceReconciler) netConfigInitContainer(device *laboratoryv1alpha1.Device) *corev1.Container {
+	if r.NetConfigImage == "" {
+		return nil
+	}
+	ifaces := netconfigIfaces(device)
 	if len(ifaces) == 0 {
 		return nil
 	}

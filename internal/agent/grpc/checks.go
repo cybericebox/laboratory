@@ -132,10 +132,18 @@ func validateBootstrapLists(lists bootstrapLists, spec *laboratoryv1alpha1.LabSp
 			continue
 		}
 		for i := range spec.Devices {
-			if spec.Devices[i].Name == dev {
-				if err := requireServiceUser(&spec.Devices[i], true); err != nil {
-					return err
+			if spec.Devices[i].Name != dev {
+				continue
+			}
+			if spec.Devices[i].Profile.Effective() == laboratoryv1alpha1.DeviceProfileVM {
+				// A vm has no service of its own: the list reaches a linux guest through cloud-init (internal/vm/guestcfg.go), and not a Windows one.
+				if vm := spec.Devices[i].VM; vm == nil || vm.OS != laboratoryv1alpha1.VMOSLinux {
+					return fmt.Errorf("device %q: only a linux vm device can have a bootstrap: it is delivered through cloud-init", dev)
 				}
+				continue
+			}
+			if err := requireServiceUser(&spec.Devices[i], true); err != nil {
+				return err
 			}
 		}
 		labchecks.NormalizeBootstrap(b)
