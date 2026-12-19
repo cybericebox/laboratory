@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 )
 
 func registry(t *testing.T, status int) string {
@@ -190,6 +191,12 @@ func pushRelay(t *testing.T, status int) (string, *[]string) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	path := filepath.Join(dir, "push.sock")
+	return path, pushRelayAt(t, path, status)
+}
+
+// pushRelayAt serves the push socket at path.
+func pushRelayAt(t *testing.T, path string, status int) *[]string {
+	t.Helper()
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +211,7 @@ func pushRelay(t *testing.T, status int) (string, *[]string) {
 	})}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return path, &asked
+	return &asked
 }
 
 // node-state holds no registry credential and no path to the registry: its check asks the node-agent's push relay and nothing else. This is
@@ -245,6 +252,11 @@ func TestNodeStatePreflightSaysWhatIsWrongWithTheRelay(t *testing.T) {
 			t.Errorf("%s: %q", name, r.StatePersistence)
 		}
 	}
+	// no socket named at all: said so, and the registry's own credentials are not asked for instead
+	r := Preflight(context.Background(), nodeStateInput(t, ""))
+	if code, bad := CodeOf(r.StatePersistence); !bad || code != CodeSnapshotRegistry || !strings.Contains(r.StatePersistence, "STATE_PUSH_SOCKET") {
+		t.Errorf("no socket named: %q", r.StatePersistence)
+	}
 	// the rest of what node-state uses is still checked first
 	in := nodeStateInput(t, down)
 	in.ContainerdRoot = "/nope"
@@ -256,7 +268,63 @@ func TestNodeStatePreflightSaysWhatIsWrongWithTheRelay(t *testing.T) {
 // The mistake that switched persistence off on every node: the node-state input must never ask for a certificate authority or a token.
 func TestForNodeStateDropsWhatNodeStateDoesNotHave(t *testing.T) {
 	in := PreflightInput{Persistence: true, Observation: true, RegistryAddr: "gate:443", RegistryCAFile: "/ca", RegistryTokenFile: "/token", RegistryInsecureDev: true}.ForNodeState("/run/push.sock")
-	if in.Observation || in.RegistryAddr != "" || in.RegistryCAFile != "" || in.RegistryTokenFile != "" || in.RegistryInsecureDev || in.PushSocket != "/run/push.sock" || !in.Persistence {
+	if in.Observation || !in.ViaRelay || in.RegistryAddr != "" || in.RegistryCAFile != "" || in.RegistryTokenFile != "" || in.RegistryInsecureDev || in.PushSocket != "/run/push.sock" || !in.Persistence {
 		t.Fatalf("%+v", in)
+	}
+}
+
+// The two DaemonSets of a node start in no order: node-state may be up long before the node-agent serves its push socket. The check is
+// repeated, the engine comes up when the relay appears, and what is going on is logged (a silent retry looks like a hung one).
+func TestNodeStateStartsTheEngineWhenTheRelayAppearsLater(t *testing.T) {
+	in := nodeStateInput(t, "")
+	dir, err := os.MkdirTemp("", "late")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	in.PushSocket = filepath.Join(dir, "push.sock")
+	first := Preflight(context.Background(), in).StatePersistence
+	if _, bad := IsUnavailable(first); !bad {
+		t.Fatalf("no relay yet: %q", first)
+	}
+	var mu sync.Mutex
+	var lines []string
+	log := funcr.New(func(prefix, args string) { mu.Lock(); lines = append(lines, args); mu.Unlock() }, funcr.Options{})
+	enabled := make(chan struct{}, 1)
+	var annotated []string
+	r := &PreflightRetry{
+		Log: log, Input: in, First: first, Interval: 5 * time.Millisecond,
+		Enable: func() error { enabled <- struct{}{}; return nil },
+		Annotate: func(_ context.Context, v string) error {
+			mu.Lock()
+			annotated = append(annotated, v)
+			mu.Unlock()
+			return nil
+		},
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.Start(context.Background()) }()
+	time.Sleep(40 * time.Millisecond) // several failed rounds
+	select {
+	case <-enabled:
+		t.Fatal("the engine started without a relay")
+	default:
+	}
+	pushRelayAt(t, in.PushSocket, http.StatusNotFound)
+	select {
+	case <-enabled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the engine did not start when the relay appeared")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(annotated) == 0 || annotated[len(annotated)-1] != PreflightReady {
+		t.Fatalf("the node annotation ends ready: %v", annotated)
+	}
+	if len(lines) == 0 || !strings.Contains(lines[0], "repeated until it passes") {
+		t.Fatalf("the retry says what it does: %v", lines)
 	}
 }

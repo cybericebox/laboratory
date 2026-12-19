@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/cybericebox/laboratory/internal/nodeagent"
 )
 
@@ -78,5 +80,36 @@ func TestNodeStateCheckPassesWithTheEnvironmentOfTheChart(t *testing.T) {
 	}.ForNodeState(env["STATE_PUSH_SOCKET"])
 	if r := nodeagent.Preflight(context.Background(), in); r.StatePersistence != nodeagent.PreflightReady {
 		t.Fatalf("the check of node-state on a good node, with the chart's environment: %q", r.StatePersistence)
+	}
+}
+
+// node-state pushes through the socket the node-agent's relay serves. The relay makes it when STATE_PUSH_SOCKET is named (the node-agent has no
+// flag of persistence), so the chart names it for the node-agent with persistence on, the same path as node-state's. Before, the directory
+// stayed empty and the check of node-state never passed.
+func TestNodeAgentServesThePushSocketOfNodeState(t *testing.T) {
+	agentEnv := func(extra ...string) map[string]corev1.EnvVar {
+		for _, c := range nodeAgent(t, extra...).Spec.Template.Spec.Containers {
+			if c.Name == "node-agent" {
+				return envOf(c)
+			}
+		}
+		t.Fatal("no node-agent container")
+		return nil
+	}
+	on := agentEnv("--set", "devices.statePersistence.enabled=true")
+	var nsSocket string
+	for _, c := range nodeState(t, "--set", "devices.statePersistence.enabled=true").Spec.Template.Spec.Containers {
+		if c.Name == "node-state" {
+			nsSocket = envOf(c)["STATE_PUSH_SOCKET"].Value
+		}
+	}
+	if nsSocket == "" || on["STATE_PUSH_SOCKET"].Value != nsSocket {
+		t.Fatalf("node-state pushes to %q, the node-agent serves %q", nsSocket, on["STATE_PUSH_SOCKET"].Value)
+	}
+	if _, set := on["STATE_PERSISTENCE_ENABLED"]; set {
+		t.Fatal("the node-agent carries no flag of persistence")
+	}
+	if _, set := agentEnv()["STATE_PUSH_SOCKET"]; set {
+		t.Fatal("with persistence off the node-agent serves no push socket")
 	}
 }

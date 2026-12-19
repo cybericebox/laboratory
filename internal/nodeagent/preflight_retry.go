@@ -42,6 +42,7 @@ func (r *PreflightRetry) Start(ctx context.Context) error {
 	in := r.Input
 	in.Persistence, in.Observation = true, false
 	last := r.First
+	r.Log.Info("state persistence is not available on this node yet: the check is repeated until it passes", "every", interval.String(), "result", last)
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -66,6 +67,7 @@ func (r *PreflightRetry) Start(ctx context.Context) error {
 			return nil
 		}
 		if now != last {
+			r.Log.Info("state persistence is still not available on this node", "result", now)
 			last = now
 			if err := r.Annotate(ctx, now); err != nil {
 				r.Log.Error(err, "cannot update the node annotation of state persistence")

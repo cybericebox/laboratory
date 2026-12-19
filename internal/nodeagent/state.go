@@ -16,6 +16,23 @@ import (
 	"github.com/cybericebox/laboratory/internal/snapshot"
 )
 
+// registryForwardOptions are the options of the relay: the node's token and TLS towards the gate, and the push socket of node-state (which
+// holds no registry credential and pushes the snapshots through it) when one is named. The chart names it with state persistence on; without
+// it in the node-agent's environment there is no socket and node-state's check never passes.
+func registryForwardOptions(cfg *Config) []devicestate.ForwardOption {
+	opts := []devicestate.ForwardOption{devicestate.WithNodeToken(cfg.RegistryTokenFile)}
+	if cfg.RegistryInsecureDev {
+		opts = []devicestate.ForwardOption{devicestate.WithPlainDevelopment()}
+	}
+	if cfg.StatePushSocket != "" {
+		opts = append(opts, devicestate.WithPushSocket(cfg.StatePushSocket, cfg.StatePushSocketUID))
+	}
+	if cfg.StateRegistryCAFile != "" {
+		opts = append(opts, devicestate.WithTLS(cfg.StateRegistryCAFile))
+	}
+	return opts
+}
+
 // SetupRegistryForwarder adds the platform registry's node side to the manager: the localhost registry forwarder (snapshots and the
 // image cache are both pulled through it, and the node-state DaemonSet pushes the snapshots through it: it has no network path to the
 // registry of its own). The snapshot engine itself is the node-state DaemonSet's (SetupStateEngine). It does nothing when no registry is
@@ -27,16 +44,7 @@ func SetupRegistryForwarder(mgr ctrl.Manager, cfg *Config) error {
 	log := ctrl.Log.WithName("registry-forwarder")
 	return mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		log.Info("registry forwarder", "listen", "127.0.0.1", "port", cfg.StateForwardPort, "target", cfg.StateRegistryAddr)
-		opts := []devicestate.ForwardOption{devicestate.WithNodeToken(cfg.RegistryTokenFile)}
-		if cfg.RegistryInsecureDev {
-			opts = []devicestate.ForwardOption{devicestate.WithPlainDevelopment()}
-		}
-		if cfg.StatePersistence {
-			opts = append(opts, devicestate.WithPushSocket(cfg.StatePushSocket, cfg.StatePushSocketUID))
-		}
-		if cfg.StateRegistryCAFile != "" {
-			opts = append(opts, devicestate.WithTLS(cfg.StateRegistryCAFile))
-		}
+		opts := registryForwardOptions(cfg)
 		return devicestate.Forward(ctx, fmt.Sprintf("127.0.0.1:%d", cfg.StateForwardPort), cfg.StateRegistryAddr, log, opts...)
 	}))
 }
