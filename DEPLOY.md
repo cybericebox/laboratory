@@ -638,6 +638,16 @@ pod's loopback and bridged by the port keeper. `vm.allowTCG` lets a guest run wi
 
 **What a guest is told at boot.** The launcher attaches a cloud-init NoCloud seed (a read-only disk labelled `cidata`, built per launch in the memory volume) to every guest. It carries the host name (the device name), the addresses of the interfaces that have one (static or `dhcp-preset`; the guest's interfaces are named as the lab interfaces), and, for a **linux** guest, the variables of the device (`/etc/cybericebox/device.env`) and its bootstrap list (files, and the script run once under its time limit). The instance id is the UID of the Device, so a guest restored from its saved state does not run its first boot again. A **Windows** guest gets its host name from the seed (cloudbase-init) and its addresses from the guest agent command `cib-set-network`, which the launcher sends once the agent answers (up to 30 minutes after the start); a Windows device takes no variables and no bootstrap, and the agent refuses a list for it. A bootstrap of a vm has one attempt and reports no phase: the Device stays without `status.bootstrap`. Recipes for the Ubuntu and Windows Server disk images are in `hack/vm-images` (`mise run vm-image:ubuntu`, `vm-image:windows`).
 
+**Mutable labs (contract 3.5).** A lab that runs can be edited through the agent: `AddDevices` (devices, connections and console cables of a spec fragment, with
+their variables and bootstrap lists), `RemoveDevices` (the device with its connections and cables; the variables of the device are removed), `ReplaceDevices`
+(the same name from a new template: the old device is deleted and a fresh one is made from the base image, its snapshots are not kept), `StopDevices` and
+`StartDevices` (the pod goes, a device with state persistence takes its exit snapshot first and starts from it again; the lab is ready without a stopped device
+and it holds no room in the reservation). The agent checks an edit as `CreateLabs` checks a lab (limits, images, profiles, console rules, the graph of the lab, the
+room left in the lab's reservation: `RESERVATION_FULL`) and only then writes `Lab.spec`; the operator does the work: it creates what is new, deletes what is gone,
+and makes a device again when its template changed (it records the hash of the template on the Device). Images of added devices are pinned like the first ones, and
+the digests a lab already has stay. A stopped, retired or deleted lab is not edited. A device cannot be removed while a check of the lab is about it. Registry
+credentials of a lab are not changed by an edit: a new private image must be pullable with the credentials of the lab or of its tenant.
+
 **Maintenance of a node.** The `lab-group` budget blocks every voluntary eviction in a group namespace, the VPN and gateway pods included, so
 `kubectl drain`, an autopilot upgrade or the autoscaler's scale-down wait on a node that still has lab pods. That is intended: a running lab is
 never cut for maintenance (a cluster autoscaler too: lab pods also carry `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`,

@@ -77,6 +77,9 @@ type DeviceSpecApplyConfiguration struct {
 	Service *DeviceServiceApplyConfiguration `json:"service,omitempty"`
 	// Bootstrap says the device has a bootstrap list in the Secret <device>-bootstrap (see DeviceTemplate).
 	Bootstrap *DeviceBootstrapSpecApplyConfiguration `json:"bootstrap,omitempty"`
+	// Stopped is the Stopped of the device template, kept up to date by the Lab: the device has no pod, and one with state persistence has
+	// taken its exit snapshot.
+	Stopped *bool `json:"stopped,omitempty"`
 }
 
 // DeviceSpecApplyConfiguration constructs a declarative configuration of the DeviceSpec type for use with
@@ -260,5 +263,13 @@ func (b *DeviceSpecApplyConfiguration) WithService(value *DeviceServiceApplyConf
 // If called multiple times, the Bootstrap field is set to the value of the last call.
 func (b *DeviceSpecApplyConfiguration) WithBootstrap(value *DeviceBootstrapSpecApplyConfiguration) *DeviceSpecApplyConfiguration {
 	b.Bootstrap = value
+	return b
+}
+
+// WithStopped sets the Stopped field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Stopped field is set to the value of the last call.
+func (b *DeviceSpecApplyConfiguration) WithStopped(value bool) *DeviceSpecApplyConfiguration {
+	b.Stopped = &value
 	return b
 }

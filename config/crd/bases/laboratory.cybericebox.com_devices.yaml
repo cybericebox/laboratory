@@ -576,6 +576,11 @@ spec:
                     format: int64
                     type: integer
                 type: object
+              stopped:
+                description: |-
+                  Stopped is the Stopped of the device template, kept up to date by the Lab: the device has no pod, and one with state persistence has
+                  taken its exit snapshot.
+                type: boolean
               type:
                 description: DeviceType distinguishes network device kinds.
                 enum:

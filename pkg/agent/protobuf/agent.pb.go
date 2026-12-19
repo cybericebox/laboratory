@@ -5883,7 +5883,9 @@ type LabDeviceStatus struct {
 	// Scheduler state of the device pod; absent when the scheduler does not track it.
 	Scheduling *PodScheduling `protobuf:"bytes,31,opt,name=scheduling,proto3" json:"scheduling,omitempty"`
 	// The bootstrap of the device (contract 1.5); absent for a device without one.
-	Bootstrap     *BootstrapStatus `protobuf:"bytes,32,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`
+	Bootstrap *BootstrapStatus `protobuf:"bytes,32,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`
+	// The device was switched off by StopDevices and keeps no pod (ready is false then; the lab does not wait for it).
+	Stopped       bool `protobuf:"varint,40,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6049,6 +6051,13 @@ func (x *LabDeviceStatus) GetBootstrap() *BootstrapStatus {
 		return x.Bootstrap
 	}
 	return nil
+}
+
+func (x *LabDeviceStatus) GetStopped() bool {
+	if x != nil {
+		return x.Stopped
+	}
+	return false
 }
 
 // DeviceSnapshotStatus is the state of a device's writable-layer snapshots.
@@ -14076,6 +14085,173 @@ func (x *ExecDeviceExit) GetOutputTruncated() bool {
 	return false
 }
 
+// LabDevicesItem names a lab and what AddDevices adds to it or ReplaceDevices makes again. spec_json is the JSON of a lab spec that
+// carries only devices, connections and consoleCables (the shape of CreateLabs.spec_json, with the same rules: no env or flags on a
+// device, unknown fields refused); anything else in it is refused.
+type LabDevicesItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LabGroup      string                 `protobuf:"bytes,1,opt,name=lab_group,json=labGroup,proto3" json:"lab_group,omitempty"`
+	Lab           string                 `protobuf:"bytes,2,opt,name=lab,proto3" json:"lab,omitempty"`
+	SpecJson      []byte                 `protobuf:"bytes,3,opt,name=spec_json,json=specJson,proto3" json:"spec_json,omitempty"`
+	Env           []*DeviceEnv           `protobuf:"bytes,4,rep,name=env,proto3" json:"env,omitempty"`
+	Bootstrap     []*DeviceBootstrap     `protobuf:"bytes,5,rep,name=bootstrap,proto3" json:"bootstrap,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LabDevicesItem) Reset() {
+	*x = LabDevicesItem{}
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[170]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LabDevicesItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LabDevicesItem) ProtoMessage() {}
+
+func (x *LabDevicesItem) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[170]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LabDevicesItem.ProtoReflect.Descriptor instead.
+func (*LabDevicesItem) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{170}
+}
+
+func (x *LabDevicesItem) GetLabGroup() string {
+	if x != nil {
+		return x.LabGroup
+	}
+	return ""
+}
+
+func (x *LabDevicesItem) GetLab() string {
+	if x != nil {
+		return x.Lab
+	}
+	return ""
+}
+
+func (x *LabDevicesItem) GetSpecJson() []byte {
+	if x != nil {
+		return x.SpecJson
+	}
+	return nil
+}
+
+func (x *LabDevicesItem) GetEnv() []*DeviceEnv {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *LabDevicesItem) GetBootstrap() []*DeviceBootstrap {
+	if x != nil {
+		return x.Bootstrap
+	}
+	return nil
+}
+
+type AddDevicesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*LabDevicesItem      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddDevicesRequest) Reset() {
+	*x = AddDevicesRequest{}
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[171]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddDevicesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddDevicesRequest) ProtoMessage() {}
+
+func (x *AddDevicesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[171]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddDevicesRequest.ProtoReflect.Descriptor instead.
+func (*AddDevicesRequest) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{171}
+}
+
+func (x *AddDevicesRequest) GetItems() []*LabDevicesItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type ReplaceDevicesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*LabDevicesItem      `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplaceDevicesRequest) Reset() {
+	*x = ReplaceDevicesRequest{}
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[172]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplaceDevicesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplaceDevicesRequest) ProtoMessage() {}
+
+func (x *ReplaceDevicesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[172]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplaceDevicesRequest.ProtoReflect.Descriptor instead.
+func (*ReplaceDevicesRequest) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{172}
+}
+
+func (x *ReplaceDevicesRequest) GetItems() []*LabDevicesItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 var File_pkg_agent_protobuf_agent_proto protoreflect.FileDescriptor
 
 const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
@@ -14624,7 +14800,7 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x0fusage_available\x18\x05 \x01(\bR\x0eusageAvailable\x120\n" +
 	"\x14cpu_limit_millicores\x18\x06 \x01(\x03R\x12cpuLimitMillicores\x12,\n" +
 	"\x12memory_limit_bytes\x18\a \x01(\x03R\x10memoryLimitBytes\x12\x14\n" +
-	"\x05units\x18\b \x01(\x05R\x05units\"\xdf\x06\n" +
+	"\x05units\x18\b \x01(\x05R\x05units\"\xf9\x06\n" +
 	"\x0fLabDeviceStatus\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05ready\x18\x02 \x01(\bR\x05ready\x12%\n" +
@@ -14648,7 +14824,8 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\n" +
 	"scheduling\x18\x1f \x01(\v2\x19.labmanager.PodSchedulingR\n" +
 	"scheduling\x129\n" +
-	"\tbootstrap\x18  \x01(\v2\x1b.labmanager.BootstrapStatusR\tbootstrap\"\xc4\x01\n" +
+	"\tbootstrap\x18  \x01(\v2\x1b.labmanager.BootstrapStatusR\tbootstrap\x12\x18\n" +
+	"\astopped\x18( \x01(\bR\astopped\"\xc4\x01\n" +
 	"\x14DeviceSnapshotStatus\x121\n" +
 	"\x15last_snapshot_unix_ms\x18\x01 \x01(\x03R\x12lastSnapshotUnixMs\x12(\n" +
 	"\x10restored_unix_ms\x18\x02 \x01(\x03R\x0erestoredUnixMs\x12\x1d\n" +
@@ -15332,7 +15509,17 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x16\n" +
 	"\x06signal\x18\x02 \x01(\x05R\x06signal\x12\x1b\n" +
 	"\ttimed_out\x18\x03 \x01(\bR\btimedOut\x12)\n" +
-	"\x10output_truncated\x18\x04 \x01(\bR\x0foutputTruncated*\xb7\x01\n" +
+	"\x10output_truncated\x18\x04 \x01(\bR\x0foutputTruncated\"\xc0\x01\n" +
+	"\x0eLabDevicesItem\x12\x1b\n" +
+	"\tlab_group\x18\x01 \x01(\tR\blabGroup\x12\x10\n" +
+	"\x03lab\x18\x02 \x01(\tR\x03lab\x12\x1b\n" +
+	"\tspec_json\x18\x03 \x01(\fR\bspecJson\x12'\n" +
+	"\x03env\x18\x04 \x03(\v2\x15.labmanager.DeviceEnvR\x03env\x129\n" +
+	"\tbootstrap\x18\x05 \x03(\v2\x1b.labmanager.DeviceBootstrapR\tbootstrap\"E\n" +
+	"\x11AddDevicesRequest\x120\n" +
+	"\x05items\x18\x01 \x03(\v2\x1a.labmanager.LabDevicesItemR\x05items\"I\n" +
+	"\x15ReplaceDevicesRequest\x120\n" +
+	"\x05items\x18\x01 \x03(\v2\x1a.labmanager.LabDevicesItemR\x05items*\xb7\x01\n" +
 	"\tItemState\x12\x1a\n" +
 	"\x16ITEM_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ITEM_STATE_CREATED\x10\x01\x12\x15\n" +
@@ -15388,7 +15575,7 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x1dACTIVITY_KIND_INTERNET_EGRESS\x10\x01\x12!\n" +
 	"\x1dACTIVITY_KIND_CONSOLE_SESSION\x10\x02\x12\x1e\n" +
 	"\x1aACTIVITY_KIND_DEVICE_TOUCH\x10\x03\x12 \n" +
-	"\x1cACTIVITY_KIND_CLIENT_ADDRESS\x10\x042\x8a\x18\n" +
+	"\x1cACTIVITY_KIND_CLIENT_ADDRESS\x10\x042\xf7\x1a\n" +
 	"\n" +
 	"LabManager\x12.\n" +
 	"\x04Ping\x12\x11.labmanager.Empty\x1a\x11.labmanager.Empty\"\x00\x12P\n" +
@@ -15435,7 +15622,13 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x14ExportDeviceSnapshot\x12!.labmanager.DeviceSnapshotRequest\x1a\x19.labmanager.SnapshotChunk\"\x000\x01\x12h\n" +
 	"\x13GetLabGroupActivity\x12&.labmanager.GetLabGroupActivityRequest\x1a'.labmanager.GetLabGroupActivityResponse\"\x00\x12L\n" +
 	"\n" +
-	"ExecDevice\x12\x1d.labmanager.ExecDeviceRequest\x1a\x1b.labmanager.ExecDeviceChunk\"\x000\x01B6Z4github.com/cybericebox/laboratory/pkg/agent/protobufb\x06proto3"
+	"ExecDevice\x12\x1d.labmanager.ExecDeviceRequest\x1a\x1b.labmanager.ExecDeviceChunk\"\x000\x01\x12F\n" +
+	"\n" +
+	"AddDevices\x12\x1d.labmanager.AddDevicesRequest\x1a\x17.labmanager.BatchResult\"\x00\x12F\n" +
+	"\rRemoveDevices\x12\x1a.labmanager.DevicesRequest\x1a\x17.labmanager.BatchResult\"\x00\x12N\n" +
+	"\x0eReplaceDevices\x12!.labmanager.ReplaceDevicesRequest\x1a\x17.labmanager.BatchResult\"\x00\x12D\n" +
+	"\vStopDevices\x12\x1a.labmanager.DevicesRequest\x1a\x17.labmanager.BatchResult\"\x00\x12E\n" +
+	"\fStartDevices\x12\x1a.labmanager.DevicesRequest\x1a\x17.labmanager.BatchResult\"\x00B6Z4github.com/cybericebox/laboratory/pkg/agent/protobufb\x06proto3"
 
 var (
 	file_pkg_agent_protobuf_agent_proto_rawDescOnce sync.Once
@@ -15450,7 +15643,7 @@ func file_pkg_agent_protobuf_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_pkg_agent_protobuf_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_pkg_agent_protobuf_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 186)
+var file_pkg_agent_protobuf_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 189)
 var file_pkg_agent_protobuf_agent_proto_goTypes = []any{
 	(ItemState)(0),                        // 0: labmanager.ItemState
 	(ReservationPhase)(0),                 // 1: labmanager.ReservationPhase
@@ -15632,47 +15825,50 @@ var file_pkg_agent_protobuf_agent_proto_goTypes = []any{
 	(*ExecDeviceRequest)(nil),             // 177: labmanager.ExecDeviceRequest
 	(*ExecDeviceChunk)(nil),               // 178: labmanager.ExecDeviceChunk
 	(*ExecDeviceExit)(nil),                // 179: labmanager.ExecDeviceExit
-	nil,                                   // 180: labmanager.LabelChanges.SetEntry
-	nil,                                   // 181: labmanager.LabGroupItem.LabelsEntry
-	nil,                                   // 182: labmanager.CreateLabGroupsRequest.LabelsEntry
-	nil,                                   // 183: labmanager.LabGroupClientItem.LabelsEntry
-	nil,                                   // 184: labmanager.CreateLabGroupClientsRequest.LabelsEntry
-	nil,                                   // 185: labmanager.SetLabGroupAccessRequest.LabelsEntry
-	nil,                                   // 186: labmanager.LabItem.LabelsEntry
-	nil,                                   // 187: labmanager.CreateLabsRequest.LabelsEntry
-	nil,                                   // 188: labmanager.ReservationItem.LabelsEntry
-	nil,                                   // 189: labmanager.CreateReservationsRequest.LabelsEntry
-	nil,                                   // 190: labmanager.Reservation.LabelsEntry
-	nil,                                   // 191: labmanager.LabGroup.LabelsEntry
-	nil,                                   // 192: labmanager.Lab.LabelsEntry
-	nil,                                   // 193: labmanager.DeviceEnv.VarsEntry
-	nil,                                   // 194: labmanager.LabGroupClient.LabelsEntry
-	nil,                                   // 195: labmanager.LabGroupAccessPolicy.LabelsEntry
-	(*durationpb.Duration)(nil),           // 196: google.protobuf.Duration
+	(*LabDevicesItem)(nil),                // 180: labmanager.LabDevicesItem
+	(*AddDevicesRequest)(nil),             // 181: labmanager.AddDevicesRequest
+	(*ReplaceDevicesRequest)(nil),         // 182: labmanager.ReplaceDevicesRequest
+	nil,                                   // 183: labmanager.LabelChanges.SetEntry
+	nil,                                   // 184: labmanager.LabGroupItem.LabelsEntry
+	nil,                                   // 185: labmanager.CreateLabGroupsRequest.LabelsEntry
+	nil,                                   // 186: labmanager.LabGroupClientItem.LabelsEntry
+	nil,                                   // 187: labmanager.CreateLabGroupClientsRequest.LabelsEntry
+	nil,                                   // 188: labmanager.SetLabGroupAccessRequest.LabelsEntry
+	nil,                                   // 189: labmanager.LabItem.LabelsEntry
+	nil,                                   // 190: labmanager.CreateLabsRequest.LabelsEntry
+	nil,                                   // 191: labmanager.ReservationItem.LabelsEntry
+	nil,                                   // 192: labmanager.CreateReservationsRequest.LabelsEntry
+	nil,                                   // 193: labmanager.Reservation.LabelsEntry
+	nil,                                   // 194: labmanager.LabGroup.LabelsEntry
+	nil,                                   // 195: labmanager.Lab.LabelsEntry
+	nil,                                   // 196: labmanager.DeviceEnv.VarsEntry
+	nil,                                   // 197: labmanager.LabGroupClient.LabelsEntry
+	nil,                                   // 198: labmanager.LabGroupAccessPolicy.LabelsEntry
+	(*durationpb.Duration)(nil),           // 199: google.protobuf.Duration
 }
 var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	11,  // 0: labmanager.ItemResult.ref:type_name -> labmanager.ItemRef
 	0,   // 1: labmanager.ItemResult.state:type_name -> labmanager.ItemState
 	20,  // 2: labmanager.ItemResult.vpn_size:type_name -> labmanager.PodSize
 	20,  // 3: labmanager.ItemResult.gateway_size:type_name -> labmanager.PodSize
-	196, // 4: labmanager.ItemResult.retry_after:type_name -> google.protobuf.Duration
+	199, // 4: labmanager.ItemResult.retry_after:type_name -> google.protobuf.Duration
 	12,  // 5: labmanager.BatchResult.results:type_name -> labmanager.ItemResult
 	11,  // 6: labmanager.ListRequest.items:type_name -> labmanager.ItemRef
 	15,  // 7: labmanager.DeleteRequest.by_selector:type_name -> labmanager.Selector
 	11,  // 8: labmanager.DeleteRequest.items:type_name -> labmanager.ItemRef
-	180, // 9: labmanager.LabelChanges.set:type_name -> labmanager.LabelChanges.SetEntry
-	181, // 10: labmanager.LabGroupItem.labels:type_name -> labmanager.LabGroupItem.LabelsEntry
+	183, // 9: labmanager.LabelChanges.set:type_name -> labmanager.LabelChanges.SetEntry
+	184, // 10: labmanager.LabGroupItem.labels:type_name -> labmanager.LabGroupItem.LabelsEntry
 	20,  // 11: labmanager.LabGroupItem.vpn_size:type_name -> labmanager.PodSize
 	20,  // 12: labmanager.LabGroupItem.gateway_size:type_name -> labmanager.PodSize
-	182, // 13: labmanager.CreateLabGroupsRequest.labels:type_name -> labmanager.CreateLabGroupsRequest.LabelsEntry
+	185, // 13: labmanager.CreateLabGroupsRequest.labels:type_name -> labmanager.CreateLabGroupsRequest.LabelsEntry
 	19,  // 14: labmanager.CreateLabGroupsRequest.items:type_name -> labmanager.LabGroupItem
 	17,  // 15: labmanager.LabGroupChanges.labels:type_name -> labmanager.LabelChanges
 	22,  // 16: labmanager.UpdateLabGroupItem.changes:type_name -> labmanager.LabGroupChanges
 	15,  // 17: labmanager.UpdateLabGroupsRequest.by_selector:type_name -> labmanager.Selector
 	22,  // 18: labmanager.UpdateLabGroupsRequest.changes:type_name -> labmanager.LabGroupChanges
 	23,  // 19: labmanager.UpdateLabGroupsRequest.items:type_name -> labmanager.UpdateLabGroupItem
-	183, // 20: labmanager.LabGroupClientItem.labels:type_name -> labmanager.LabGroupClientItem.LabelsEntry
-	184, // 21: labmanager.CreateLabGroupClientsRequest.labels:type_name -> labmanager.CreateLabGroupClientsRequest.LabelsEntry
+	186, // 20: labmanager.LabGroupClientItem.labels:type_name -> labmanager.LabGroupClientItem.LabelsEntry
+	187, // 21: labmanager.CreateLabGroupClientsRequest.labels:type_name -> labmanager.CreateLabGroupClientsRequest.LabelsEntry
 	25,  // 22: labmanager.CreateLabGroupClientsRequest.items:type_name -> labmanager.LabGroupClientItem
 	12,  // 23: labmanager.LabGroupClientResult.result:type_name -> labmanager.ItemResult
 	83,  // 24: labmanager.LabGroupClientResult.client:type_name -> labmanager.LabGroupClient
@@ -15681,17 +15877,17 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	15,  // 27: labmanager.UpdateLabGroupClientsRequest.by_selector:type_name -> labmanager.Selector
 	17,  // 28: labmanager.UpdateLabGroupClientsRequest.labels:type_name -> labmanager.LabelChanges
 	29,  // 29: labmanager.UpdateLabGroupClientsRequest.items:type_name -> labmanager.UpdateLabGroupClientItem
-	185, // 30: labmanager.SetLabGroupAccessRequest.labels:type_name -> labmanager.SetLabGroupAccessRequest.LabelsEntry
+	188, // 30: labmanager.SetLabGroupAccessRequest.labels:type_name -> labmanager.SetLabGroupAccessRequest.LabelsEntry
 	87,  // 31: labmanager.SetLabGroupAccessRequest.policies:type_name -> labmanager.LabGroupAccessPolicy
 	53,  // 32: labmanager.LabVariant.env:type_name -> labmanager.DeviceEnv
 	169, // 33: labmanager.LabVariant.registry_credentials:type_name -> labmanager.RegistryCredential
 	54,  // 34: labmanager.LabVariant.bootstrap:type_name -> labmanager.DeviceBootstrap
 	56,  // 35: labmanager.LabVariant.checks:type_name -> labmanager.LabChecks
 	53,  // 36: labmanager.LabItem.env:type_name -> labmanager.DeviceEnv
-	186, // 37: labmanager.LabItem.labels:type_name -> labmanager.LabItem.LabelsEntry
+	189, // 37: labmanager.LabItem.labels:type_name -> labmanager.LabItem.LabelsEntry
 	54,  // 38: labmanager.LabItem.bootstrap:type_name -> labmanager.DeviceBootstrap
 	56,  // 39: labmanager.LabItem.checks:type_name -> labmanager.LabChecks
-	187, // 40: labmanager.CreateLabsRequest.labels:type_name -> labmanager.CreateLabsRequest.LabelsEntry
+	190, // 40: labmanager.CreateLabsRequest.labels:type_name -> labmanager.CreateLabsRequest.LabelsEntry
 	32,  // 41: labmanager.CreateLabsRequest.variants:type_name -> labmanager.LabVariant
 	33,  // 42: labmanager.CreateLabsRequest.items:type_name -> labmanager.LabItem
 	17,  // 43: labmanager.LabChanges.labels:type_name -> labmanager.LabelChanges
@@ -15702,8 +15898,8 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	15,  // 48: labmanager.UpdateLabsRequest.by_selector:type_name -> labmanager.Selector
 	35,  // 49: labmanager.UpdateLabsRequest.changes:type_name -> labmanager.LabChanges
 	36,  // 50: labmanager.UpdateLabsRequest.items:type_name -> labmanager.UpdateLabItem
-	188, // 51: labmanager.ReservationItem.labels:type_name -> labmanager.ReservationItem.LabelsEntry
-	189, // 52: labmanager.CreateReservationsRequest.labels:type_name -> labmanager.CreateReservationsRequest.LabelsEntry
+	191, // 51: labmanager.ReservationItem.labels:type_name -> labmanager.ReservationItem.LabelsEntry
+	192, // 52: labmanager.CreateReservationsRequest.labels:type_name -> labmanager.CreateReservationsRequest.LabelsEntry
 	38,  // 53: labmanager.CreateReservationsRequest.items:type_name -> labmanager.ReservationItem
 	17,  // 54: labmanager.ReservationChanges.labels:type_name -> labmanager.LabelChanges
 	40,  // 55: labmanager.UpdateReservationItem.changes:type_name -> labmanager.ReservationChanges
@@ -15711,14 +15907,14 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	15,  // 57: labmanager.UpdateReservationsRequest.by_selector:type_name -> labmanager.Selector
 	40,  // 58: labmanager.UpdateReservationsRequest.changes:type_name -> labmanager.ReservationChanges
 	1,   // 59: labmanager.ReservationStatus.phase:type_name -> labmanager.ReservationPhase
-	190, // 60: labmanager.Reservation.labels:type_name -> labmanager.Reservation.LabelsEntry
+	193, // 60: labmanager.Reservation.labels:type_name -> labmanager.Reservation.LabelsEntry
 	43,  // 61: labmanager.Reservation.status:type_name -> labmanager.ReservationStatus
 	44,  // 62: labmanager.ReservationList.items:type_name -> labmanager.Reservation
 	11,  // 63: labmanager.DevicesRequest.items:type_name -> labmanager.ItemRef
 	46,  // 64: labmanager.DevicesRequest.by_selector:type_name -> labmanager.DeviceSelector
 	47,  // 65: labmanager.RescueDevicesRequest.devices:type_name -> labmanager.DevicesRequest
 	50,  // 66: labmanager.LabGroup.status:type_name -> labmanager.LabGroupStatus
-	191, // 67: labmanager.LabGroup.labels:type_name -> labmanager.LabGroup.LabelsEntry
+	194, // 67: labmanager.LabGroup.labels:type_name -> labmanager.LabGroup.LabelsEntry
 	162, // 68: labmanager.LabGroup.lifecycle:type_name -> labmanager.GroupLifecycleSpec
 	20,  // 69: labmanager.LabGroup.vpn_size:type_name -> labmanager.PodSize
 	20,  // 70: labmanager.LabGroup.gateway_size:type_name -> labmanager.PodSize
@@ -15729,9 +15925,9 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	167, // 75: labmanager.LabGroupStatus.retirement:type_name -> labmanager.RetirementStatus
 	49,  // 76: labmanager.LabGroupList.items:type_name -> labmanager.LabGroup
 	71,  // 77: labmanager.Lab.status:type_name -> labmanager.LabStatus
-	192, // 78: labmanager.Lab.labels:type_name -> labmanager.Lab.LabelsEntry
+	195, // 78: labmanager.Lab.labels:type_name -> labmanager.Lab.LabelsEntry
 	168, // 79: labmanager.Lab.creation_receipt:type_name -> labmanager.LabCreationReceipt
-	193, // 80: labmanager.DeviceEnv.vars:type_name -> labmanager.DeviceEnv.VarsEntry
+	196, // 80: labmanager.DeviceEnv.vars:type_name -> labmanager.DeviceEnv.VarsEntry
 	55,  // 81: labmanager.DeviceBootstrap.files:type_name -> labmanager.BootstrapFile
 	57,  // 82: labmanager.LabChecks.items:type_name -> labmanager.Check
 	2,   // 83: labmanager.Check.mode:type_name -> labmanager.CheckMode
@@ -15765,12 +15961,12 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	68,  // 111: labmanager.LabDeviceStatus.bootstrap:type_name -> labmanager.BootstrapStatus
 	52,  // 112: labmanager.LabList.items:type_name -> labmanager.Lab
 	84,  // 113: labmanager.LabGroupClient.status:type_name -> labmanager.LabGroupClientStatus
-	194, // 114: labmanager.LabGroupClient.labels:type_name -> labmanager.LabGroupClient.LabelsEntry
+	197, // 114: labmanager.LabGroupClient.labels:type_name -> labmanager.LabGroupClient.LabelsEntry
 	85,  // 115: labmanager.LabGroupClientStatus.statistics:type_name -> labmanager.LabGroupClientStatistics
 	83,  // 116: labmanager.LabGroupClientList.items:type_name -> labmanager.LabGroupClient
 	88,  // 117: labmanager.LabGroupAccessPolicy.rules:type_name -> labmanager.LabGroupAccessRule
 	90,  // 118: labmanager.LabGroupAccessPolicy.status:type_name -> labmanager.LabGroupAccessPolicyStatus
-	195, // 119: labmanager.LabGroupAccessPolicy.labels:type_name -> labmanager.LabGroupAccessPolicy.LabelsEntry
+	198, // 119: labmanager.LabGroupAccessPolicy.labels:type_name -> labmanager.LabGroupAccessPolicy.LabelsEntry
 	6,   // 120: labmanager.LabGroupAccessRule.action:type_name -> labmanager.LabGroupAccessAction
 	89,  // 121: labmanager.LabGroupAccessRule.include:type_name -> labmanager.AccessInclude
 	91,  // 122: labmanager.LabGroupAccessPolicyStatus.rules:type_name -> labmanager.LabGroupAccessRuleStatistics
@@ -15866,89 +16062,103 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	174, // 212: labmanager.ActivityEvent.client_address:type_name -> labmanager.ClientAddress
 	11,  // 213: labmanager.ExecDeviceRequest.ref:type_name -> labmanager.ItemRef
 	179, // 214: labmanager.ExecDeviceChunk.exit:type_name -> labmanager.ExecDeviceExit
-	10,  // 215: labmanager.LabManager.Ping:input_type -> labmanager.Empty
-	21,  // 216: labmanager.LabManager.CreateLabGroups:input_type -> labmanager.CreateLabGroupsRequest
-	14,  // 217: labmanager.LabManager.ListLabGroups:input_type -> labmanager.ListRequest
-	24,  // 218: labmanager.LabManager.UpdateLabGroups:input_type -> labmanager.UpdateLabGroupsRequest
-	16,  // 219: labmanager.LabManager.DeleteLabGroups:input_type -> labmanager.DeleteRequest
-	26,  // 220: labmanager.LabManager.CreateLabGroupClients:input_type -> labmanager.CreateLabGroupClientsRequest
-	14,  // 221: labmanager.LabManager.ListLabGroupClients:input_type -> labmanager.ListRequest
-	30,  // 222: labmanager.LabManager.UpdateLabGroupClients:input_type -> labmanager.UpdateLabGroupClientsRequest
-	16,  // 223: labmanager.LabManager.DeleteLabGroupClients:input_type -> labmanager.DeleteRequest
-	31,  // 224: labmanager.LabManager.SetLabGroupAccess:input_type -> labmanager.SetLabGroupAccessRequest
-	34,  // 225: labmanager.LabManager.CreateLabs:input_type -> labmanager.CreateLabsRequest
-	14,  // 226: labmanager.LabManager.ListLabs:input_type -> labmanager.ListRequest
-	37,  // 227: labmanager.LabManager.UpdateLabs:input_type -> labmanager.UpdateLabsRequest
-	16,  // 228: labmanager.LabManager.DeleteLabs:input_type -> labmanager.DeleteRequest
-	147, // 229: labmanager.LabManager.StopLabs:input_type -> labmanager.StopLabsRequest
-	148, // 230: labmanager.LabManager.StartLabs:input_type -> labmanager.StartLabsRequest
-	160, // 231: labmanager.LabManager.StopLabGroups:input_type -> labmanager.StopLabGroupsRequest
-	161, // 232: labmanager.LabManager.StartLabGroups:input_type -> labmanager.StartLabGroupsRequest
-	165, // 233: labmanager.LabManager.RetireLabs:input_type -> labmanager.RetireLabsRequest
-	166, // 234: labmanager.LabManager.RetireLabGroups:input_type -> labmanager.RetireLabGroupsRequest
-	39,  // 235: labmanager.LabManager.CreateReservations:input_type -> labmanager.CreateReservationsRequest
-	14,  // 236: labmanager.LabManager.ListReservations:input_type -> labmanager.ListRequest
-	42,  // 237: labmanager.LabManager.UpdateReservations:input_type -> labmanager.UpdateReservationsRequest
-	16,  // 238: labmanager.LabManager.DeleteReservations:input_type -> labmanager.DeleteRequest
-	92,  // 239: labmanager.LabManager.Monitoring:input_type -> labmanager.MonitoringRequest
-	133, // 240: labmanager.LabManager.Enroll:input_type -> labmanager.EnrollRequest
-	134, // 241: labmanager.LabManager.RenewCertificate:input_type -> labmanager.RenewCertificateRequest
-	136, // 242: labmanager.LabManager.RotateAccessKey:input_type -> labmanager.RotateAccessKeyRequest
-	137, // 243: labmanager.LabManager.RemoveAccessKey:input_type -> labmanager.RemoveAccessKeyRequest
-	10,  // 244: labmanager.LabManager.GetCapacity:input_type -> labmanager.Empty
-	10,  // 245: labmanager.LabManager.GetFeatures:input_type -> labmanager.Empty
-	142, // 246: labmanager.LabManager.ListMaintenanceWindows:input_type -> labmanager.ListMaintenanceWindowsRequest
-	130, // 247: labmanager.LabManager.PrewarmImages:input_type -> labmanager.PrewarmImagesRequest
-	47,  // 248: labmanager.LabManager.ResetDevices:input_type -> labmanager.DevicesRequest
-	48,  // 249: labmanager.LabManager.RescueDevices:input_type -> labmanager.RescueDevicesRequest
-	70,  // 250: labmanager.LabManager.RunChecks:input_type -> labmanager.RunChecksRequest
-	138, // 251: labmanager.LabManager.ExportDeviceSnapshot:input_type -> labmanager.DeviceSnapshotRequest
-	170, // 252: labmanager.LabManager.GetLabGroupActivity:input_type -> labmanager.GetLabGroupActivityRequest
-	177, // 253: labmanager.LabManager.ExecDevice:input_type -> labmanager.ExecDeviceRequest
-	10,  // 254: labmanager.LabManager.Ping:output_type -> labmanager.Empty
-	13,  // 255: labmanager.LabManager.CreateLabGroups:output_type -> labmanager.BatchResult
-	51,  // 256: labmanager.LabManager.ListLabGroups:output_type -> labmanager.LabGroupList
-	13,  // 257: labmanager.LabManager.UpdateLabGroups:output_type -> labmanager.BatchResult
-	13,  // 258: labmanager.LabManager.DeleteLabGroups:output_type -> labmanager.BatchResult
-	28,  // 259: labmanager.LabManager.CreateLabGroupClients:output_type -> labmanager.CreateLabGroupClientsResponse
-	86,  // 260: labmanager.LabManager.ListLabGroupClients:output_type -> labmanager.LabGroupClientList
-	13,  // 261: labmanager.LabManager.UpdateLabGroupClients:output_type -> labmanager.BatchResult
-	13,  // 262: labmanager.LabManager.DeleteLabGroupClients:output_type -> labmanager.BatchResult
-	13,  // 263: labmanager.LabManager.SetLabGroupAccess:output_type -> labmanager.BatchResult
-	13,  // 264: labmanager.LabManager.CreateLabs:output_type -> labmanager.BatchResult
-	82,  // 265: labmanager.LabManager.ListLabs:output_type -> labmanager.LabList
-	13,  // 266: labmanager.LabManager.UpdateLabs:output_type -> labmanager.BatchResult
-	13,  // 267: labmanager.LabManager.DeleteLabs:output_type -> labmanager.BatchResult
-	13,  // 268: labmanager.LabManager.StopLabs:output_type -> labmanager.BatchResult
-	13,  // 269: labmanager.LabManager.StartLabs:output_type -> labmanager.BatchResult
-	13,  // 270: labmanager.LabManager.StopLabGroups:output_type -> labmanager.BatchResult
-	13,  // 271: labmanager.LabManager.StartLabGroups:output_type -> labmanager.BatchResult
-	13,  // 272: labmanager.LabManager.RetireLabs:output_type -> labmanager.BatchResult
-	13,  // 273: labmanager.LabManager.RetireLabGroups:output_type -> labmanager.BatchResult
-	13,  // 274: labmanager.LabManager.CreateReservations:output_type -> labmanager.BatchResult
-	45,  // 275: labmanager.LabManager.ListReservations:output_type -> labmanager.ReservationList
-	13,  // 276: labmanager.LabManager.UpdateReservations:output_type -> labmanager.BatchResult
-	13,  // 277: labmanager.LabManager.DeleteReservations:output_type -> labmanager.BatchResult
-	94,  // 278: labmanager.LabManager.Monitoring:output_type -> labmanager.MonitoringUpdate
-	135, // 279: labmanager.LabManager.Enroll:output_type -> labmanager.CertificateResponse
-	135, // 280: labmanager.LabManager.RenewCertificate:output_type -> labmanager.CertificateResponse
-	10,  // 281: labmanager.LabManager.RotateAccessKey:output_type -> labmanager.Empty
-	10,  // 282: labmanager.LabManager.RemoveAccessKey:output_type -> labmanager.Empty
-	98,  // 283: labmanager.LabManager.GetCapacity:output_type -> labmanager.CapacityResponse
-	100, // 284: labmanager.LabManager.GetFeatures:output_type -> labmanager.FeaturesResponse
-	144, // 285: labmanager.LabManager.ListMaintenanceWindows:output_type -> labmanager.MaintenanceWindowList
-	132, // 286: labmanager.LabManager.PrewarmImages:output_type -> labmanager.PrewarmImagesResult
-	13,  // 287: labmanager.LabManager.ResetDevices:output_type -> labmanager.BatchResult
-	13,  // 288: labmanager.LabManager.RescueDevices:output_type -> labmanager.BatchResult
-	13,  // 289: labmanager.LabManager.RunChecks:output_type -> labmanager.BatchResult
-	139, // 290: labmanager.LabManager.ExportDeviceSnapshot:output_type -> labmanager.SnapshotChunk
-	171, // 291: labmanager.LabManager.GetLabGroupActivity:output_type -> labmanager.GetLabGroupActivityResponse
-	178, // 292: labmanager.LabManager.ExecDevice:output_type -> labmanager.ExecDeviceChunk
-	254, // [254:293] is the sub-list for method output_type
-	215, // [215:254] is the sub-list for method input_type
-	215, // [215:215] is the sub-list for extension type_name
-	215, // [215:215] is the sub-list for extension extendee
-	0,   // [0:215] is the sub-list for field type_name
+	53,  // 215: labmanager.LabDevicesItem.env:type_name -> labmanager.DeviceEnv
+	54,  // 216: labmanager.LabDevicesItem.bootstrap:type_name -> labmanager.DeviceBootstrap
+	180, // 217: labmanager.AddDevicesRequest.items:type_name -> labmanager.LabDevicesItem
+	180, // 218: labmanager.ReplaceDevicesRequest.items:type_name -> labmanager.LabDevicesItem
+	10,  // 219: labmanager.LabManager.Ping:input_type -> labmanager.Empty
+	21,  // 220: labmanager.LabManager.CreateLabGroups:input_type -> labmanager.CreateLabGroupsRequest
+	14,  // 221: labmanager.LabManager.ListLabGroups:input_type -> labmanager.ListRequest
+	24,  // 222: labmanager.LabManager.UpdateLabGroups:input_type -> labmanager.UpdateLabGroupsRequest
+	16,  // 223: labmanager.LabManager.DeleteLabGroups:input_type -> labmanager.DeleteRequest
+	26,  // 224: labmanager.LabManager.CreateLabGroupClients:input_type -> labmanager.CreateLabGroupClientsRequest
+	14,  // 225: labmanager.LabManager.ListLabGroupClients:input_type -> labmanager.ListRequest
+	30,  // 226: labmanager.LabManager.UpdateLabGroupClients:input_type -> labmanager.UpdateLabGroupClientsRequest
+	16,  // 227: labmanager.LabManager.DeleteLabGroupClients:input_type -> labmanager.DeleteRequest
+	31,  // 228: labmanager.LabManager.SetLabGroupAccess:input_type -> labmanager.SetLabGroupAccessRequest
+	34,  // 229: labmanager.LabManager.CreateLabs:input_type -> labmanager.CreateLabsRequest
+	14,  // 230: labmanager.LabManager.ListLabs:input_type -> labmanager.ListRequest
+	37,  // 231: labmanager.LabManager.UpdateLabs:input_type -> labmanager.UpdateLabsRequest
+	16,  // 232: labmanager.LabManager.DeleteLabs:input_type -> labmanager.DeleteRequest
+	147, // 233: labmanager.LabManager.StopLabs:input_type -> labmanager.StopLabsRequest
+	148, // 234: labmanager.LabManager.StartLabs:input_type -> labmanager.StartLabsRequest
+	160, // 235: labmanager.LabManager.StopLabGroups:input_type -> labmanager.StopLabGroupsRequest
+	161, // 236: labmanager.LabManager.StartLabGroups:input_type -> labmanager.StartLabGroupsRequest
+	165, // 237: labmanager.LabManager.RetireLabs:input_type -> labmanager.RetireLabsRequest
+	166, // 238: labmanager.LabManager.RetireLabGroups:input_type -> labmanager.RetireLabGroupsRequest
+	39,  // 239: labmanager.LabManager.CreateReservations:input_type -> labmanager.CreateReservationsRequest
+	14,  // 240: labmanager.LabManager.ListReservations:input_type -> labmanager.ListRequest
+	42,  // 241: labmanager.LabManager.UpdateReservations:input_type -> labmanager.UpdateReservationsRequest
+	16,  // 242: labmanager.LabManager.DeleteReservations:input_type -> labmanager.DeleteRequest
+	92,  // 243: labmanager.LabManager.Monitoring:input_type -> labmanager.MonitoringRequest
+	133, // 244: labmanager.LabManager.Enroll:input_type -> labmanager.EnrollRequest
+	134, // 245: labmanager.LabManager.RenewCertificate:input_type -> labmanager.RenewCertificateRequest
+	136, // 246: labmanager.LabManager.RotateAccessKey:input_type -> labmanager.RotateAccessKeyRequest
+	137, // 247: labmanager.LabManager.RemoveAccessKey:input_type -> labmanager.RemoveAccessKeyRequest
+	10,  // 248: labmanager.LabManager.GetCapacity:input_type -> labmanager.Empty
+	10,  // 249: labmanager.LabManager.GetFeatures:input_type -> labmanager.Empty
+	142, // 250: labmanager.LabManager.ListMaintenanceWindows:input_type -> labmanager.ListMaintenanceWindowsRequest
+	130, // 251: labmanager.LabManager.PrewarmImages:input_type -> labmanager.PrewarmImagesRequest
+	47,  // 252: labmanager.LabManager.ResetDevices:input_type -> labmanager.DevicesRequest
+	48,  // 253: labmanager.LabManager.RescueDevices:input_type -> labmanager.RescueDevicesRequest
+	70,  // 254: labmanager.LabManager.RunChecks:input_type -> labmanager.RunChecksRequest
+	138, // 255: labmanager.LabManager.ExportDeviceSnapshot:input_type -> labmanager.DeviceSnapshotRequest
+	170, // 256: labmanager.LabManager.GetLabGroupActivity:input_type -> labmanager.GetLabGroupActivityRequest
+	177, // 257: labmanager.LabManager.ExecDevice:input_type -> labmanager.ExecDeviceRequest
+	181, // 258: labmanager.LabManager.AddDevices:input_type -> labmanager.AddDevicesRequest
+	47,  // 259: labmanager.LabManager.RemoveDevices:input_type -> labmanager.DevicesRequest
+	182, // 260: labmanager.LabManager.ReplaceDevices:input_type -> labmanager.ReplaceDevicesRequest
+	47,  // 261: labmanager.LabManager.StopDevices:input_type -> labmanager.DevicesRequest
+	47,  // 262: labmanager.LabManager.StartDevices:input_type -> labmanager.DevicesRequest
+	10,  // 263: labmanager.LabManager.Ping:output_type -> labmanager.Empty
+	13,  // 264: labmanager.LabManager.CreateLabGroups:output_type -> labmanager.BatchResult
+	51,  // 265: labmanager.LabManager.ListLabGroups:output_type -> labmanager.LabGroupList
+	13,  // 266: labmanager.LabManager.UpdateLabGroups:output_type -> labmanager.BatchResult
+	13,  // 267: labmanager.LabManager.DeleteLabGroups:output_type -> labmanager.BatchResult
+	28,  // 268: labmanager.LabManager.CreateLabGroupClients:output_type -> labmanager.CreateLabGroupClientsResponse
+	86,  // 269: labmanager.LabManager.ListLabGroupClients:output_type -> labmanager.LabGroupClientList
+	13,  // 270: labmanager.LabManager.UpdateLabGroupClients:output_type -> labmanager.BatchResult
+	13,  // 271: labmanager.LabManager.DeleteLabGroupClients:output_type -> labmanager.BatchResult
+	13,  // 272: labmanager.LabManager.SetLabGroupAccess:output_type -> labmanager.BatchResult
+	13,  // 273: labmanager.LabManager.CreateLabs:output_type -> labmanager.BatchResult
+	82,  // 274: labmanager.LabManager.ListLabs:output_type -> labmanager.LabList
+	13,  // 275: labmanager.LabManager.UpdateLabs:output_type -> labmanager.BatchResult
+	13,  // 276: labmanager.LabManager.DeleteLabs:output_type -> labmanager.BatchResult
+	13,  // 277: labmanager.LabManager.StopLabs:output_type -> labmanager.BatchResult
+	13,  // 278: labmanager.LabManager.StartLabs:output_type -> labmanager.BatchResult
+	13,  // 279: labmanager.LabManager.StopLabGroups:output_type -> labmanager.BatchResult
+	13,  // 280: labmanager.LabManager.StartLabGroups:output_type -> labmanager.BatchResult
+	13,  // 281: labmanager.LabManager.RetireLabs:output_type -> labmanager.BatchResult
+	13,  // 282: labmanager.LabManager.RetireLabGroups:output_type -> labmanager.BatchResult
+	13,  // 283: labmanager.LabManager.CreateReservations:output_type -> labmanager.BatchResult
+	45,  // 284: labmanager.LabManager.ListReservations:output_type -> labmanager.ReservationList
+	13,  // 285: labmanager.LabManager.UpdateReservations:output_type -> labmanager.BatchResult
+	13,  // 286: labmanager.LabManager.DeleteReservations:output_type -> labmanager.BatchResult
+	94,  // 287: labmanager.LabManager.Monitoring:output_type -> labmanager.MonitoringUpdate
+	135, // 288: labmanager.LabManager.Enroll:output_type -> labmanager.CertificateResponse
+	135, // 289: labmanager.LabManager.RenewCertificate:output_type -> labmanager.CertificateResponse
+	10,  // 290: labmanager.LabManager.RotateAccessKey:output_type -> labmanager.Empty
+	10,  // 291: labmanager.LabManager.RemoveAccessKey:output_type -> labmanager.Empty
+	98,  // 292: labmanager.LabManager.GetCapacity:output_type -> labmanager.CapacityResponse
+	100, // 293: labmanager.LabManager.GetFeatures:output_type -> labmanager.FeaturesResponse
+	144, // 294: labmanager.LabManager.ListMaintenanceWindows:output_type -> labmanager.MaintenanceWindowList
+	132, // 295: labmanager.LabManager.PrewarmImages:output_type -> labmanager.PrewarmImagesResult
+	13,  // 296: labmanager.LabManager.ResetDevices:output_type -> labmanager.BatchResult
+	13,  // 297: labmanager.LabManager.RescueDevices:output_type -> labmanager.BatchResult
+	13,  // 298: labmanager.LabManager.RunChecks:output_type -> labmanager.BatchResult
+	139, // 299: labmanager.LabManager.ExportDeviceSnapshot:output_type -> labmanager.SnapshotChunk
+	171, // 300: labmanager.LabManager.GetLabGroupActivity:output_type -> labmanager.GetLabGroupActivityResponse
+	178, // 301: labmanager.LabManager.ExecDevice:output_type -> labmanager.ExecDeviceChunk
+	13,  // 302: labmanager.LabManager.AddDevices:output_type -> labmanager.BatchResult
+	13,  // 303: labmanager.LabManager.RemoveDevices:output_type -> labmanager.BatchResult
+	13,  // 304: labmanager.LabManager.ReplaceDevices:output_type -> labmanager.BatchResult
+	13,  // 305: labmanager.LabManager.StopDevices:output_type -> labmanager.BatchResult
+	13,  // 306: labmanager.LabManager.StartDevices:output_type -> labmanager.BatchResult
+	263, // [263:307] is the sub-list for method output_type
+	219, // [219:263] is the sub-list for method input_type
+	219, // [219:219] is the sub-list for extension type_name
+	219, // [219:219] is the sub-list for extension extendee
+	0,   // [0:219] is the sub-list for field type_name
 }
 
 func init() { file_pkg_agent_protobuf_agent_proto_init() }
@@ -16003,7 +16213,7 @@ func file_pkg_agent_protobuf_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pkg_agent_protobuf_agent_proto_rawDesc), len(file_pkg_agent_protobuf_agent_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   186,
+			NumMessages:   189,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

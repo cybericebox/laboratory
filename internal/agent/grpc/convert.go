@@ -96,6 +96,7 @@ func labProjection(l *laboratoryv1alpha1.Lab, includeSpec bool, sizing ...limits
 			Name: st.Devices[i].Name, Ready: st.Devices[i].Ready,
 			Snapshot:  snapshotStatusToProto(st.Devices[i].State),
 			Bootstrap: bootstrapStatusToProto(st.Devices[i].Bootstrap),
+			Stopped:   st.Devices[i].Stopped,
 		})
 		if t := st.Devices[i].CPUThrottle; t != nil {
 			last := status.Devices[len(status.Devices)-1]

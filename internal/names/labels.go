@@ -86,6 +86,9 @@ const (
 	// node answers on cable.sock with the relay of this release, "disabled" with the switch off, else "unavailable: <CODE>: <detail>". The
 	// management agent reports console cables only when every lab node says ready.
 	AnnotationConsoleRelay = "cybericebox.com/console-relay"
+	// AnnotationTemplateHash is on a Device: the hash of the Lab's device template it was made from (without Stopped). A template that
+	// no longer matches replaces the device. A Device without it (made before) is taken as current and gets it.
+	AnnotationTemplateHash = "laboratory.cybericebox.com/template-hash"
 	// AnnotationConsoleKernelLog is set on a node by its node-agent while console cables are on: "ready" when the device access service of
 	// the node understands port lists with the kernel log of a console port (wire.FeatureKernelLog), else "unavailable: <CODE>: <detail>".
 	// The management agent reports console_cables.kernel_log only when every lab node says ready, so a port list with kernel_log never

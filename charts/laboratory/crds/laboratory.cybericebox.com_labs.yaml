@@ -547,6 +547,14 @@ spec:
                           pattern: ^([1-9][0-9]*(\.[0-9]+)?|0?\.[0-9]*[1-9][0-9]*)(m|k|[KMGTPE]i?)?$
                           type: string
                       type: object
+                    revision:
+                      description: |-
+                        Revision identifies the incarnation of the device template: a change of any other field, or of the revision, makes the operator
+                        replace the device (delete it and create it again from the new template). The management agent raises it when it replaces a
+                        device whose template did not change (new files in the bootstrap list). Stopped does not count.
+                      format: int32
+                      minimum: 0
+                      type: integer
                     securityPreset:
                       description: |-
                         SecurityPreset names a device security profile (standard or extended). Only the name is exposed here; the concrete Linux capabilities behind it
@@ -613,6 +621,12 @@ spec:
                           maxLength: 4096
                           type: string
                       type: object
+                    stopped:
+                      description: |-
+                        Stopped keeps the device switched off: its pod is gone and nothing is scheduled for it, and a device with state persistence takes
+                        its exit snapshot first and starts from it again when this is false (the same as a suspended group does for every device). The
+                        management agent sets it (StopDevices, StartDevices); it does not recreate the device.
+                      type: boolean
                     type:
                       description: DeviceType distinguishes network device kinds.
                       enum:
@@ -1133,6 +1147,11 @@ spec:
                           format: int64
                           type: integer
                       type: object
+                    stopped:
+                      description: 'Stopped says the device is switched off (Spec.Stopped
+                        of its template): it has no pod and the lab does not wait
+                        for it.'
+                      type: boolean
                   required:
                   - name
                   type: object

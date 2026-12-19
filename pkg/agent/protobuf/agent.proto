@@ -184,6 +184,32 @@ service LabManager {
   // InvalidArgument: an empty command, a malformed variable, too much input, a time limit above the maximum. NotFound: no such device,
   // or it belongs to another tenant.
   rpc ExecDevice(ExecDeviceRequest) returns (stream ExecDeviceChunk) {}
+  // Mutable labs (contract 3.5): the devices and the links of a lab that exists can be changed. Every call answers with one ItemResult per
+  // item and hands the change to the operator (ITEM_STATE_UPDATED means the Lab was changed, not that the devices are up: watch
+  // LabStatus in Monitoring). A change that fails a check changes nothing. All of them FAIL with FAILED_PRECONDITION text for a lab that is
+  // stopped, being deleted or retired, and with the reservation reasons when an addition does not fit its reservation (RESERVATION_FULL).
+  // An old server answers UNIMPLEMENTED. NotFound (per item) for a lab or device that does not exist or is another tenant's.
+  //
+  // AddDevices adds the devices, connections and console cables of spec_json (the parts of a lab spec: devices, connections,
+  // consoleCables) to the lab. The names must be new; a connection joins a new or an existing device, so the links of an added device
+  // attach when it starts. The same checks as CreateLabs apply to the whole lab afterwards (limits, profiles, images, console rules, the
+  // graph). env and bootstrap are the write-only variables and bootstrap lists of the added devices. Result ref: lab_group + name (lab).
+  rpc AddDevices(AddDevicesRequest) returns (BatchResult) {}
+  // RemoveDevices deletes the devices (explicit items or a selector over labs plus a device name, as ResetDevices). Their connections and
+  // console cables go with them (the links detach); a device that a check of the lab names is refused. The state snapshots of a removed
+  // device are kept until the lab is deleted or the retention sweep takes them. Result ref: lab_group + lab + name (device).
+  rpc RemoveDevices(DevicesRequest) returns (BatchResult) {}
+  // ReplaceDevices makes the devices of spec_json again from their new templates (a new image, other settings): the name stays, the old
+  // device is deleted and a fresh one made, from the base image (its snapshots are not kept). Connections of the lab are untouched and
+  // reattach to the new device by its name. env and bootstrap are rewritten for the replaced devices (a device with none loses its old
+  // ones). Result ref: lab_group + name (lab).
+  rpc ReplaceDevices(ReplaceDevicesRequest) returns (BatchResult) {}
+  // StopDevices switches container devices off: the pod goes (a device with state persistence takes its exit snapshot first, as a lab
+  // stop does), the device stays in the lab and stops counting for the reservation, and the lab is ready without it. StartDevices
+  // switches them on again, from the snapshot when there is one; it is refused with RESERVATION_FULL when the device no longer fits.
+  // Both are idempotent. Result ref: lab_group + lab + name (device).
+  rpc StopDevices(DevicesRequest) returns (BatchResult) {}
+  rpc StartDevices(DevicesRequest) returns (BatchResult) {}
 }
 
 message Empty {}
@@ -919,6 +945,8 @@ message LabDeviceStatus {
 	PodScheduling scheduling = 31;
 	// The bootstrap of the device (contract 1.5); absent for a device without one.
 	BootstrapStatus bootstrap = 32;
+	// The device was switched off by StopDevices and keeps no pod (ready is false then; the lab does not wait for it).
+	bool stopped = 40;
 }
 // DeviceSnapshotStatus is the state of a device's writable-layer snapshots.
 message DeviceSnapshotStatus {
@@ -1989,3 +2017,17 @@ message ExecDeviceExit {
   // Output beyond 16 MiB in all (stdout and stderr together) was dropped.
   bool output_truncated = 4;
 }
+// ---- Mutable labs (contract 3.5) -------------------------------------------------------
+
+// LabDevicesItem names a lab and what AddDevices adds to it or ReplaceDevices makes again. spec_json is the JSON of a lab spec that
+// carries only devices, connections and consoleCables (the shape of CreateLabs.spec_json, with the same rules: no env or flags on a
+// device, unknown fields refused); anything else in it is refused.
+message LabDevicesItem {
+  string lab_group = 1;
+  string lab = 2;
+  bytes spec_json = 3;
+  repeated DeviceEnv env = 4;
+  repeated DeviceBootstrap bootstrap = 5;
+}
+message AddDevicesRequest { repeated LabDevicesItem items = 1; }
+message ReplaceDevicesRequest { repeated LabDevicesItem items = 1; }

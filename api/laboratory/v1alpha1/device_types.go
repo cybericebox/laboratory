@@ -90,6 +90,10 @@ type DeviceSpec struct {
 	// Bootstrap says the device has a bootstrap list in the Secret <device>-bootstrap (see DeviceTemplate).
 	// +optional
 	Bootstrap *DeviceBootstrapSpec `json:"bootstrap,omitempty"`
+	// Stopped is the Stopped of the device template, kept up to date by the Lab: the device has no pod, and one with state persistence has
+	// taken its exit snapshot.
+	// +optional
+	Stopped bool `json:"stopped,omitempty"`
 	// Env values are NOT carried on the CR — they live only in a per-device
 	// Secret (<device>-env) the agent writes, referenced by the pod via envFrom.
 }
