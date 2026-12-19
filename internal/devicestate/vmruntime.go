@@ -26,7 +26,7 @@ import (
 // freezes the overlay of the guest on request and puts the frozen qcow2 layer, a name for the newest layer and the UEFI variables under
 // /var/lib/vmcap/out of its own writable layer. This runtime asks for that (SIGUSR1 to the launcher, then the answer in ctl/state of the
 // writable layer, which the node reads from the upper directory like everything else), and turns the files of out/ into the layer of a snapshot
-// image: they are the files of /disk/ of the image the next pod boots from. The image the snapshot grows is the disk image of the pod, not the
+// image: they are the files at the root of the image the next pod boots from (the node mounts it at /disk of the pod). The image the snapshot grows is the disk image of the pod, not the
 // image of the launcher.
 
 // ErrVMDepth says the saved state of a VM has reached the limit of disk layers: the last saved state stays and nothing newer is saved.
@@ -169,7 +169,7 @@ func (r *VMRuntime) PrepareCapture(ctx context.Context, c Container) error {
 	return r.requestCapture(ctx, c)
 }
 
-// Diff is the writable layer of the container; for a VM it is the files the launcher saved, as files of /disk/. A live VM is asked to save
+// Diff is the writable layer of the container; for a VM it is the files the launcher saved, as the files of the root of the disk image (/disk of the pod). A live VM is asked to save
 // its disk first (before the freeze, never during it); a VM that has ended has saved the last layer already, and how that went is in ctl/final.
 func (r *VMRuntime) Diff(ctx context.Context, c Container, freeze bool, pol snapshot.Policy) (io.ReadCloser, error) {
 	if !c.VM {
@@ -356,7 +356,8 @@ const maxVMSupersededBytes = 64 << 10
 // maxVMTopBytes bounds the file that names the newest layer.
 const maxVMTopBytes = 256
 
-// vmDiskLayer turns the tar of the writable layer into the layer of a snapshot image: the files the launcher saved, as files of /disk/ and
+// vmDiskLayer turns the tar of the writable layer into the layer of a snapshot image: the files the launcher saved, at the ROOT of the image (the node
+// mounts the image at /disk of the pod, so the root of the image is the /disk the launcher reads: top, snap-NNNN.qcow2, OVMF_VARS.fd) and
 // nothing else (its other files, its temporary files and whatever else is in the layer are not part of the state). A layer file over the size
 // limit is refused, not skipped: a chain without one of its layers is not a disk. The newest-layer name must name a layer that is there.
 func vmDiskLayer(rc io.ReadCloser, pol snapshot.Policy) io.ReadCloser {
@@ -384,7 +385,6 @@ func rewriteVMLayer(in io.Reader, out io.Writer, pol snapshot.Policy) error {
 	seen := map[string]bool{}
 	var superseded []string
 	top := ""
-	wroteDir := false
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -419,13 +419,7 @@ func rewriteVMLayer(in io.Reader, out io.Writer, pol snapshot.Policy) error {
 		if pol.MaxFileSize > 0 && h.Size > pol.MaxFileSize {
 			return fmt.Errorf("%w: the disk layer %s is %d bytes, over the limit of %d bytes for one file", snapshot.ErrQuota, rest, h.Size, pol.MaxFileSize)
 		}
-		if !wroteDir {
-			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "disk/", Mode: 0o755}); err != nil {
-				return err
-			}
-			wroteDir = true
-		}
-		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "disk/" + rest, Mode: 0o644, Size: h.Size, ModTime: h.ModTime}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: rest, Mode: 0o644, Size: h.Size, ModTime: h.ModTime}); err != nil {
 			return err
 		}
 		if rest == vm.CaptureTopName {
@@ -452,13 +446,7 @@ func rewriteVMLayer(in io.Reader, out io.Writer, pol snapshot.Policy) error {
 		if seen[name] {
 			continue
 		}
-		if !wroteDir {
-			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "disk/", Mode: 0o755}); err != nil {
-				return err
-			}
-			wroteDir = true
-		}
-		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "disk/.wh." + name, Mode: 0o644}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: ".wh." + name, Mode: 0o644}); err != nil {
 			return err
 		}
 	}

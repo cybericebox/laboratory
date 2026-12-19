@@ -32,7 +32,7 @@ const exportChunkSize = 1 << 20
 const exportFormat = "tar+gzip; OCI layer: whiteouts as .wh.<name>, opaque directories as .wh..wh..opq"
 
 // exportFormatVM says what the archive of a vm device holds (SnapshotMeta.format).
-const exportFormatVM = exportFormat + "; files of /disk/: qcow2 layers snap-NNNN.qcow2 (relative backing names), top = the newest layer, OVMF_VARS.fd"
+const exportFormatVM = exportFormat + "; files at the root of the disk image (the /disk of the pod): qcow2 layers snap-NNNN.qcow2 (relative backing names), top = the newest layer, OVMF_VARS.fd"
 
 // SetRegistryAddr tells the agent where the registry gate is, as it reaches it (host:port). Snapshot export reads the snapshots from there.
 func (h *Handler) SetRegistryAddr(addr string) { h.registryAddr = addr }
@@ -148,7 +148,8 @@ func (h *Handler) ExportDeviceSnapshot(in *protobuf.DeviceSnapshotRequest, strea
 	return exportImage(ctx, snap.img, meta, exportChunkSize, stream.Send)
 }
 
-// diskTopOf is the content of /disk/top of the newest snapshot layer that has one: the name of the newest qcow2 layer of a vm device's state.
+// diskTopOf is the content of the file top (the /disk/top of the pod) of the newest snapshot layer that has one: the name of the newest qcow2
+// layer of a vm device's state. A layer made before the disk was at the root of the image kept it as disk/top, which is read too.
 func diskTopOf(img v1.Image) (string, error) {
 	chain, err := snapshot.ChainOf(img)
 	if err != nil {
@@ -167,7 +168,7 @@ func diskTopOf(img v1.Image) (string, error) {
 			return top, nil
 		}
 	}
-	return "", fmt.Errorf("no layer names the newest disk file (/disk/top)")
+	return "", fmt.Errorf("no layer names the newest disk file (top)")
 }
 
 func topInLayer(l v1.Layer) (string, bool, error) {
@@ -185,7 +186,7 @@ func topInLayer(l v1.Layer) (string, bool, error) {
 		if err != nil {
 			return "", false, err
 		}
-		if path.Clean(h.Name) == "disk/top" && h.Typeflag == tar.TypeReg && h.Size <= 256 {
+		if n := path.Clean(h.Name); (n == "top" || n == "disk/top") && h.Typeflag == tar.TypeReg && h.Size <= 256 {
 			b, err := io.ReadAll(io.LimitReader(tr, 257))
 			return strings.TrimSpace(string(b)), err == nil, err
 		}

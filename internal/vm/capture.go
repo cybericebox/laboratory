@@ -21,14 +21,14 @@ import (
 // takes the writes) and copies the frozen layer into the container's own writable layer, where the node-state engine already looks:
 //
 //	/var/lib/vmcap/out/snap-0007.qcow2   the frozen layer, its backing name rewritten to the plain name it has in the image
-//	/var/lib/vmcap/out/top               the name of the newest layer (the new content of /disk/top of the state)
+//	/var/lib/vmcap/out/top               the name of the newest layer (the new content of /disk/top of the state, as the pod sees it)
 //	/var/lib/vmcap/out/OVMF_VARS.fd      the UEFI variables, when they changed
 //	/var/lib/vmcap/dirty                 a counter that moves while the guest writes (so the engine notices a change)
 //	/var/lib/vmcap/ctl/state             the answer to the engine's request (JSON, CaptureState)
 //	/var/lib/vmcap/ctl/final             how the last capture at the end of the run went (JSON, CaptureState)
 //
 // The engine asks for a capture with SIGUSR1 to this process and reads ctl/state; nothing in these paths is in the guest's reach, and nothing
-// the engine writes is trusted here: the request carries no data. The engine puts the files of out/ under /disk/ in a snapshot image; a
+// the engine writes is trusted here: the request carries no data. The engine puts the files of out/ at the root of a snapshot image (the pod sees it as /disk); a
 // device restored from it boots the chain top points to, and a new overlay starts on top.
 const (
 	CaptureDir       = "/var/lib/vmcap"
