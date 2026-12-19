@@ -136,6 +136,14 @@ func (c *Config) PreflightInput() PreflightInput {
 	}
 }
 
+// NodeStatePreflightInput is the start-up check of node-state: what it uses (the containerd root with a snapshotter, the CRI socket, the
+// node-agent's push relay that answers and reaches the gate) and nothing it does not have. It holds no registry credential and no certificate
+// authority and has no path to the registry of its own, so the registry itself is not asked here (the node-agent's relay speaks to it); the
+// runtime observer is the node-agent's.
+func (c *Config) NodeStatePreflightInput() PreflightInput {
+	return c.PreflightInput().ForNodeState(c.StatePushSocket)
+}
+
 // Apply switches off in the configuration what the node cannot do, so the node-agent starts without it instead of failing.
 func (c *Config) Apply(r PreflightResult) {
 	if _, bad := IsUnavailable(r.StatePersistence); bad {

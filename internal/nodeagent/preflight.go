@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cybericebox/laboratory/internal/devicestate"
 	"github.com/cybericebox/laboratory/internal/imagecache"
 	"github.com/cybericebox/laboratory/internal/names"
 	pubnames "github.com/cybericebox/laboratory/pkg/names"
@@ -100,11 +101,24 @@ type PreflightInput struct {
 	ContainerdRoot, CRISock  string
 	CgroupRoot               string
 	RegistryAddr             string
+	// PushSocket is the unix socket of the node-agent's registry relay on which the snapshots are pushed. When it is set, persistence is
+	// checked as node-state uses it: node-state has no credential and no path to the registry of its own, so what is asked is that the relay
+	// answers and reaches the gate, not the registry itself (RegistryAddr, RegistryCAFile and RegistryTokenFile are not looked at).
+	PushSocket string
 	// RegistryCAFile and RegistryTokenFile: how the check speaks to the gate (TLS trusting that authority, the node-agent's own token);
 	// empty: plain http without a token (a development setup, the tests).
 	RegistryCAFile, RegistryTokenFile string
 	// RegistryInsecureDev: plain http and no token (a development setup); without it a missing CA file is a failed check.
 	RegistryInsecureDev bool
+}
+
+// ForNodeState narrows an input to what node-state uses: persistence only, checked through the node-agent's push relay on pushSocket, with no
+// registry address, certificate authority or token (node-state has none of them).
+func (in PreflightInput) ForNodeState(pushSocket string) PreflightInput {
+	in.Observation = false
+	in.PushSocket = pushSocket
+	in.RegistryAddr, in.RegistryCAFile, in.RegistryTokenFile, in.RegistryInsecureDev = "", "", "", false
+	return in
 }
 
 // PreflightResult is what the node supports.
@@ -164,6 +178,9 @@ func checkPersistence(ctx context.Context, cfg PreflightInput) error {
 	if err := checkSocket(cfg.CRISock); err != nil {
 		return err
 	}
+	if cfg.PushSocket != "" {
+		return checkPushRelay(ctx, cfg.PushSocket)
+	}
 	if cfg.RegistryCAFile == "" && !cfg.RegistryInsecureDev {
 		return fail(CodeSnapshotRegistry, "no certificate authority for the registry (STATE_REGISTRY_CA_FILE): the node's token would travel in the clear")
 	}
@@ -172,6 +189,39 @@ func checkPersistence(ctx context.Context, cfg PreflightInput) error {
 	}
 	return checkRegistry(ctx, cfg.RegistryAddr, cfg.RegistryCAFile, cfg.RegistryTokenFile)
 }
+
+// checkPushRelay asks the push socket of the node-agent's relay for a manifest that is not there: any answer that is not a server error shows
+// that the relay is up and that it reaches the gate (a relay that cannot answers 502 or 503, and a missing socket is the node-agent not being
+// up yet; the check is retried). It sends no credential: the relay adds the node's own.
+func checkPushRelay(ctx context.Context, sock string) error {
+	fi, err := os.Stat(sock)
+	if err != nil {
+		return fail(CodeSnapshotRegistry, "the push socket %s of the node-agent's registry relay is not there (%v)", sock, err)
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fail(CodeSnapshotRegistry, "%s is not a socket", sock)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "http://relay"+pushProbePath, nil)
+	if err != nil {
+		return fail(CodeSnapshotRegistry, "the registry relay probe: %v", err)
+	}
+	tr := devicestate.UnixTransport(sock)
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr}).Do(req)
+	if err != nil {
+		return fail(CodeSnapshotRegistry, "the registry relay of the node-agent on %s does not answer: %v", sock, err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return fail(CodeSnapshotRegistry, "the registry relay of the node-agent answers %d: it does not reach the snapshot registry", resp.StatusCode)
+	}
+	return nil
+}
+
+// pushProbePath is under what the push socket allows (/v2/lab/<namespace>/<lab>/<device>/...) and names nothing that exists.
+const pushProbePath = "/v2/lab/preflight/node/state/manifests/preflight"
 
 // checkRegistry asks the snapshot registry for its API root: any HTTP answer that is not a server error shows it is there (401 is
 // the registry asking for the credentials the node-agent has).

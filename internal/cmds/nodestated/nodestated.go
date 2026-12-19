@@ -43,11 +43,6 @@ func init() {
 	utilruntime.Must(laboratoryv1alpha1.AddToScheme(scheme))
 }
 
-// relayAddr is the registry as this process sees it: the node-agent's relay on the loopback of the node.
-func relayAddr(cfg *nodeagent.Config) string {
-	return fmt.Sprintf("127.0.0.1:%d", cfg.StateForwardPort)
-}
-
 // Run is the command "/node node-state".
 func Run() {
 	journalLog, journal := errorlog.Setup("node-state", errorlog.Instance(), zap.New())
@@ -114,9 +109,7 @@ func Setup(mgr ctrl.Manager, cfg *nodeagent.Config, log logr.Logger) error {
 	annotator := &nodeagent.NodeAnnotator{Client: mgr.GetClient(), NodeName: cfg.NodeName, Recorder: rec}
 
 	asked := cfg.StatePersistence
-	input := cfg.PreflightInput()
-	input.Observation = false           // the runtime observer is the node-agent's
-	input.RegistryAddr = relayAddr(cfg) // no direct path to the registry: through the node-agent's relay
+	input := cfg.NodeStatePreflightInput()
 	pre := nodeagent.Preflight(context.Background(), input)
 	for _, f := range pre.Failures() {
 		log.Info("WARNING: not available on this node, switched off", "reason", f)
