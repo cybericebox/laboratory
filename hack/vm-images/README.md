@@ -1,6 +1,6 @@
 # VM disk images
 
-Recipes for the OCI images of VM disks of the `vm` device profile (the disk contract: `/disk/<qcow2>` and `/disk/top`, see `Dockerfile.disk`).
+Recipes for the OCI images of VM disks of the `vm` device profile (the disk contract: the qcow2 and the file `top` at the **root** of the image, which the node mounts at `/disk` of the pod, so the launcher reads `/disk/top`; see `Dockerfile.disk`).
 They are built on a builder or a cluster node, not on a workstation.
 
 | Recipe | Result | Needs |

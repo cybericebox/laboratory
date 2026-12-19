@@ -690,7 +690,7 @@ kernel is built by `.github/workflows/guest-kernel.yml` from `kernel/microvm/cyb
 
 **The vm profile (full virtual machine).** `vm.enabled` (off by default) offers `profile: vm`: the pod of the device is an ordinary pod whose one container is the
 launcher image `vm.launcherImage` (QEMU, `/vm run`), pulled through the image cache and pinned like the node-agent image. The disk is not delivered by
-the node-agent: it ships inside the device's own OCI image (files under `/disk/`, `/disk/top` names the qcow2 to boot) and is mounted read-only at
+the node-agent: it ships inside the device's own OCI image (the qcow2 files and the file `top`, which names the qcow2 to boot, at the root of the image) and is mounted read-only at
 `/disk` as a Kubernetes image volume (Kubernetes 1.35, containerd 2.1 or newer). The team's writes go to an overlay on an emptyDir (the device's
 `vm.diskSizeGi`, else `vm.defaultDiskSizeGi`, plus 1 GiB), kept over container restarts and guest reboots and lost with the pod. The guest gets the device's
 `cpuLimit` (rounded up) and `memoryLimit`, else `vm.defaultCPUs` and `vm.defaultMemory`; the pod requests and limits that plus `vm.overhead`, and the
