@@ -87,11 +87,11 @@ func resolvConf(servers []netip.Addr) []byte {
 // linuxInterfaceCommands is the list of ip commands that give an interface its configuration: up, the global addresses replaced, the
 // routes replaced.
 func linuxInterfaceCommands(name string, ic iface) [][]string {
-	cmds := [][]string{
-		{"ip", "link", "set", "dev", name, "up"},
+	cmds := make([][]string, 0, 2+len(ic.addrs)+len(ic.routes))
+	cmds = append(cmds,
+		[]string{"ip", "link", "set", "dev", name, "up"},
 		// The link-local address is not ours to remove: IPv6 neighbour discovery stands on it.
-		{"ip", "addr", "flush", "dev", name, "scope", "global"},
-	}
+		[]string{"ip", "addr", "flush", "dev", name, "scope", "global"})
 	for _, a := range ic.addrs {
 		cmds = append(cmds, []string{"ip", "addr", "add", a.String(), "dev", name})
 	}

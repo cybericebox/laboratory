@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// maxWindowsHostname is the length of a NetBIOS name, which a Windows computer name is.
+const maxWindowsHostname = 15
+
 type osConfigurator struct{}
 
 func (osConfigurator) SetHostname(name string) (bool, error) {

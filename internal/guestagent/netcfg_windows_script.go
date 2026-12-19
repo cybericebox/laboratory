@@ -53,6 +53,3 @@ func windowsHostnameScript(name string) string {
 
 // psq is a PowerShell single-quoted string.
 func psq(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-
-// maxWindowsHostname is the length of a NetBIOS name, which a Windows computer name is.
-const maxWindowsHostname = 15
