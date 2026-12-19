@@ -39,7 +39,9 @@ func TestRecordedRowOfAGonePortIsAcknowledgedAfterARestart(t *testing.T) {
 		t.Fatalf("after another restart: %v", err)
 	}
 
-	// what is not recorded is not acknowledged: the same call as before the fix, and the callers that have no record
+	// what is not recorded is not acknowledged: the same call as before the fix, and the callers that have no record. A process that
+	// has not been asked through the record (r2 has: it remembers the row now) is the one to ask.
+	r2, _ = newProcess(map[string]ovsdb.Row{})
 	if err := r2.DelVethWithFlowsExpected(key, "pod", row); !errors.Is(err, ErrPortOwnerUnknown) {
 		t.Fatalf("a row that nothing recorded and this process did not retire must not be acknowledged: %v", err)
 	}
