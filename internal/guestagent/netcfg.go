@@ -9,49 +9,37 @@ import (
 	"strings"
 )
 
-// The configuration commands. They are not in the QEMU guest agent: they are ours (the prefix ice-), added so the host can give a guest
-// that has no cloud-init or other first-boot machinery its name and its addresses. Both are idempotent: the host may send them at every
-// boot. A guest with cloud-init gets the same from its seed disk and does not need them.
+// The configuration command. It is not in the QEMU guest agent: it is ours (the prefix cib-), added so the host can give a guest that has
+// no cloud-init or other first-boot machinery its name and its addresses. It is idempotent: the host may send it at every boot.
 const (
-	// CommandSetHostname is {"execute":"ice-set-hostname","arguments":{"name":"web1"}}; the answer is {"reboot-required":false}.
-	CommandSetHostname = "ice-set-hostname"
-	// CommandSetNetwork is {"execute":"ice-set-network","arguments":{"interfaces":[...]}} (see NetworkConfig); the answer is
-	// {"applied":N}, the number of interfaces configured.
-	CommandSetNetwork = "ice-set-network"
+	// CommandSetNetwork is {"execute":"cib-set-network","arguments":{"hostname":"web1","interfaces":[...]}} (see NetworkConfig); the
+	// answer is {"return":{}}. The Windows computer name is taken at the next boot.
+	CommandSetNetwork = "cib-set-network"
 )
 
-// HostnameRequest is the argument of ice-set-hostname.
-type HostnameRequest struct {
-	Name string `json:"name"`
-}
-
-// HostnameResult is the answer of ice-set-hostname. RebootRequired is true when the system takes the new name only at its next boot
-// (Windows).
-type HostnameResult struct {
-	RebootRequired bool `json:"reboot-required"`
-}
-
-// NetworkConfig is the argument of ice-set-network: the static configuration of the interfaces that are named. An interface is found by
-// its MAC address (the MAC of the guest NIC is the one of the pod interface, so the host knows it); an interface that is not named is
-// left as it is. For a named interface the addresses and the routes the agent sets replace the ones the interface has: DHCP is
-// turned off on it, and the addresses it got before (except the IPv6 link-local one) are removed.
+// NetworkConfig is the argument of cib-set-network. Hostname is optional (empty: left as it is). An interface is found by its MAC address
+// (the MAC of the guest NIC is the one of the pod interface, so the host knows it; case does not matter, ":" or "-" between the octets);
+// an interface that is not named is left as it is, and an unknown MAC is an error that names it. A named interface is configured
+// completely: the addresses and routes it had (except the IPv6 link-local address) are replaced by the ones given, or by DHCP.
 type NetworkConfig struct {
-	Interfaces []InterfaceConfig `json:"interfaces"`
+	Hostname   string            `json:"hostname,omitempty"`
+	Interfaces []InterfaceConfig `json:"interfaces,omitempty"`
 }
 
 // InterfaceConfig is the configuration of one interface.
 type InterfaceConfig struct {
-	// MAC is the hardware address, "52:54:00:12:34:56" (a "-" between the octets is accepted too).
+	// MAC is the hardware address, "52:54:00:12:34:56".
 	MAC string `json:"mac"`
-	// Addresses are the addresses of the interface with their prefix length, "10.0.0.5/24", "fd00::5/64".
-	Addresses []string `json:"addresses"`
-	// Gateway is the next hop of the default route of its family, an address that is reachable from one of the addresses (or is set on-link
-	// when it is not inside any of their prefixes).
+	// DHCP turns DHCP (IPv4) on for the interface and drops its static configuration; it excludes addresses, gateway and routes.
+	DHCP bool `json:"dhcp,omitempty"`
+	// Addresses are the addresses of the interface with their prefix length, "10.0.0.5/24" (IPv6 works as well, "fd00::5/64").
+	Addresses []string `json:"addresses,omitempty"`
+	// Gateway is the next hop of the default route of its family (set on-link when it is not inside any prefix of the addresses).
 	Gateway string `json:"gateway,omitempty"`
 	// Routes are the further routes through this interface.
 	Routes []RouteConfig `json:"routes,omitempty"`
-	// DNS are the name servers of the interface. On Linux the file /etc/resolv.conf is rewritten when the system has no resolvectl; the
-	// name servers of all the interfaces of one call go together into it.
+	// DNS are the name servers of the interface. On Linux /etc/resolv.conf is rewritten when the system has no resolvectl; the name servers
+	// of all the interfaces of one call go together into it.
 	DNS []string `json:"dns,omitempty"`
 }
 
@@ -89,6 +77,7 @@ type route struct {
 // iface is a validated InterfaceConfig.
 type iface struct {
 	mac    string // lower case, colons
+	dhcp   bool
 	addrs  []netip.Prefix
 	routes []route
 	dns    []netip.Addr
@@ -108,8 +97,16 @@ func (r route) onlink(addrs []netip.Prefix) bool {
 
 // validate checks a NetworkConfig and returns it in parsed form.
 func (c NetworkConfig) validate() ([]iface, error) {
-	if len(c.Interfaces) == 0 || len(c.Interfaces) > maxInterfaces {
-		return nil, fmt.Errorf("interfaces: between 1 and %d are required", maxInterfaces)
+	if c.Hostname != "" {
+		if err := validHostname(c.Hostname); err != nil {
+			return nil, fmt.Errorf("hostname: %w", err)
+		}
+	}
+	if len(c.Interfaces) == 0 && c.Hostname == "" {
+		return nil, fmt.Errorf("nothing to do: give a hostname or interfaces")
+	}
+	if len(c.Interfaces) > maxInterfaces {
+		return nil, fmt.Errorf("interfaces: at most %d", maxInterfaces)
 	}
 	seen := map[string]bool{}
 	out := make([]iface, 0, len(c.Interfaces))
@@ -134,6 +131,12 @@ func (ic InterfaceConfig) validate() (iface, error) {
 		return v, fmt.Errorf("mac %q is not an Ethernet address", ic.MAC)
 	}
 	v.mac = hw.String()
+	if ic.DHCP {
+		if len(ic.Addresses) > 0 || ic.Gateway != "" || len(ic.Routes) > 0 {
+			return v, fmt.Errorf("dhcp excludes addresses, gateway and routes")
+		}
+		v.dhcp = true
+	}
 	if len(ic.Addresses) > maxAddresses || len(ic.Routes) > maxRoutes || len(ic.DNS) > maxDNS {
 		return v, fmt.Errorf("at most %d addresses, %d routes and %d name servers", maxAddresses, maxRoutes, maxDNS)
 	}
@@ -211,21 +214,6 @@ func (r RouteConfig) validate() (route, error) {
 	return route{dest: p.Masked(), via: via}, nil
 }
 
-func (a *Agent) setHostname(args json.RawMessage) (any, error) {
-	var in HostnameRequest
-	if err := decodeArgs(args, &in); err != nil {
-		return nil, err
-	}
-	if err := validHostname(in.Name); err != nil {
-		return nil, failf("name: %v", err)
-	}
-	reboot, err := a.config.SetHostname(in.Name)
-	if err != nil {
-		return nil, failf("set the host name: %v", err)
-	}
-	return HostnameResult{RebootRequired: reboot}, nil
-}
-
 func (a *Agent) setNetwork(args json.RawMessage) (any, error) {
 	var in NetworkConfig
 	if err := decodeArgs(args, &in); err != nil {
@@ -235,10 +223,17 @@ func (a *Agent) setNetwork(args json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, failf("%v", err)
 	}
-	if err := a.config.SetNetwork(ifaces); err != nil {
-		return nil, failf("set the network: %v", err)
+	if in.Hostname != "" {
+		if _, err := a.config.SetHostname(in.Hostname); err != nil {
+			return nil, failf("set the host name: %v", err)
+		}
 	}
-	return map[string]int{"applied": len(ifaces)}, nil
+	if len(ifaces) > 0 {
+		if err := a.config.SetNetwork(ifaces); err != nil {
+			return nil, failf("set the network: %v", err)
+		}
+	}
+	return struct{}{}, nil
 }
 
 // Configurator applies the configuration to the system the agent runs in. The default one is the operating system's (Linux with the ip

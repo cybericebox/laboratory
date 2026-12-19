@@ -3319,7 +3319,7 @@ cluster-wide role, and `AGENT_EXEC_ENABLED=true`; when it is off the call answer
   `timeout_seconds` 60 by default and 900 at most. When the time ends the call answers `timed_out` and stops waiting; the process may keep running in
   the device.
 - The device must belong to the caller's tenant (`NOT_FOUND` otherwise) and have a running pod (`FAILED_PRECONDITION` otherwise).
-- The guest agent also takes two configuration commands of its own, `ice-set-hostname` and `ice-set-network` (static addresses, routes and name servers by
+- The guest agent also takes one configuration command of its own, `cib-set-network` (host name, and static addresses, routes, name servers or DHCP by
   the MAC of the interface; Linux with `ip`, Windows with PowerShell): see `cmd/guestagent/INSTALL.md`.
 ## Priority and sizing of the pods
 

@@ -217,38 +217,81 @@ type fakeConfig struct {
 func (f *fakeConfig) SetHostname(n string) (bool, error) { f.host = n; return f.reboot, f.err }
 func (f *fakeConfig) SetNetwork(i []iface) error         { f.ifaces = i; return f.err }
 
-func TestConfigurationCommands(t *testing.T) {
-	cfg := &fakeConfig{reboot: true}
+func TestSetNetworkCommand(t *testing.T) {
+	cfg := &fakeConfig{}
 	c := start(t, Options{Config: cfg})
-	if got := c.ok(CommandSetHostname, map[string]any{"name": "web1"}); got["reboot-required"] != true || cfg.host != "web1" {
-		t.Fatalf("hostname: %v %q", got, cfg.host)
+	args := NetworkConfig{Hostname: "web1", Interfaces: []InterfaceConfig{iface1()}}
+	r := c.call(CommandSetNetwork, args)
+	if r.Error != nil || string(r.Return) != "{}" || cfg.host != "web1" || len(cfg.ifaces) != 1 || cfg.ifaces[0].mac != "52:54:00:ab:cd:ef" {
+		t.Fatalf("reply %+v %s, host %q, ifaces %v", r.Error, r.Return, cfg.host, cfg.ifaces)
 	}
-	if e := c.fails(CommandSetHostname, map[string]any{"name": "bad name"}); !strings.Contains(e.Desc, "name") {
-		t.Fatalf("bad name: %+v", e)
+	// the host name alone, and the interfaces alone
+	cfg.host, cfg.ifaces = "", nil
+	c.ok(CommandSetNetwork, NetworkConfig{Hostname: "db"})
+	if cfg.host != "db" || cfg.ifaces != nil {
+		t.Fatalf("host only: %q %v", cfg.host, cfg.ifaces)
 	}
-	c.fails(CommandSetHostname, nil)
-	if cfg.host != "web1" {
-		t.Fatal("a refused name must not reach the system")
+	cfg.host = ""
+	c.ok(CommandSetNetwork, NetworkConfig{Interfaces: []InterfaceConfig{{MAC: "AA-BB-CC-DD-EE-01", DHCP: true}}})
+	if cfg.host != "" || len(cfg.ifaces) != 1 || !cfg.ifaces[0].dhcp || cfg.ifaces[0].mac != "aa:bb:cc:dd:ee:01" {
+		t.Fatalf("dhcp: %q %v", cfg.host, cfg.ifaces)
 	}
 
-	if got := c.ok(CommandSetNetwork, NetworkConfig{Interfaces: []InterfaceConfig{iface1()}}); got["applied"] != float64(1) || len(cfg.ifaces) != 1 {
-		t.Fatalf("network: %v %v", got, cfg.ifaces)
+	// a refused request reaches nothing
+	cfg.host, cfg.ifaces = "", nil
+	for name, bad := range map[string]NetworkConfig{
+		"empty":         {},
+		"bad host":      {Hostname: "bad name", Interfaces: []InterfaceConfig{iface1()}},
+		"bad mac":       {Interfaces: []InterfaceConfig{{MAC: "bad"}}},
+		"dhcp+address":  {Interfaces: []InterfaceConfig{{MAC: "52:54:00:00:00:01", DHCP: true, Addresses: []string{"10.0.0.5/24"}}}},
+		"dhcp+gateway":  {Interfaces: []InterfaceConfig{{MAC: "52:54:00:00:00:01", DHCP: true, Gateway: "10.0.0.1"}}},
+		"too many ifcs": {Interfaces: make([]InterfaceConfig, maxInterfaces+1)},
+	} {
+		if e := c.fails(CommandSetNetwork, bad); e.Class != "GenericError" {
+			t.Errorf("%s: %+v", name, e)
+		}
 	}
-	cfg.ifaces = nil
-	if e := c.fails(CommandSetNetwork, NetworkConfig{Interfaces: []InterfaceConfig{{MAC: "bad"}}}); !strings.Contains(e.Desc, "interfaces[0]") || cfg.ifaces != nil {
-		t.Fatalf("bad interface: %+v", e)
+	if cfg.host != "" || cfg.ifaces != nil {
+		t.Fatal("a refused request must not reach the system")
 	}
-	cfg.err = errors.New("no adapter")
-	if e := c.fails(CommandSetNetwork, NetworkConfig{Interfaces: []InterfaceConfig{iface1()}}); !strings.Contains(e.Desc, "no adapter") {
+	cfg.err = errors.New("no interface has the MAC 52:54:00:ab:cd:ef")
+	if e := c.fails(CommandSetNetwork, args); !strings.Contains(e.Desc, "52:54:00:ab:cd:ef") {
 		t.Fatalf("system error: %+v", e)
 	}
-
 	got := c.ok("guest-info", nil)
-	have := map[string]bool{}
+	found := false
 	for _, v := range got["supported_commands"].([]any) {
-		have[v.(map[string]any)["name"].(string)] = true
+		found = found || v.(map[string]any)["name"] == CommandSetNetwork
 	}
-	if !have[CommandSetHostname] || !have[CommandSetNetwork] {
-		t.Fatal("guest-info must list the configuration commands")
+	if !found {
+		t.Fatal("guest-info must list " + CommandSetNetwork)
+	}
+}
+
+func TestLinuxDHCP(t *testing.T) {
+	v, _ := NetworkConfig{Interfaces: []InterfaceConfig{{MAC: "52:54:00:ab:cd:ef", DHCP: true}}}.validate()
+	f := newFakeOps("dhclient")
+	if err := linuxSetNetwork(f, v); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ip link set dev eth1 up", "ip addr flush dev eth1 scope global", "dhclient -4 -nw eth1"}
+	if !reflect.DeepEqual(f.cmds, want) {
+		t.Fatalf("commands %v", f.cmds)
+	}
+	if err := linuxSetNetwork(newFakeOps(), v); err == nil || !strings.Contains(err.Error(), "DHCP client") {
+		t.Fatalf("no client: %v", err)
+	}
+}
+
+func TestWindowsDHCPScript(t *testing.T) {
+	v, _ := NetworkConfig{Interfaces: []InterfaceConfig{{MAC: "52:54:00:ab:cd:ef", DHCP: true}}}.validate()
+	s := windowsNetworkScript(v)
+	for _, want := range []string{"-AddressFamily IPv4 -Dhcp Enabled", "-AddressFamily IPv6 -Dhcp Disabled", "-ResetServerAddresses"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the script lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "New-NetIPAddress") {
+		t.Error("a DHCP interface gets no static address")
 	}
 }

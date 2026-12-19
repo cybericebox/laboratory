@@ -18,7 +18,11 @@ func windowsNetworkScript(ifaces []iface) string {
 		fmt.Fprintf(&b, "if (-not $a) { throw %s }\n", psq("no network adapter has the MAC "+mac))
 		b.WriteString("$i = @($a)[0].ifIndex\n")
 		for _, fam := range []string{"IPv4", "IPv6"} {
-			fmt.Fprintf(&b, "Set-NetIPInterface -InterfaceIndex $i -AddressFamily %s -Dhcp Disabled\n", fam)
+			dhcp := "Disabled"
+			if ic.dhcp && fam == "IPv4" {
+				dhcp = "Enabled"
+			}
+			fmt.Fprintf(&b, "Set-NetIPInterface -InterfaceIndex $i -AddressFamily %s -Dhcp %s\n", fam, dhcp)
 			fmt.Fprintf(&b, "Get-NetRoute -InterfaceIndex $i -AddressFamily %s -ErrorAction SilentlyContinue | Where-Object { $_.NextHop -ne '0.0.0.0' -and $_.NextHop -ne '::' -and $_.DestinationPrefix -notlike 'ff*' } | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue\n", fam)
 			fmt.Fprintf(&b, "Get-NetIPAddress -InterfaceIndex $i -AddressFamily %s -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike 'fe80*' -and $_.IPAddress -notlike '169.254.*' } | Remove-NetIPAddress -Confirm:$false\n", fam)
 		}
@@ -34,6 +38,9 @@ func windowsNetworkScript(ifaces []iface) string {
 				hop = r.via.String()
 			}
 			fmt.Fprintf(&b, "New-NetRoute -InterfaceIndex $i -DestinationPrefix %s -NextHop %s | Out-Null\n", psq(r.dest.String()), psq(hop))
+		}
+		if ic.dhcp && len(ic.dns) == 0 {
+			b.WriteString("Set-DnsClientServerAddress -InterfaceIndex $i -ResetServerAddresses\n")
 		}
 		if len(ic.dns) > 0 {
 			servers := make([]string, 0, len(ic.dns))

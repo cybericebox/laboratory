@@ -57,6 +57,11 @@ func linuxSetNetwork(ops osOps, ifaces []iface) error {
 				return err
 			}
 		}
+		if ic.dhcp {
+			if err := linuxStartDHCP(ops, name); err != nil {
+				return err
+			}
+		}
 		if len(ic.dns) > 0 && ops.have("resolvectl") {
 			args := []string{"dns", name}
 			for _, d := range ic.dns {
@@ -73,6 +78,17 @@ func linuxSetNetwork(ops osOps, ifaces []iface) error {
 		return ops.writeFile(pathResolvConf, resolvConf(resolv))
 	}
 	return nil
+}
+
+// linuxStartDHCP asks for an address with the first DHCP client the system has, in the background.
+func linuxStartDHCP(ops osOps, name string) error {
+	clients := [][]string{{"dhcpcd", "-4", "-b", name}, {"dhclient", "-4", "-nw", name}, {"udhcpc", "-b", "-i", name}}
+	for _, c := range clients {
+		if ops.have(c[0]) {
+			return ops.run(c[0], c[1:]...)
+		}
+	}
+	return fmt.Errorf("the system has no DHCP client (dhcpcd, dhclient or udhcpc)")
 }
 
 func resolvConf(servers []netip.Addr) []byte {

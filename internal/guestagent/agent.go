@@ -40,7 +40,7 @@ type Options struct {
 	Power func(mode string) error
 	// MaxLine is the longest accepted command line; zero is DefaultMaxLine.
 	MaxLine int
-	// Config applies ice-set-hostname and ice-set-network; nil is the operating system's.
+	// Config applies cib-set-network; nil is the operating system's.
 	Config Configurator
 }
 
@@ -94,7 +94,6 @@ func New(o Options) *Agent {
 		"guest-file-write":   a.files.write,
 		"guest-file-close":   a.files.close,
 		"guest-shutdown":     a.shutdown,
-		CommandSetHostname:   a.setHostname,
 		CommandSetNetwork:    a.setNetwork,
 	}
 	return a
