@@ -185,6 +185,17 @@ type DeviceTemplate struct {
 	// replaced. The list is in the Secret <device>-bootstrap, never here.
 	// +optional
 	Bootstrap *DeviceBootstrapSpec `json:"bootstrap,omitempty"`
+	// Stopped keeps the device switched off: its pod is gone and nothing is scheduled for it, and a device with state persistence takes
+	// its exit snapshot first and starts from it again when this is false (the same as a suspended group does for every device). The
+	// management agent sets it (StopDevices, StartDevices); it does not recreate the device.
+	// +optional
+	Stopped bool `json:"stopped,omitempty"`
+	// Revision identifies the incarnation of the device template: a change of any other field, or of the revision, makes the operator
+	// replace the device (delete it and create it again from the new template). The management agent raises it when it replaces a
+	// device whose template did not change (new files in the bootstrap list). Stopped does not count.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Revision int32 `json:"revision,omitempty"`
 }
 
 // InternetPolicy is whether a device may use an Internet gateway of its lab.

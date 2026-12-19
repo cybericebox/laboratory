@@ -221,7 +221,7 @@ func (r *DeviceReconciler) devicePods(ctx context.Context, device *laboratoryv1a
 // it timed out. The pod name carries an incarnation number, so a replacement
 // never shares a name (and an OVS port) with the pod it replaces.
 func (r *DeviceReconciler) reconcilePod(ctx context.Context, device *laboratoryv1alpha1.Device) (ctrl.Result, error) {
-	suspended, err := r.labGroupSuspended(ctx, device.Namespace)
+	suspended, err := r.deviceSuspended(ctx, device)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

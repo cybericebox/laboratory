@@ -262,7 +262,7 @@ func DeviceRequests(spec *laboratoryv1alpha1.DeviceResources, defaults DeviceDef
 func LabNeed(spec *laboratoryv1alpha1.LabSpec, defaults DeviceDefaults) (cpu, mem int64) {
 	for i := range spec.Devices {
 		d := &spec.Devices[i]
-		if d.Type != laboratoryv1alpha1.DeviceTypeContainer || CheckProfileDeviceMemory(d.Profile, d.Name, d.Resources, defaults) != nil {
+		if d.Type != laboratoryv1alpha1.DeviceTypeContainer || d.Stopped || CheckProfileDeviceMemory(d.Profile, d.Name, d.Resources, defaults) != nil {
 			continue
 		}
 		if r := DeviceRequests(d.Resources, defaults.For(d.Profile)); r != nil {

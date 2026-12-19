@@ -240,7 +240,7 @@ func connectionRefsDevice(c *laboratoryv1alpha1.Connection, deviceName string) b
 // NodeName/PodIP come from the live pod (looked up by label), since a Deployment
 // pod's name is non-deterministic.
 func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *laboratoryv1alpha1.Device) (ctrl.Result, error) {
-	suspended, err := r.labGroupSuspended(ctx, device.Namespace)
+	suspended, err := r.deviceSuspended(ctx, device)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -863,6 +863,14 @@ func (r *DeviceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // namespace's group label (the namespace is lg-<name>-<hash>, not the group
 // name). A namespace without a LabGroup is retained for standalone controller
 // tests and runs its devices normally.
+// deviceSuspended says the device keeps no pod: its group is suspended, or the device itself was switched off (Spec.Stopped).
+func (r *DeviceReconciler) deviceSuspended(ctx context.Context, device *laboratoryv1alpha1.Device) (bool, error) {
+	if device.Spec.Stopped {
+		return true, nil
+	}
+	return r.labGroupSuspended(ctx, device.Namespace)
+}
+
 func (r *DeviceReconciler) labGroupSuspended(ctx context.Context, namespace string) (bool, error) {
 	group, err := r.labGroupOfNamespace(ctx, namespace)
 	if err != nil || group == nil {

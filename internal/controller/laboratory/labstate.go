@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ type StatePolicy struct {
 // device decides at its creation (deviceStateSpec). It reports whether it wrote the status.
 func (r *LabReconciler) ensureModes(ctx context.Context, lab *laboratoryv1alpha1.Lab) (bool, error) {
 	if lab.Status.ImageCache != nil {
-		return false, nil
+		return false, r.pinAddedImages(ctx, lab)
 	}
 	// Every lab goes through the cache when it is on, also one with registry credentials of its own or of its tenant: the gate proves each
 	// pull with the pull's own credentials (re-keyed for the cache path by the Device controller), so a private image is never fetched with
@@ -273,6 +274,9 @@ func (r *LabReconciler) pinImages(ctx context.Context, lab *laboratoryv1alpha1.L
 	var refs []string
 	seen := map[string]bool{}
 	add := func(ref string) {
+		if _, pinned := lab.Status.ImageDigests[ref]; pinned {
+			return // the digest the lab was pinned to stays: a moved tag never changes what a lab runs
+		}
 		if ref != "" && !seen[ref] && r.Mirror.RewriteFor(names.TenantOf(lab.Labels), ref) != ref {
 			seen[ref] = true
 			refs = append(refs, ref)
@@ -315,7 +319,10 @@ func (r *LabReconciler) pinImages(ctx context.Context, lab *laboratoryv1alpha1.L
 		r.Pinner.Done(ctx, sourceOf(source, ref, r.NetConfigImage, r.VMLauncherImage), waiter, ref)
 	}
 	if len(digests) > 0 {
-		lab.Status.ImageDigests = digests
+		merged := make(map[string]string, len(lab.Status.ImageDigests)+len(digests))
+		maps.Copy(merged, lab.Status.ImageDigests)
+		maps.Copy(merged, digests)
+		lab.Status.ImageDigests = merged
 	}
 	if len(failed) > 0 && r.RequireDigest {
 		// The gate refuses a pull by tag (GATE_REQUIRE_DIGEST): a lab whose tag cannot be pinned cannot start, and says so now and not
