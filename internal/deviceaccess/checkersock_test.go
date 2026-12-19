@@ -193,6 +193,7 @@ func TestCheckerOneRunPerLabAndPerNode(t *testing.T) {
 		t.Fatalf("after the first ended: %d", code)
 	}
 	// the node limit (2): two labs run, a third is refused
+	release2 := make(chan struct{}) // one per run: a package variable would be closed already on the second run (-count)
 	rt2 := &fakeRuntime{behaviour: func(_ *specs.Process, _ IO, ex *fakeExec) { <-release2; ex.exit(0) }}
 	for i, lab := range []string{"l1", "l2", "l3"} {
 		sb := sandboxLabels(podUID + lab)
@@ -219,8 +220,6 @@ func TestCheckerOneRunPerLabAndPerNode(t *testing.T) {
 	close(release2)
 	wg.Wait()
 }
-
-var release2 = make(chan struct{})
 
 func TestCheckerTimeoutKillsTheProbeAndHasACeiling(t *testing.T) {
 	rt := labRuntime()
