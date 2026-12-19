@@ -12,6 +12,7 @@ type Machine struct {
 	Chain  []Image // the validated base images, top first
 	Disk   string  // the overlay the guest boots
 	KVM    bool    // false: software emulation (tests only)
+	Seed   string  // the cloud-init seed disk (guestcfg.go); empty: none
 }
 
 // QEMUArgs builds the arguments of qemu-system-x86_64. It is a pure function of the machine.
@@ -46,6 +47,17 @@ func QEMUArgs(m Machine) []string {
 		args = append(args, "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=overlay,bus=ahci0.0,bootindex=0")
 	} else {
 		args = append(args, "-device", "virtio-blk-pci,drive=overlay,bootindex=0")
+	}
+	if m.Seed != "" {
+		args = append(args,
+			"-blockdev", "driver=file,node-name=seedfile,filename="+escapeOpt(m.Seed)+",read-only=on",
+			"-blockdev", "driver=raw,node-name=seed,file=seedfile,read-only=on")
+		if win {
+			args = append(args, "-device", "ide-cd,drive=seed,bus=ahci0.1")
+		} else {
+			// a read-only CD on a controller of its own: every cloud image has the driver, and it needs nothing of the guest's virtio setup
+			args = append(args, "-device", "ahci,id=ahci1", "-device", "ide-cd,drive=seed,bus=ahci1.0")
+		}
 	}
 	model := "virtio-net-pci"
 	if win {

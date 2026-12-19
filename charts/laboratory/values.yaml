@@ -1430,6 +1430,11 @@ agent:
   id: laboratory-agent
   # How often the agent refreshes the status of the Tenant objects (Go duration).
   tenantStatusInterval: 30s
+  # ExecDevice: the agent runs a command in a device of the calling tenant (the brain's create-time work, checks of a device image). It
+  # needs the pods/exec right, which is then added to the agent's role in the group namespaces (laboratory-agent-role), nowhere else.
+  # Off by default: it lets a holder of a tenant certificate run code in that tenant's devices.
+  exec:
+    enabled: false
 
   image:
     repository: cybericebox/laboratory-agent

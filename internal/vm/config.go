@@ -53,6 +53,11 @@ type Config struct {
 	// SnapshotMaxDepth is the most images a backing chain may have after a capture (VM_SNAPSHOT, VM_SNAPSHOT_MAX_DEPTH).
 	Persist          bool
 	SnapshotMaxDepth int
+	// Hostname, InstanceID and Net are what the guest is told at boot (guestcfg.go): VM_HOSTNAME, VM_INSTANCE_ID (stable for the life of the device, so a
+	// restored guest does not run its first-boot work again) and VM_NETCONFIG.
+	Hostname   string
+	InstanceID string
+	Net        []NetEntry
 }
 
 // DefaultSnapshotMaxDepth is the chain length a capture may reach when the controller names none.
@@ -94,6 +99,17 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("VM_SNAPSHOT must be true or false, got %q", getenv("VM_SNAPSHOT"))
 	}
 	c.SnapshotMaxDepth = DefaultSnapshotMaxDepth
+	if c.Hostname = strings.TrimSpace(getenv("VM_HOSTNAME")); c.Hostname != "" && !hostnameRE.MatchString(c.Hostname) {
+		return Config{}, fmt.Errorf("VM_HOSTNAME %q is not a host name", c.Hostname)
+	}
+	c.Hostname = GuestHostname(c.OS, c.Hostname)
+	if c.InstanceID = strings.TrimSpace(getenv("VM_INSTANCE_ID")); c.InstanceID != "" && !instanceIDRE.MatchString(c.InstanceID) {
+		return Config{}, fmt.Errorf("VM_INSTANCE_ID %q is not an instance id", c.InstanceID)
+	}
+	var err2 error
+	if c.Net, err2 = ParseNetConfig(getenv("VM_NETCONFIG"), c.Ifaces); err2 != nil {
+		return Config{}, err2
+	}
 	if v := strings.TrimSpace(getenv("VM_SNAPSHOT_MAX_DEPTH")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 2 || n > MaxChainDepth {

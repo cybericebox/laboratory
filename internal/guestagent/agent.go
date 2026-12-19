@@ -40,12 +40,15 @@ type Options struct {
 	Power func(mode string) error
 	// MaxLine is the longest accepted command line; zero is DefaultMaxLine.
 	MaxLine int
+	// Config applies cib-set-network; nil is the operating system's.
+	Config Configurator
 }
 
 // Agent answers the commands of one host. It keeps its running commands and open files between serial connections, so a
 // host that reconnects finds the same state.
 type Agent struct {
 	power    func(mode string) error
+	config   Configurator
 	maxLine  int
 	handlers map[string]handler
 	execs    *execTable
@@ -68,7 +71,10 @@ func failf(format string, a ...any) error {
 
 // New returns an Agent.
 func New(o Options) *Agent {
-	a := &Agent{power: o.Power, maxLine: o.MaxLine, execs: newExecTable(), files: newFileTable()}
+	a := &Agent{power: o.Power, config: o.Config, maxLine: o.MaxLine, execs: newExecTable(), files: newFileTable()}
+	if a.config == nil {
+		a.config = osConfigurator{}
+	}
 	if a.power == nil {
 		a.power = osPower
 	}
@@ -88,6 +94,7 @@ func New(o Options) *Agent {
 		"guest-file-write":   a.files.write,
 		"guest-file-close":   a.files.close,
 		"guest-shutdown":     a.shutdown,
+		CommandSetNetwork:    a.setNetwork,
 	}
 	return a
 }

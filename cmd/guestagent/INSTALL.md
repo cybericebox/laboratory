@@ -63,6 +63,24 @@ elevated prompt run it once from there:
 `guestagent.exe uninstall` removes it. The service needs no driver: COM2 is a plain serial port of the virtual machine.
 Run `install` while preparing the image (before the last shutdown), so the service is already registered at the first boot.
 
+## Configuration command
+
+Besides the QEMU guest agent subset, the agent has one command of its own for a guest that has no cloud-init. It is idempotent, so the host
+may send it at every boot. Run it with `/vm ga` (or any client of the serial channel):
+
+```bash
+/vm ga '{"execute":"cib-set-network","arguments":{"hostname":"web1","interfaces":[{"mac":"02:aa:bb:cc:dd:01","addresses":["10.0.0.5/24"],"gateway":"10.0.0.1","routes":[{"to":"10.9.0.0/24","via":"10.0.0.2"}],"dns":["10.0.0.2"]}]}}'
+```
+
+- `hostname` is optional (empty: left as it is). A Windows computer name has at most 15 characters and is taken at the next boot.
+- An interface is found by its MAC address (case does not matter; `:` or `-`); one that is not listed is left alone, and an unknown MAC is an error that
+  names it. A listed interface is configured completely: its addresses and routes (the IPv6 link-local address stays) are replaced by the ones given,
+  or, with `"dhcp":true`, by DHCP (IPv4) (`dhcp` excludes addresses, gateway and routes). `gateway` is the default route; a route is a prefix or
+  `"default"` with `via`, without `via` it is on-link; `dns` is optional.
+- Answer: `{"return":{}}`, or `{"error":{"class":"GenericError","desc":"..."}}`.
+- Linux uses `ip`, `hostnamectl` and `resolvectl` (else it writes `/etc/resolv.conf`), and a DHCP client (dhcpcd, dhclient or udhcpc) for `dhcp`.
+  Windows uses PowerShell's NetTCPIP cmdlets. The Go type is `guestagent.NetworkConfig`.
+
 ## Check from the host
 
 ```bash

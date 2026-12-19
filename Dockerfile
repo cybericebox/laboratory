@@ -96,7 +96,7 @@ ENTRYPOINT ["/manager"]
 
 FROM ${DISTROLESS} AS agent
 # The API contract of pkg/agent/client.ContractVersion; a test keeps the two equal.
-LABEL com.cybericebox.laboratory.api-contract="3.4"
+LABEL com.cybericebox.laboratory.api-contract="3.5"
 COPY --from=build-agent /out/agent /agent
 USER 65532:65532
 ENTRYPOINT ["/agent"]
@@ -140,11 +140,11 @@ COPY --from=build-node /out/probe /probe
 
 # The launcher of a full virtual machine (the vm device profile): one pod, one QEMU. The disk is not in this image: it comes in the
 # device's own image, mounted at /disk. The packages are exactly what /vm run starts: QEMU (x86_64 only), qemu-img (the overlay),
-# OVMF (uefi guests), and ip and tc (the taps). The paths of the firmware files are the constants of internal/vm; the check below
-# fails the build when a package moves them.
+# OVMF (uefi guests), ip and tc (the taps) and genisoimage (the cloud-init seed disk of every launch). The paths of the firmware files
+# are the constants of internal/vm; the check below fails the build when a package moves them or leaves out a tool.
 FROM --platform=${VM_PLATFORM} ${ALPINE} AS vm
-RUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf iproute2 && \
-    test -f /usr/share/OVMF/OVMF_CODE.fd && test -f /usr/share/OVMF/OVMF_VARS.fd && qemu-img --version >/dev/null
+RUN apk add --no-cache qemu-system-x86_64 qemu-img ovmf iproute2 cdrkit && \
+    test -f /usr/share/OVMF/OVMF_CODE.fd && test -f /usr/share/OVMF/OVMF_VARS.fd && qemu-img --version >/dev/null && genisoimage --version >/dev/null
 COPY --from=build-vm /out/vm /vm
 ENTRYPOINT ["/vm"]
 CMD ["run"]

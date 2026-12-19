@@ -51,3 +51,25 @@ func TestTheLauncherPathNeedsAServiceUser(t *testing.T) {
 		}
 	}
 }
+
+// A vm device has no service: its bootstrap list needs no service command or user, but only a linux guest takes it (cloud-init).
+func TestVMBootstrapOnlyForLinuxGuests(t *testing.T) {
+	spec := func(os laboratoryv1alpha1.VMOS, vm bool) *laboratoryv1alpha1.LabSpec {
+		d := laboratoryv1alpha1.DeviceTemplate{Name: "box", Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "r/disk:1", Profile: laboratoryv1alpha1.DeviceProfileVM}
+		if vm {
+			d.VM = &laboratoryv1alpha1.DeviceVMSpec{OS: os}
+		}
+		return &laboratoryv1alpha1.LabSpec{Devices: []laboratoryv1alpha1.DeviceTemplate{d}}
+	}
+	list := func() bootstrapLists {
+		return bootstrapLists{"box": &labchecks.Bootstrap{Script: "true", Files: []labchecks.File{{Path: "/etc/x", Content: []byte("x")}}}}
+	}
+	if err := validateBootstrapLists(list(), spec(laboratoryv1alpha1.VMOSLinux, true)); err != nil {
+		t.Errorf("linux vm: %v", err)
+	}
+	for name, s := range map[string]*laboratoryv1alpha1.LabSpec{"windows vm": spec(laboratoryv1alpha1.VMOSWindows, true), "vm without settings": spec("", false)} {
+		if err := validateBootstrapLists(list(), s); err == nil || !strings.Contains(err.Error(), "only a linux vm device") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

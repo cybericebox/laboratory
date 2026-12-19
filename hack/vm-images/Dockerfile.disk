@@ -1,0 +1,8 @@
+# syntax=mirror.gcr.io/docker/dockerfile:1
+
+# The OCI image of a VM disk: the files of the vm profile's disk contract, and nothing else. /disk/top holds the name of the qcow2 to boot. The
+# node pulls it like any container image and mounts it read-only into the pod as an image volume; the launcher (/vm run) puts the team's writes into
+# an overlay of its own. Build with the directory that holds disk.qcow2 and top as the context:
+#   docker build -f hack/vm-images/Dockerfile.disk -t <registry>/<name>:<tag> <dir>
+FROM scratch
+COPY disk.qcow2 top /disk/

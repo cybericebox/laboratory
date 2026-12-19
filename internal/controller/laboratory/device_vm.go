@@ -1,6 +1,7 @@
 package laboratory
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
+	"github.com/cybericebox/laboratory/internal/labchecks"
 	"github.com/cybericebox/laboratory/internal/limits"
 	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/portkeeper"
@@ -28,6 +30,12 @@ const (
 	vmDiskDir         = "/disk"
 	vmOverlayDir      = "/overlay"
 	vmRunDir          = "/run/vm"
+	// The Secrets of the device (its variables and its bootstrap list) are mounted into the launcher, which puts them into the cloud-init seed of
+	// the guest (internal/vm/guestcfg.go); these are its paths.
+	vmSeedEnvVolume       = "vm-seed-env"
+	vmSeedBootstrapVolume = "vm-seed-bootstrap"
+	vmSeedEnvDir          = "/run/vm-seed/env"
+	vmSeedBootstrapDir    = "/run/vm-seed/bootstrap"
 )
 
 var (
@@ -91,6 +99,18 @@ func (r *DeviceReconciler) vmEnv(device *laboratoryv1alpha1.Device) []corev1.Env
 		{Name: "VM_DISK_SIZE_GI", Value: strconv.Itoa(int(r.vmDiskSizeGi(vm)))},
 		{Name: "VM_IFACES", Value: ifaces},
 		{Name: "VM_ALLOW_TCG", Value: strconv.FormatBool(r.VMAllowTCG)},
+		// What the guest is told at boot. The host name is the name of the device in the lab; the instance id is stable for the life of the device, so a
+		// guest restored from its saved state does not run its first-boot work again; the addresses are the ones a container device gets from its
+		// netconfig init container (a vm has none: the guest owns its addresses, set by cloud-init or the guest agent).
+		{Name: "VM_HOSTNAME", Value: device.Spec.Name},
+	}
+	if device.UID != "" {
+		env = append(env, corev1.EnvVar{Name: "VM_INSTANCE_ID", Value: string(device.UID)})
+	}
+	if ifaces := netconfigIfaces(device); len(ifaces) > 0 {
+		if cfg, err := json.Marshal(ifaces); err == nil {
+			env = append(env, corev1.EnvVar{Name: "VM_NETCONFIG", Value: string(cfg)})
+		}
 	}
 	if deviceStateEnabled(device) {
 		// The launcher saves the guest's disk for the node-state engine (internal/vm/capture.go).
@@ -206,6 +226,20 @@ func (r *DeviceReconciler) withVM(device *laboratoryv1alpha1.Device, spec *corev
 			Medium: corev1.StorageMediumMemory, SizeLimit: ptrQuantity(vmRunSize.DeepCopy()),
 		}}},
 	)
+	// The variables of the device (optional: a device without any has no Secret) and, when it has one, its bootstrap list (not optional: a pod whose
+	// list is missing waits, it never starts without its bootstrap). Both are read only by the launcher, as root.
+	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: vmSeedEnvVolume, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+		SecretName: device.Name + "-env", DefaultMode: ptrInt32(0o400), Optional: ptrBool(true),
+	}}})
+	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: vmSeedEnvVolume, MountPath: vmSeedEnvDir, ReadOnly: true})
+	if bootstrapEnabled(device) {
+		spec.Volumes = append(spec.Volumes, corev1.Volume{Name: vmSeedBootstrapVolume, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  device.Name + labchecks.BootstrapSecretSuffix,
+			DefaultMode: ptrInt32(0o400),
+			Items:       []corev1.KeyToPath{{Key: labchecks.BootstrapKey, Path: labchecks.BootstrapKey}},
+		}}})
+		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: vmSeedBootstrapVolume, MountPath: vmSeedBootstrapDir, ReadOnly: true})
+	}
 	c.VolumeMounts = append(c.VolumeMounts,
 		corev1.VolumeMount{Name: vmDiskVolume, MountPath: vmDiskDir, ReadOnly: true},
 		corev1.VolumeMount{Name: vmOverlayVolume, MountPath: vmOverlayDir},
