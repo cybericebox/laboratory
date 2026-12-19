@@ -279,6 +279,14 @@ NS=$(kubectl get labgroup team-alpha -o jsonpath='{.status.namespace}')   # lg-t
 
 ### Add VPN clients
 
+The caller makes the WireGuard key pair and gives the cluster the **public** key: `spec.publicKey` is required. A client without it is not Ready (condition
+`Ready=False`, reason `PublicKeyRequired`, and a Warning event of the same reason) and gets no address and no config. The cluster never holds the private key.
+
+```bash
+umask 077
+wg genkey | tee alice.key | wg pubkey > alice.pub
+```
+
 ```yaml
 # lgc-alice.yaml
 apiVersion: laboratory.cybericebox.com/v1alpha1
@@ -286,16 +294,69 @@ kind: LabGroupClient
 metadata:
   name: alice
   namespace: lg-team-alpha-<12 hex>   # the value of $NS above
-spec: {}
+spec:
+  publicKey: <the content of alice.pub>
 ```
 
 ```bash
 kubectl apply -f lgc-alice.yaml
+kubectl -n "$NS" wait labgroupclient alice --for=condition=Ready --timeout=60s
 # The WireGuard config is in the status. It holds the placeholder __PRIVATE_KEY__ where the private key goes:
-# the cluster never keeps the private key, so replace the placeholder with your own (or set spec.publicKey
-# to the public key of a pair you made).
+# put the content of alice.key in its place.
 kubectl -n "$NS" get labgroupclient alice -o jsonpath='{.status.config}'
 ```
+
+The `[Peer]` section of that config lists in `AllowedIPs` only the subnets the access rules of the group let this client reach (see "Let a client reach a lab"
+below). With no rule for the client there is no `AllowedIPs` line, and `wg-quick` then installs no route into the tunnel: the tunnel comes up and nothing goes
+through it. This is not a fault of the config: the group denies everything until a rule allows it.
+
+### Let a client reach a lab
+
+A VPN client reaches a lab only through a VPN gateway of the lab (`spec.gateways`, kind `vpn`), and only when an allow rule of the group's
+`LabGroupAccessPolicy` names the client, the lab and that gateway. A lab that has no VPN gateway cannot be reached over the VPN at all (the lab of the next
+section has none). A small lab with one device on the gateway's /24:
+
+```yaml
+# lab-vpn.yaml
+apiVersion: laboratory.cybericebox.com/v1alpha1
+kind: Lab
+metadata:
+  name: lab-vpn
+  namespace: lg-team-alpha-<12 hex>   # the value of $NS above
+spec:
+  gateways:
+    - { name: gw, kind: vpn }
+  devices:
+    - name: srv
+      type: container
+      image: ubuntu:22.04
+      interfaces:
+        - name: eth0
+          addr: { type: static, addressRef: { gateway: gw, host: 10 } }
+  connections:
+    - endpoints: [{ device: gw, interface: eth0 }, { device: srv, interface: eth0 }]
+---
+apiVersion: laboratory.cybericebox.com/v1alpha1
+kind: LabGroupAccessPolicy
+metadata:
+  name: access-policy        # the one policy of the group; a complete replacement of the rules
+  namespace: lg-team-alpha-<12 hex>
+spec:
+  operationId: init
+  revision: 1
+  rules:
+    - { action: allow, clientNames: [alice], labNames: [lab-vpn], gatewayNames: [gw] }
+```
+
+```bash
+kubectl apply -f lab-vpn.yaml
+# the config of alice follows the policy and the gateways: take it again after the lab is Ready
+kubectl -n "$NS" get labgroupclient alice -o jsonpath='{.status.config}'
+```
+
+The `[Peer]` section of the new config has `AllowedIPs = <the /24 of gw>` (the subnet of the gateway, a `/24` taken from `labBaseNetwork`), so
+`wg-quick` routes it into the tunnel. A client does not need to know the lab networks in advance: they are in the config it downloads, and a changed rule
+reaches its next download. An application that sends the policy through the agent API uses `SetLabGroupAccess` instead of this object.
 
 ### Create a Lab
 
