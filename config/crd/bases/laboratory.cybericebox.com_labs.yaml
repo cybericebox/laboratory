@@ -1147,6 +1147,11 @@ spec:
                           format: int64
                           type: integer
                       type: object
+                    stopped:
+                      description: 'Stopped says the device is switched off (Spec.Stopped
+                        of its template): it has no pod and the lab does not wait
+                        for it.'
+                      type: boolean
                   required:
                   - name
                   type: object

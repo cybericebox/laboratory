@@ -92,6 +92,7 @@ func TestReservationFitRules(t *testing.T) {
 		{"AttachReservationToRunningLab", fitAttachReservationToRunningLab},
 		{"AttachMoveRefused", fitAttachMoveRefused},
 		{"OtherTenantReservationNotFound", fitOtherTenantReservationNotFound},
+		{"MutableLabsRespectTheReservation", fitMutableLabsRespectTheReservation},
 	} {
 		prefix := fmt.Sprintf("c%d-", i)
 		t.Run(c.name, func(t *testing.T) { c.run(t, h, k8s, func(s string) string { return prefix + s }) })
@@ -341,4 +342,39 @@ func TestLabNeedUsesTheOperatorFunction(t *testing.T) {
 	if got := labNeed(&spec, d); got.CPU != 350 || got.Memory != 128<<20+1<<30 {
 		t.Fatalf("need: %+v", got)
 	}
+}
+
+// A device added to a lab, or switched on again, must fit what is left of the lab's reservation; a stopped device takes no room.
+func fitMutableLabsRespectTheReservation(t *testing.T, h *Handler, k8s kubernetes.Interface, n func(string) string) {
+	ctx := context.Background()
+	reserve(t, h, n("groups"), 4000, -time.Hour)
+	reserve(t, h, n("r1"), 1000, -time.Hour)
+	reservedGroup(t, h, k8s, n("g1"), n("groups"))
+	res, err := h.CreateLabs(ctx, &protobuf.CreateLabsRequest{
+		Variants: []*protobuf.LabVariant{{VariantId: "v", SpecJson: cpuSpec("600m")}},
+		Items:    []*protobuf.LabItem{{LabGroup: n("g1"), Name: n("l1"), VariantId: "v", ReservationId: n("r1")}},
+	})
+	wantStates(t, res, err, stCreated)
+	add := func(device, cpu string) *protobuf.ItemResult {
+		raw, _ := json.Marshal(laboratoryv1alpha1.LabSpec{Devices: []laboratoryv1alpha1.DeviceTemplate{{Name: device, Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "nginx",
+			Resources: &laboratoryv1alpha1.DeviceResources{CPULimit: cpu, MemoryLimit: "64Mi"}}}})
+		res, err := h.AddDevices(ctx, &protobuf.AddDevicesRequest{Items: []*protobuf.LabDevicesItem{{LabGroup: n("g1"), Lab: n("l1"), SpecJson: raw}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.GetResults()[0]
+	}
+	box := []*protobuf.ItemRef{{LabGroup: n("g1"), Lab: n("l1"), Name: "box"}}
+	wantReason(t, add("big", "600m"), client.ReasonReservationFull, true)
+	if r := add("small", "300m"); r.GetState() != stUpdated {
+		t.Fatalf("300m fits: %v", r)
+	}
+	res, err = h.StopDevices(ctx, &protobuf.DevicesRequest{Items: box})
+	wantStates(t, res, err, stUpdated)
+	if r := add("big", "600m"); r.GetState() != stUpdated {
+		t.Fatalf("a stopped device takes no room: %v", r)
+	}
+	res, err = h.StartDevices(ctx, &protobuf.DevicesRequest{Items: box})
+	wantStates(t, res, err, stFailed)
+	wantReason(t, res.GetResults()[0], client.ReasonReservationFull, true)
 }

@@ -301,6 +301,9 @@ type DeviceRef struct {
 	// Bootstrap is the bootstrap state of the device (see DeviceStatus.Bootstrap); absent without a bootstrap.
 	// +optional
 	Bootstrap *DeviceBootstrapStatus `json:"bootstrap,omitempty"`
+	// Stopped says the device is switched off (Spec.Stopped of its template): it has no pod and the lab does not wait for it.
+	// +optional
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // DeviceStateInfo is the organizer-facing view of a device's snapshots.

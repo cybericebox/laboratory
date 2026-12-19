@@ -16,39 +16,60 @@ import (
 // for an unknown profile or one switched off here (vm included), PROFILE_UNAVAILABLE when no running node can run it and the autoscaler is
 // not known to add one. An item already refused keeps its refusal. Nodes are read once, and only when some device needs them.
 func (h *Handler) profileRefusals(ctx context.Context, items []*protobuf.LabItem, variants map[string]*labVariant, refused []error) ([]error, error) {
-	policy := h.features.Profiles
-	var nodes []corev1.Node
-	loaded := false
+	var nodes nodeList
 	for i, it := range items {
 		if refused[i] != nil {
 			continue
 		}
-		for _, d := range variants[it.GetVariantId()].spec.Devices {
-			if d.Type != laboratoryv1alpha1.DeviceTypeContainer {
-				continue
-			}
-			profile := string(d.Profile.Effective())
-			if !policy.Supported(profile) {
-				refused[i] = refusal(client.ReasonProfileUnsupported, "device %q: the profile %q is not supported by this laboratory", d.Name, profile)
-				break
-			}
-			if len(policy.Selector(profile)) == 0 {
-				continue // runs on any lab node
-			}
-			if !loaded {
-				list, err := h.k8s.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-				if err != nil {
-					return nil, err
-				}
-				nodes, loaded = list.Items, true
-			}
-			if !policy.AnyNodeRuns(nodes, h.labSelector, h.labTolerations, profile) && !policy.CanScaleUp(profile) {
-				refused[i] = refusal(client.ReasonProfileUnavailable, "device %q: no node can run the profile %q now and none can be added", d.Name, profile)
-				break
-			}
+		refusal, err := h.profileRefusalOf(ctx, &variants[it.GetVariantId()].spec, &nodes)
+		if err != nil {
+			return nil, err
 		}
+		refused[i] = refusal
 	}
 	return refused, nil
+}
+
+// nodeList reads the nodes once for the devices that need them.
+type nodeList struct {
+	items  []corev1.Node
+	loaded bool
+}
+
+func (n *nodeList) get(ctx context.Context, h *Handler) ([]corev1.Node, error) {
+	if !n.loaded {
+		list, err := h.k8s.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		n.items, n.loaded = list.Items, true
+	}
+	return n.items, nil
+}
+
+// profileRefusalOf is the refusal of a spec whose devices ask for a profile that cannot run (nil: it can): the first device that does.
+func (h *Handler) profileRefusalOf(ctx context.Context, spec *laboratoryv1alpha1.LabSpec, nodes *nodeList) (error, error) {
+	policy := h.features.Profiles
+	for _, d := range spec.Devices {
+		if d.Type != laboratoryv1alpha1.DeviceTypeContainer {
+			continue
+		}
+		profile := string(d.Profile.Effective())
+		if !policy.Supported(profile) {
+			return refusal(client.ReasonProfileUnsupported, "device %q: the profile %q is not supported by this laboratory", d.Name, profile), nil
+		}
+		if len(policy.Selector(profile)) == 0 {
+			continue // runs on any lab node
+		}
+		list, err := nodes.get(ctx, h)
+		if err != nil {
+			return nil, err
+		}
+		if !policy.AnyNodeRuns(list, h.labSelector, h.labTolerations, profile) && !policy.CanScaleUp(profile) {
+			return refusal(client.ReasonProfileUnavailable, "device %q: no node can run the profile %q now and none can be added", d.Name, profile), nil
+		}
+	}
+	return nil, nil
 }
 
 // nodeProfiles is CapacityResponse.node_profiles: the profiles this laboratory offers and whether they can run.

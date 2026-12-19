@@ -636,6 +636,16 @@ runs only on nodes labelled `cybericebox.com/profile-vm=true` (the node-agent se
 QEMU runs the guest (`/vm ready`). `console0` of a vm device is `native: {kind: vm-serial}`, the guest's first serial port, served by QEMU as TCP 5000 of the
 pod's loopback and bridged by the port keeper. `vm.allowTCG` lets a guest run without KVM (tests only). The guest agent that the disk image must carry (Linux binary and systemd unit, Windows binary and service) is shipped as the file-only image `cybericebox/laboratory-guestagent` (same tag as the other images); `/guestagent/INSTALL.md` in it describes the install.
 
+**Mutable labs (contract 3.5).** A lab that runs can be edited through the agent: `AddDevices` (devices, connections and console cables of a spec fragment, with
+their variables and bootstrap lists), `RemoveDevices` (the device with its connections and cables; the variables of the device are removed), `ReplaceDevices`
+(the same name from a new template: the old device is deleted and a fresh one is made from the base image, its snapshots are not kept), `StopDevices` and
+`StartDevices` (the pod goes, a device with state persistence takes its exit snapshot first and starts from it again; the lab is ready without a stopped device
+and it holds no room in the reservation). The agent checks an edit as `CreateLabs` checks a lab (limits, images, profiles, console rules, the graph of the lab, the
+room left in the lab's reservation: `RESERVATION_FULL`) and only then writes `Lab.spec`; the operator does the work: it creates what is new, deletes what is gone,
+and makes a device again when its template changed (it records the hash of the template on the Device). Images of added devices are pinned like the first ones, and
+the digests a lab already has stay. A stopped, retired or deleted lab is not edited. A device cannot be removed while a check of the lab is about it. Registry
+credentials of a lab are not changed by an edit: a new private image must be pullable with the credentials of the lab or of its tenant.
+
 **Maintenance of a node.** The `lab-group` budget blocks every voluntary eviction in a group namespace, the VPN and gateway pods included, so
 `kubectl drain`, an autopilot upgrade or the autoscaler's scale-down wait on a node that still has lab pods. That is intended: a running lab is
 never cut for maintenance (a cluster autoscaler too: lab pods also carry `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`,
