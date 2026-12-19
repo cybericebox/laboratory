@@ -132,17 +132,13 @@ func (h *Handler) pushRoundTripper() http.RoundTripper {
 	return http.DefaultTransport.(*http.Transport).Clone()
 }
 
-// pushAuth reads the tenant's push secret (a dockerconfigjson Secret of the tenants namespace) and returns the credentials for the registry.
+// pushAuth reads the tenant's push secret (a dockerconfigjson Secret of the push secrets namespace, which holds nothing else) and returns the credentials for the registry.
 // The error never carries a credential.
 func (h *Handler) pushAuth(ctx context.Context, secret, registry string) (authn.Authenticator, error) {
-	if strings.HasPrefix(secret, "tenant-") && strings.HasSuffix(secret, "-enrollment") {
-		// the enrollment tokens live in the same namespace and are never a registry credential
-		return nil, status.Error(codes.FailedPrecondition, "the push secret of the tenant is not a registry secret")
-	}
 	if h.k8s == nil {
 		return nil, status.Error(codes.FailedPrecondition, "the agent cannot read the tenant's push secret")
 	}
-	s, err := h.k8s.CoreV1().Secrets(names.TenantsNamespace).Get(ctx, secret, metav1.GetOptions{})
+	s, err := h.k8s.CoreV1().Secrets(names.PushSecretsNamespace).Get(ctx, secret, metav1.GetOptions{})
 	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "the push secret %q of the tenant cannot be read", secret)
 	}

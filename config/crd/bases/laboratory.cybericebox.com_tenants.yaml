@@ -87,8 +87,8 @@ spec:
                         type: array
                       secret:
                         description: |-
-                          Secret names a kubernetes.io/dockerconfigjson Secret of the tenants namespace (laboratory-tenants) with the credentials that may
-                          push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
+                          Secret names a kubernetes.io/dockerconfigjson Secret of the push secrets namespace (laboratory-push-secrets, which holds nothing else)
+                          with the credentials that may push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
                         maxLength: 253
                         type: string
                     type: object

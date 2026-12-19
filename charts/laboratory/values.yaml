@@ -1621,6 +1621,10 @@ cert-manager:
 #                                     #   own registry credentials for its devices. With the image cache
 #                                     #   on they go through it (re-keyed for the cache path, the tenant
 #                                     #   in the username) and the registry gate proves every pull.
+#         push:                       # optional; PromoteSnapshot: where the tenant may write images
+#           secret: acme-push         #   a dockerconfigjson Secret in laboratory-push-secrets (create it there yourself)
+#           allow:                    #   registry/repository prefixes the push may go to; absent = no push
+#             - registry.acme.example/team/
 #         allow:                      # optional; absent = any image `images.tenantDeny` does not exclude
 #           - ghcr.io/acme/           # registry/repository prefixes; a reference equal to an entry
 #           - docker.io/library       #   or under it is allowed

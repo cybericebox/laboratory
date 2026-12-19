@@ -163,6 +163,10 @@ func AccessKeysSecretTenant(secret string) (string, bool) {
 // tenant, one entry per key id with the PEM public key. The proxy looks keys up by this name.
 func AccessKeysSecret(tenant string) string { return "tenant-" + tenant + "-access-keys" }
 
+// PushSecretsNamespace holds the registry credentials a tenant gives for PromoteSnapshot (Tenant.spec.images.push.secret). It is separate from
+// TenantsNamespace so that the agent, which reads them, cannot read the enrollment tokens and pull credentials there.
+const PushSecretsNamespace = "laboratory-push-secrets"
+
 // EnrollmentSecret is the Secret (in TenantsNamespace) that shows the tenant's enrollment
 // token (key "token") to the admin until it is used.
 func EnrollmentSecret(tenant string) string { return "tenant-" + tenant + "-enrollment" }

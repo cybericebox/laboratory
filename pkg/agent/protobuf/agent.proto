@@ -177,7 +177,7 @@ service LabManager {
   // image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
   // boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
   // or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
-  // the tenants namespace); the platform's own credentials are never used. The call returns when the image is in the registry.
+  // the push secrets namespace laboratory-push-secrets); the platform's own credentials are never used. The call returns when the image is in the registry.
   // FailedPrecondition: the device has no state persistence or no snapshot yet, the snapshot registry is not configured, or the tenant has
   // no push policy or no push secret. PermissionDenied: the repository is not allowed for the tenant. InvalidArgument: a malformed
   // repository. Unavailable: the registry did not take the image (the message names it, never the credentials). NotFound: no such device, or

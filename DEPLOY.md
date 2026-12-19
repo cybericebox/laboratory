@@ -1669,6 +1669,11 @@ tenants:
       allow:                      # optional; "registry/repository-prefix", equal or below
         - ghcr.io/acme/
         - docker.io/library
+      push:                       # PromoteSnapshot writes a device's snapshot as an image; absent = the tenant cannot push
+        secret: acme-push         # kubernetes.io/dockerconfigjson Secret in laboratory-push-secrets (create it there yourself;
+                                  #   that namespace holds nothing else, the agent can get a Secret there by name)
+        allow:                    # "registry/repository-prefix"; the repository must be equal or below an entry
+          - registry.acme.example/team/
 images:
   tenantDeny:                     # platform-wide, every tenant: the platform's private registries and organizations
     - ghcr.io/cybericebox-platform/

@@ -53,8 +53,8 @@ type TenantImages struct {
 // TenantPush is the tenant's push policy. A snapshot is written only to a registry the tenant names here, with the tenant's own credentials:
 // the platform's credentials are never used for a push, and the pull policy (images.allow, images.pullSecret) is a separate thing.
 type TenantPush struct {
-	// Secret names a kubernetes.io/dockerconfigjson Secret of the tenants namespace (laboratory-tenants) with the credentials that may
-	// push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
+	// Secret names a kubernetes.io/dockerconfigjson Secret of the push secrets namespace (laboratory-push-secrets, which holds nothing else)
+	// with the credentials that may push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
 	// +optional
 	// +kubebuilder:validation:MaxLength=253
 	Secret string `json:"secret,omitempty"`

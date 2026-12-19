@@ -23,8 +23,8 @@ package v1alpha1
 // TenantPush is the tenant's push policy. A snapshot is written only to a registry the tenant names here, with the tenant's own credentials:
 // the platform's credentials are never used for a push, and the pull policy (images.allow, images.pullSecret) is a separate thing.
 type TenantPushApplyConfiguration struct {
-	// Secret names a kubernetes.io/dockerconfigjson Secret of the tenants namespace (laboratory-tenants) with the credentials that may
-	// push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
+	// Secret names a kubernetes.io/dockerconfigjson Secret of the push secrets namespace (laboratory-push-secrets, which holds nothing else)
+	// with the credentials that may push to the registries in allow. The agent reads it only for this tenant, at the moment of a push.
 	Secret *string `json:"secret,omitempty"`
 	// Allow lists the registries and repositories the tenant may push to, as "registry/repository-prefix" ("registry.example/team/",
 	// "ghcr.io/acme/"). A repository is allowed when it equals an entry or lies under it. Absent: no push.

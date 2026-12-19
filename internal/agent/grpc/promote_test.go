@@ -116,8 +116,8 @@ func promoteRig(t *testing.T, profile laboratoryv1alpha1.DeviceProfile, runs ...
 	}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rig.h.k8s.CoreV1().Secrets(names.TenantsNamespace).Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "push", Namespace: names.TenantsNamespace}, Type: corev1.SecretTypeDockerConfigJson,
+	if _, err := rig.h.k8s.CoreV1().Secrets(names.PushSecretsNamespace).Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "push", Namespace: names.PushSecretsNamespace}, Type: corev1.SecretTypeDockerConfigJson,
 		Data: map[string][]byte{corev1.DockerConfigJsonKey: dockerConfig("reg.example.com", "bob", "s3cret")},
 	}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -249,31 +249,35 @@ func TestPromoteSnapshotRefusals(t *testing.T) {
 		"not json": "not a docker config",
 	} {
 		rg, _ := promoteRig(t, "", []tent{{name: "f", body: "x"}})
-		s, _ := rg.h.k8s.CoreV1().Secrets(names.TenantsNamespace).Get(ctx, "push", metav1.GetOptions{})
+		s, _ := rg.h.k8s.CoreV1().Secrets(names.PushSecretsNamespace).Get(ctx, "push", metav1.GetOptions{})
 		s.Data[corev1.DockerConfigJsonKey] = []byte(secretData)
-		_, _ = rg.h.k8s.CoreV1().Secrets(names.TenantsNamespace).Update(ctx, s, metav1.UpdateOptions{})
+		_, _ = rg.h.k8s.CoreV1().Secrets(names.PushSecretsNamespace).Update(ctx, s, metav1.UpdateOptions{})
 		if err := call(rg, "reg.example.com/team/web"); status.Code(err) != codes.FailedPrecondition || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("%s: %v", label, err)
 		}
 	}
 	gone, _ := promoteRig(t, "", []tent{{name: "f", body: "x"}})
-	_ = gone.h.k8s.CoreV1().Secrets(names.TenantsNamespace).Delete(ctx, "push", metav1.DeleteOptions{})
+	_ = gone.h.k8s.CoreV1().Secrets(names.PushSecretsNamespace).Delete(ctx, "push", metav1.DeleteOptions{})
 	if err := call(gone, "reg.example.com/team/web"); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("missing secret: %v", err)
 	}
-	// an enrollment token is never a push secret
+	// the agent looks in the push secrets namespace only: a Secret of the tenants namespace (an enrollment token, pull credentials) is not found
 	enr, _ := promoteRig(t, "", []tent{{name: "f", body: "x"}})
 	tn, _ := enr.h.cs.LaboratoryV1alpha1().Tenants().Get(ctx, names.DefaultTenant, metav1.GetOptions{})
 	tn.Spec.Images.Push.Secret = names.EnrollmentSecret(names.DefaultTenant)
 	_, _ = enr.h.cs.LaboratoryV1alpha1().Tenants().Update(ctx, tn, metav1.UpdateOptions{})
+	_, _ = enr.h.k8s.CoreV1().Secrets(names.TenantsNamespace).Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: names.EnrollmentSecret(names.DefaultTenant), Namespace: names.TenantsNamespace}, Type: corev1.SecretTypeDockerConfigJson,
+		Data: map[string][]byte{corev1.DockerConfigJsonKey: dockerConfig("reg.example.com", "bob", "s3cret")},
+	}, metav1.CreateOptions{})
 	if err := call(enr, "reg.example.com/team/web"); status.Code(err) != codes.FailedPrecondition {
-		t.Errorf("enrollment secret: %v", err)
+		t.Errorf("a secret of the tenants namespace: %v", err)
 	}
 	// the registry refuses the credentials: Unavailable, naming the registry and no credential
 	bad, badReg := promoteRig(t, "", []tent{{name: "f", body: "x"}})
-	s, _ := bad.h.k8s.CoreV1().Secrets(names.TenantsNamespace).Get(ctx, "push", metav1.GetOptions{})
+	s, _ := bad.h.k8s.CoreV1().Secrets(names.PushSecretsNamespace).Get(ctx, "push", metav1.GetOptions{})
 	s.Data[corev1.DockerConfigJsonKey] = dockerConfig("reg.example.com", "bob", "wrong")
-	_, _ = bad.h.k8s.CoreV1().Secrets(names.TenantsNamespace).Update(ctx, s, metav1.UpdateOptions{})
+	_, _ = bad.h.k8s.CoreV1().Secrets(names.PushSecretsNamespace).Update(ctx, s, metav1.UpdateOptions{})
 	err := call(bad, "reg.example.com/team/web")
 	if status.Code(err) != codes.Unavailable || strings.Contains(err.Error(), "wrong") || !strings.Contains(err.Error(), "reg.example.com") {
 		t.Errorf("bad credentials: %v", err)
