@@ -137,6 +137,23 @@ spec:
     # judged when it is created, and on the template of a Deployment or DaemonSet whenever that changes.
     - name: podUpdate
       expression: "request.resource.resource == 'pods' && request.operation == 'UPDATE'"
+    # The pod of a vm-profile device (vm.enabled): QEMU needs /dev/kvm and /dev/net/tun, so it runs without a user namespace and with an image
+    # volume (the disk). It is told by what only the operator sets and a tenant cannot (the label is in the reserved prefix): the device
+    # profile label, and the launcher image as its first container (the repository of vm.launcherImage, by tag or digest, also through the
+    # image cache). A pod with the label and another image gets none of these exceptions.
+    - name: vmPod
+      expression: "'{{ include "laboratory.vmProfileLabel" . }}' in variables.podLabels && variables.podLabels['{{ include "laboratory.vmProfileLabel" . }}'] == 'vm'"
+{{- if .Values.vm.enabled }}
+{{- $vmRepo := .Values.vm.launcherImage.repository }}
+    - name: vmLauncher
+      expression: >-
+        variables.vmPod && variables.podSpec.containers.size() > 0 && (
+        variables.podSpec.containers[0].image.startsWith('{{ $vmRepo }}:') || variables.podSpec.containers[0].image.startsWith('{{ $vmRepo }}@') ||
+        variables.podSpec.containers[0].image.contains('/{{ $vmRepo }}:') || variables.podSpec.containers[0].image.contains('/{{ $vmRepo }}@'))
+{{- else }}
+    - name: vmLauncher
+      expression: "false"
+{{- end }}
 {{- $registries := include "laboratory.allowedRegistries" . }}
 {{- if ne $registries "*" }}
     # registry.allowedRegistries: the registry of an image is its first path part when that looks like a host (a dot, a port or localhost),
@@ -184,8 +201,8 @@ spec:
       reason: Forbidden
 {{- if .Values.devices.security.userNamespaces }}
     # devices.security.userNamespaces: a device pod (it carries the device label) runs in its own user namespace, so root in a device is not root on the node.
-    - expression: "variables.podUpdate || !('laboratory.cybericebox.com/device' in variables.podLabels) || (has(variables.podSpec.hostUsers) && variables.podSpec.hostUsers == false)"
-      message: with devices.security.userNamespaces the operator may create a device pod only with hostUsers=false
+    - expression: "variables.podUpdate || !('laboratory.cybericebox.com/device' in variables.podLabels) || (has(variables.podSpec.hostUsers) && variables.podSpec.hostUsers == false) || variables.vmLauncher"
+      message: with devices.security.userNamespaces the operator may create a device pod only with hostUsers=false (the pod of a vm device, whose launcher needs the host's /dev/kvm and /dev/net/tun, excepted)
       reason: Forbidden
 {{- end }}
     # Every pod the operator creates carries the group or the device class (an older Deployment without one may still be updated).
@@ -201,8 +218,15 @@ spec:
     - expression: "!has(variables.podSpec.serviceAccountName) || variables.podSpec.serviceAccountName in ['', 'default', 'vpn', 'gateway']"
       message: the operator's pods may run only as the default, vpn or gateway service account of their namespace
       reason: Forbidden
-    - expression: "!has(variables.podSpec.volumes) || variables.podSpec.volumes.all(v, has(v.emptyDir) || has(v.projected) || has(v.downwardAPI) || has(v.secret) || has(v.configMap))"
-      message: the operator's pods may use only emptyDir, projected, downwardAPI, secret and configMap volumes
+    - expression: "!has(variables.podSpec.volumes) || variables.podSpec.volumes.all(v, has(v.emptyDir) || has(v.projected) || has(v.downwardAPI) || has(v.secret) || has(v.configMap) || (variables.vmLauncher && has(v.image)))"
+      message: the operator's pods may use only emptyDir, projected, downwardAPI, secret and configMap volumes (and the image volume of the disk of a vm device)
+      reason: Forbidden
+    # Extended resources: the operator asks only for /dev/net/tun (cybericebox.com/tun) and, for the pod of a vm device, /dev/kvm.
+    - expression: "variables.containers.all(c, !has(c.resources) || !has(c.resources.limits) || c.resources.limits.all(k, !k.contains('/') || k == 'cybericebox.com/tun' || (k == 'devices.cybericebox.com/kvm' && variables.vmLauncher)))"
+      message: the operator's pods may request only the TUN resource, and the KVM resource for the pod of a vm device
+      reason: Forbidden
+    - expression: "variables.containers.all(c, !has(c.resources) || !has(c.resources.requests) || c.resources.requests.all(k, !k.contains('/') || k == 'cybericebox.com/tun' || (k == 'devices.cybericebox.com/kvm' && variables.vmLauncher)))"
+      message: the operator's pods may request only the TUN resource, and the KVM resource for the pod of a vm device
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

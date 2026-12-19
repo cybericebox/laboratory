@@ -18,7 +18,11 @@ const LabelPrefix = "laboratory.cybericebox.com/"
 const (
 	LabelLab    = "laboratory.cybericebox.com/lab"
 	LabelDevice = "laboratory.cybericebox.com/device"
-	LabelGroup  = "laboratory.cybericebox.com/group"
+	// LabelDeviceProfile is on the pod of a device that runs as a full VM, with the value LabelDeviceProfileVM. Only the operator sets it (the
+	// prefix is reserved); the admission policy of the operator's pods reads it with the launcher image to allow a pod without a user namespace.
+	LabelDeviceProfile   = "laboratory.cybericebox.com/device-profile"
+	LabelDeviceProfileVM = "vm"
+	LabelGroup           = "laboratory.cybericebox.com/group"
 	// LabelGroupVPN and LabelGroupInternet are the switches of a LabGroup's servers (spec.vpn.enabled, spec.gateway.enabled), copied by the
 	// operator onto the group's namespace as "true" or "false": the admission policies read them there (a policy cannot read the LabGroup).
 	// Only the operator may set them (policy laboratory-group-namespace-label).
