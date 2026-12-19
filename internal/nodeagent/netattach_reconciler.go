@@ -568,6 +568,17 @@ func (r *NetworkAttachReconciler) DelVethWithFlowsOwnedJournaled(key string, uid
 	return r.OVS.delVethWithFlowsOwnedJournaled(key, uid, r.Flows, prepared, expectedRow...)
 }
 
+// DelVethWithFlowsRecorded is DelVethWithFlowsExpected for a row that a durable record named (the port of a Connection status): a port
+// whose row is gone is acknowledged although this process did not retire it (a restart of the node-agent loses what it remembers).
+func (r *NetworkAttachReconciler) DelVethWithFlowsRecorded(key string, uid types.UID, row string) error {
+	if row == "" || uid == "" || r.OVS == nil || r.Flows == nil {
+		return ErrPortOwnerUnknown
+	}
+	r.OVS.vethMu.Lock()
+	defer r.OVS.vethMu.Unlock()
+	return r.OVS.delVethFlows(key, uid, r.Flows, nil, true, row)
+}
+
 func (r *NetworkAttachReconciler) DelVethWithFlowsExpected(key string, uid types.UID, row string) error {
 	if row == "" || uid == "" || r.OVS == nil || r.Flows == nil {
 		return ErrPortOwnerUnknown

@@ -619,7 +619,7 @@ func (r *ConnectionReconciler) cleanup(ctx context.Context, conn *laboratoryv1al
 			return ctrl.Result{}, ErrPortOwnerUnknown
 		}
 		network := &NetworkAttachReconciler{OVS: r.OVS, Flows: r.Flows}
-		if err := network.DelVethWithFlowsExpected(port.PortID, types.UID(port.PodUID), port.RowUUID); err != nil {
+		if err := network.DelVethWithFlowsRecorded(port.PortID, types.UID(port.PodUID), port.RowUUID); err != nil {
 			return ctrl.Result{}, err
 		}
 		before := conn.DeepCopy()
