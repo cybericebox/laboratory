@@ -34,7 +34,7 @@ func (h *Handler) SetPushTransport(rt http.RoundTripper) { h.pushTransport = rt 
 
 // PromoteSnapshot writes the latest snapshot of a device as an image to a registry the tenant names, with the tenant's own push secret.
 // The image is the base image of the device plus one layer with everything the snapshot chain changed; for a vm device that layer is its
-// disk layout (the qcow2 layers and /disk/top), so the image boots the state. See the proto.
+// disk layout (the qcow2 layers and top, at the root of the image, which the pod mounts at /disk), so the image boots the state. See the proto.
 func (h *Handler) PromoteSnapshot(ctx context.Context, in *protobuf.PromoteSnapshotRequest) (*protobuf.PromoteSnapshotResponse, error) {
 	target, err := parsePushTarget(in.GetRepository())
 	if err != nil {

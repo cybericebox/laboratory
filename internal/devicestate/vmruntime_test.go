@@ -4,11 +4,15 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -227,7 +231,7 @@ func TestVMDiskLayerKeepsOnlyTheSavedDiskFiles(t *testing.T) {
 	rc := vmDiskLayer(io.NopCloser(bytes.NewReader(in)), snapshot.NewPolicy(time.Hour, nil, 1<<20, 10))
 	got := readTar(t, rc)
 	_ = rc.Close()
-	want := map[string]string{"disk/": "", "disk/snap-0001.qcow2": "layer1", "disk/snap-0002.qcow2": "layer2", "disk/top": "snap-0002.qcow2\n", "disk/OVMF_VARS.fd": "vars"}
+	want := map[string]string{"snap-0001.qcow2": "layer1", "snap-0002.qcow2": "layer2", "top": "snap-0002.qcow2\n", "OVMF_VARS.fd": "vars"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}
@@ -319,7 +323,7 @@ func TestEngineVMSnapshotGrowsTheDiskImage(t *testing.T) {
 		t.Fatalf("records %+v warns %v", recs, warns)
 	}
 	got := layerNames(t, recs[0].Image)
-	if got["disk/snap-0001.qcow2"] != "layer1" || got["disk/top"] != "snap-0001.qcow2\n" || len(got) != 3 {
+	if got["snap-0001.qcow2"] != "layer1" || got["top"] != "snap-0001.qcow2\n" || len(got) != 2 {
 		t.Fatalf("the layer of the snapshot: %v", got)
 	}
 }
@@ -461,7 +465,7 @@ func TestVMDiskLayerDeletesTheLayersASquashReplaced(t *testing.T) {
 	rc := vmDiskLayer(io.NopCloser(bytes.NewReader(in)), snapshot.NewPolicy(time.Hour, nil, 1<<20, 10))
 	got := readTar(t, rc)
 	_ = rc.Close()
-	want := map[string]string{"disk/": "", "disk/snap-0005.qcow2": "squashed", "disk/top": "snap-0005.qcow2\n", "disk/.wh.snap-0001.qcow2": "", "disk/.wh.snap-0002.qcow2": ""}
+	want := map[string]string{"snap-0005.qcow2": "squashed", "top": "snap-0005.qcow2\n", ".wh.snap-0001.qcow2": "", ".wh.snap-0002.qcow2": ""}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}
@@ -487,7 +491,7 @@ func TestVMOutTarReadsOnlyTheSavedRegularFiles(t *testing.T) {
 	layer := vmDiskLayer(rc, snapshot.NewPolicy(time.Hour, nil, 1<<20, 10))
 	got := readTar(t, layer)
 	_ = layer.Close()
-	want := map[string]string{"disk/": "", "disk/snap-0001.qcow2": "layer1", "disk/top": "snap-0001.qcow2\n", "disk/OVMF_VARS.fd": "vars"}
+	want := map[string]string{"snap-0001.qcow2": "layer1", "top": "snap-0001.qcow2\n", "OVMF_VARS.fd": "vars"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}
@@ -504,5 +508,121 @@ func TestVMOutTarReadsOnlyTheSavedRegularFiles(t *testing.T) {
 	}
 	if _, err := vmOutTar(t.TempDir()); err == nil || !strings.Contains(err.Error(), "output directory is missing") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// ---- the round trip: what the launcher saves, what the node puts into the snapshot image, what the next launcher reads at /disk ----
+
+func vmQcow2Header(backing string) []byte {
+	h := make([]byte, 104)
+	binary.BigEndian.PutUint32(h[0:], 0x514649fb)
+	binary.BigEndian.PutUint32(h[4:], 3)
+	binary.BigEndian.PutUint32(h[20:], 16)
+	binary.BigEndian.PutUint64(h[24:], 1<<30)
+	binary.BigEndian.PutUint32(h[100:], 104)
+	h = append(h, make([]byte, 8)...) // the end of the header extensions
+	if backing != "" {
+		binary.BigEndian.PutUint64(h[8:], uint64(len(h)))
+		binary.BigEndian.PutUint32(h[16:], uint32(len(backing)))
+		h = append(h, backing...)
+	}
+	return h
+}
+
+// applyLayer lays a layer of an image over a directory the way a runtime does: the files at their paths, a whiteout deleting the file it names.
+func applyLayer(t *testing.T, dir string, layer io.Reader) {
+	t.Helper()
+	tr := tar.NewReader(layer)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := path.Base(h.Name)
+		if strings.HasPrefix(base, ".wh.") {
+			_ = os.Remove(filepath.Join(dir, path.Dir(h.Name), strings.TrimPrefix(base, ".wh.")))
+			continue
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		b, _ := io.ReadAll(tr)
+		p := filepath.Join(dir, filepath.FromSlash(h.Name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type infoRunner struct{}
+
+func (infoRunner) Output(_ context.Context, name string, args ...string) ([]byte, error) {
+	if name == "qemu-img" && len(args) > 0 && args[0] == "info" {
+		return []byte(fmt.Sprintf(`{"format":%q,"virtual-size":1073741824}`, args[slices.Index(args, "-f")+1])), nil
+	}
+	return nil, nil
+}
+
+// The disk image of the device (disk.qcow2 and top at its root), then the layers the launcher saves: the next pod mounts the image at /disk, and the
+// launcher must find top and the whole backing chain there. A squash replaces older layers by whiteouts.
+func TestVMSnapshotLayerRoundTripsToWhatTheLauncherReads(t *testing.T) {
+	disk := t.TempDir()
+	if err := os.WriteFile(filepath.Join(disk, "disk.qcow2"), vmQcow2Header(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(disk, "top"), []byte("disk.qcow2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	save := func(files map[string]string) {
+		l := newLauncher(t)
+		l.putOut(t, files)
+		out, err := vmOutTar(l.upper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		layer := vmDiskLayer(out, snapshot.NewPolicy(time.Hour, nil, 1<<20, 10))
+		applyLayer(t, disk, layer)
+		_ = layer.Close()
+	}
+	read := func() []vm.Image {
+		d := vm.Disk{Runner: infoRunner{}, TopFile: filepath.Join(disk, "top"), DiskDir: disk, OverlayFile: filepath.Join(t.TempDir(), "overlay.qcow2")}
+		chain, err := d.Prepare(context.Background(), vm.Config{DiskSizeGi: 1})
+		if err != nil {
+			t.Fatalf("the launcher cannot read the image the node made: %v", err)
+		}
+		return chain
+	}
+	save(map[string]string{"snap-0001.qcow2": string(vmQcow2Header("disk.qcow2")), "top": "snap-0001.qcow2\n", "OVMF_VARS.fd": "vars"})
+	chain := read()
+	if len(chain) != 2 || filepath.Base(chain[0].Path) != "snap-0001.qcow2" || filepath.Base(chain[1].Path) != "disk.qcow2" {
+		t.Fatalf("chain after the first save: %+v", chain)
+	}
+	if _, err := os.Stat(filepath.Join(disk, "OVMF_VARS.fd")); err != nil {
+		t.Errorf("the UEFI variables are not at the root of the image: %v", err)
+	}
+	save(map[string]string{"snap-0002.qcow2": string(vmQcow2Header("snap-0001.qcow2")), "top": "snap-0002.qcow2\n"})
+	if chain := read(); len(chain) != 3 || filepath.Base(chain[0].Path) != "snap-0002.qcow2" {
+		t.Fatalf("chain after the second save: %+v", chain)
+	}
+	// a squash: one layer holds the whole disk, the older ones are deleted by whiteouts
+	save(map[string]string{"snap-0003.qcow2": string(vmQcow2Header("")), "top": "snap-0003.qcow2\n", "superseded": "snap-0001.qcow2\nsnap-0002.qcow2\n"})
+	chain = read()
+	if len(chain) != 1 || filepath.Base(chain[0].Path) != "snap-0003.qcow2" {
+		t.Fatalf("chain after the squash: %+v", chain)
+	}
+	for _, gone := range []string{"snap-0001.qcow2", "snap-0002.qcow2"} {
+		if _, err := os.Stat(filepath.Join(disk, gone)); err == nil {
+			t.Errorf("%s is still in the image after the squash", gone)
+		}
+	}
+	// nothing is under a disk/ directory of the image
+	if _, err := os.Stat(filepath.Join(disk, "disk")); err == nil {
+		t.Error("the image has a disk/ directory: the launcher would not see its files")
 	}
 }

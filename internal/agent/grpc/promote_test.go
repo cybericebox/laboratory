@@ -194,15 +194,15 @@ func TestPromoteSnapshotPushesBaseAndOneStateLayer(t *testing.T) {
 
 func TestPromoteSnapshotOfAVMWritesTheDiskLayout(t *testing.T) {
 	rig, reg := promoteRig(t, laboratoryv1alpha1.DeviceProfileVM,
-		[]tent{{name: "disk/snap-0001.qcow2", body: "layer1"}, {name: "disk/top", body: "snap-0001.qcow2\n"}},
-		[]tent{{name: "disk/snap-0002.qcow2", body: "layer2"}, {name: "disk/top", body: "snap-0002.qcow2\n"}, {name: "disk/OVMF_VARS.fd", body: "vars"}},
+		[]tent{{name: "snap-0001.qcow2", body: "layer1"}, {name: "top", body: "snap-0001.qcow2\n"}},
+		[]tent{{name: "snap-0002.qcow2", body: "layer2"}, {name: "top", body: "snap-0002.qcow2\n"}, {name: "OVMF_VARS.fd", body: "vars"}},
 	)
 	res, err := rig.h.PromoteSnapshot(context.Background(), &protobuf.PromoteSnapshotRequest{Ref: webRef, Repository: "reg.example.com/team/win"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, files := pushedFiles(t, reg, "team/win", res.Digest)
-	if res.Profile != "vm" || files["disk/snap-0001.qcow2"] != "layer1" || files["disk/snap-0002.qcow2"] != "layer2" || files["disk/top"] != "snap-0002.qcow2\n" || files["disk/OVMF_VARS.fd"] != "vars" {
+	if res.Profile != "vm" || files["snap-0001.qcow2"] != "layer1" || files["snap-0002.qcow2"] != "layer2" || files["top"] != "snap-0002.qcow2\n" || files["OVMF_VARS.fd"] != "vars" {
 		t.Fatalf("%+v %v", res, files)
 	}
 	// the export of the same device says what it holds
