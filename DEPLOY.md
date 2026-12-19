@@ -3056,7 +3056,9 @@ compressed on amd64 and arm64). Needs `nodeAgent.enabled`, and `registry.gate.ad
   ServiceAccount token), and containerd reads `localhost:<port>` as a plain-HTTP registry, so nothing is configured on the host. The relay has two
   listeners: TCP `127.0.0.1:5035` for containerd and the kubelet (`GET` and `HEAD` of `/v2/c/**` and `/v2/lab/**` only: no push, no mount, no delete can arrive
   through it) and a unix socket `/run/cybericebox/registry-push/push.sock` (mode 0600) for node-state's snapshot push, in the host directory the two share. To
-  rotate the certificate, delete the Secret `laboratory-registry-tls` and upgrade the release.
+  rotate the certificate, delete the Secret `laboratory-registry-tls` and upgrade the release. A change of `registry.gate.address` (its host: the port is not in the certificate) makes
+  a new certificate by itself, together with a new authority (the Secret records the names it covers in the annotation `laboratory.cybericebox.com/tls-sans`; one without it
+  is made again once). The registry, the operator, the management agent and the node-agents carry a checksum of the authority and roll when it changes.
 - **What is rewritten.** The operator rewrites `REG/repo:tag` (and `@sha256:` references) into
   `localhost:<port>/c/<tenant>/REG/repo:tag` (the tenant is the one of the lab, never anything a caller sends; `default` when there is no label; a name outside `[a-z0-9-]` or the reserved `platform` is encoded as `t-<12 hex>`), for registries in `registry.cache.registries` and `extraRegistries` only. Names
   follow Docker rules: `nginx` is `docker.io/library/nginx:latest`. With the cache on **every** image of a lab goes

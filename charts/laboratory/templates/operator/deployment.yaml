@@ -23,6 +23,10 @@ spec:
       annotations:
         # The operator reads its settings as env vars: a changed ConfigMap rolls it.
         checksum/config: {{ include (print $.Template.BasePath "/operator/configmap.yaml") . | sha256sum }}
+        {{- if include "laboratory.registryEnabled" . }}
+        # It reads the registry authority once at start: a new authority rolls it.
+        checksum/registry-ca: {{ include "laboratory.registryCAChecksum" . }}
+        {{- end }}
         {{- with include "laboratory.scrapeAnnotations" (dict "metrics" .Values.operator.metrics) }}
         {{- . | nindent 8 }}
         {{- end }}
