@@ -145,11 +145,24 @@ spec:
       expression: "'{{ include "laboratory.vmProfileLabel" . }}' in variables.podLabels && variables.podLabels['{{ include "laboratory.vmProfileLabel" . }}'] == 'vm'"
 {{- if .Values.vm.enabled }}
 {{- $vmRepo := .Values.vm.launcherImage.repository }}
+{{- $vmHost := include "laboratory.imageHost" $vmRepo }}
+{{- /* the repository with its registry, as the operator writes it into the cache path: docker.io/<repo> when the chart names none */ -}}
+{{- $vmFQ := ternary $vmRepo (printf "docker.io/%s" $vmRepo) (hasPrefix (printf "%s/" $vmHost) (lower $vmRepo)) }}
+    # The launcher is told by an exact start of the image, never by a part inside it: the repository of vm.launcherImage as the chart writes it,
+    # with its registry (docker.io when the chart names none), each followed by the tag (:) or the digest (@); or the same behind the cache
+    # path the operator writes, localhost:5035/c/<tenant segment>/<registry>/<repository>.
+    - name: launcherImage
+      expression: "variables.podSpec.containers.size() > 0 ? variables.podSpec.containers[0].image : ''"
+    - name: launcherCachePath
+      expression: "variables.launcherImage.startsWith('localhost:5035/c/') ? variables.launcherImage.substring(17) : ''"
+    - name: launcherRepoPath
+      expression: "variables.launcherCachePath.contains('/') && variables.launcherCachePath.indexOf('/') > 0 ? variables.launcherCachePath.substring(variables.launcherCachePath.indexOf('/') + 1) : ''"
     - name: vmLauncher
       expression: >-
-        variables.vmPod && variables.podSpec.containers.size() > 0 && (
-        variables.podSpec.containers[0].image.startsWith('{{ $vmRepo }}:') || variables.podSpec.containers[0].image.startsWith('{{ $vmRepo }}@') ||
-        variables.podSpec.containers[0].image.contains('/{{ $vmRepo }}:') || variables.podSpec.containers[0].image.contains('/{{ $vmRepo }}@'))
+        variables.vmPod && variables.launcherImage != '' && (
+        variables.launcherImage.startsWith('{{ $vmRepo }}:') || variables.launcherImage.startsWith('{{ $vmRepo }}@') ||
+        variables.launcherImage.startsWith('{{ $vmFQ }}:') || variables.launcherImage.startsWith('{{ $vmFQ }}@') ||
+        variables.launcherRepoPath.startsWith('{{ $vmFQ }}:') || variables.launcherRepoPath.startsWith('{{ $vmFQ }}@'))
 {{- else }}
     - name: vmLauncher
       expression: "false"
