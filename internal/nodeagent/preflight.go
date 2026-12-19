@@ -105,6 +105,9 @@ type PreflightInput struct {
 	// checked as node-state uses it: node-state has no credential and no path to the registry of its own, so what is asked is that the relay
 	// answers and reaches the gate, not the registry itself (RegistryAddr, RegistryCAFile and RegistryTokenFile are not looked at).
 	PushSocket string
+	// ViaRelay says persistence is checked through that socket (node-state): an empty PushSocket is then a failed check, not a reason to ask the
+	// registry for what node-state does not have.
+	ViaRelay bool
 	// RegistryCAFile and RegistryTokenFile: how the check speaks to the gate (TLS trusting that authority, the node-agent's own token);
 	// empty: plain http without a token (a development setup, the tests).
 	RegistryCAFile, RegistryTokenFile string
@@ -116,6 +119,7 @@ type PreflightInput struct {
 // registry address, certificate authority or token (node-state has none of them).
 func (in PreflightInput) ForNodeState(pushSocket string) PreflightInput {
 	in.Observation = false
+	in.ViaRelay = true
 	in.PushSocket = pushSocket
 	in.RegistryAddr, in.RegistryCAFile, in.RegistryTokenFile, in.RegistryInsecureDev = "", "", "", false
 	return in
@@ -178,7 +182,10 @@ func checkPersistence(ctx context.Context, cfg PreflightInput) error {
 	if err := checkSocket(cfg.CRISock); err != nil {
 		return err
 	}
-	if cfg.PushSocket != "" {
+	if cfg.ViaRelay {
+		if cfg.PushSocket == "" {
+			return fail(CodeSnapshotRegistry, "STATE_PUSH_SOCKET is not set: node-state pushes the snapshots through the push socket of the node-agent's registry relay")
+		}
 		return checkPushRelay(ctx, cfg.PushSocket)
 	}
 	if cfg.RegistryCAFile == "" && !cfg.RegistryInsecureDev {

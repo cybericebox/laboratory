@@ -244,10 +244,13 @@ spec:
               value: /etc/registry-ca/ca.crt
             - name: REGISTRY_TOKEN_FILE
               value: /var/run/secrets/registry-gate/token
+            {{- if .Values.devices.statePersistence.enabled }}
             # The unix socket of the push listener, in a directory of its own (mode 0700) shared with node-state only (the snapshot engine):
-            # the directory is a subdirectory of the host directory the node-agent already mounts, and nothing else lives in it.
+            # the directory is a subdirectory of the host directory the node-agent already mounts, and nothing else lives in it. The relay serves
+            # it when it is named and only then (the node-agent carries no flag of persistence: that is node-state's).
             - name: STATE_PUSH_SOCKET
               value: /run/cybericebox/registry-push/push.sock
+            {{- end }}
           {{- else }}
             # No lab registry in this release (no cache, no state persistence): no relay on the node.
             - name: REGISTRY_ENABLED
