@@ -536,29 +536,60 @@ host of registry.gate.address (the internal load balancer the lab nodes dial), w
 
 {{/*
 The certificate of the registry gate's TLS port, made once per render and cached in .Values._registryTLS: a certificate authority of its own
-(kept across upgrades, read back with lookup) and a server certificate for the Service names and for the host of registry.gate.address
-(an IP SAN when it is an address), signed by it. The nodes, the operator and the agent trust only the authority, which they read from the
-ConfigMap laboratory-registry-ca (public data); the Secret holding the key is read by the registry pod only. The server certificate is made again
-at every upgrade only when the Secret is missing; to rotate, delete the Secret laboratory-registry-tls and upgrade.
+and a server certificate for the Service names and for the host of registry.gate.address (an IP SAN when it is an address), signed by it. The
+nodes, the operator and the agent trust only the authority, which they read from the ConfigMap laboratory-registry-ca (public data); the Secret
+holding the key is read by the registry pod only.
+
+The pair is kept across upgrades (read back with lookup) while the names it must cover are the ones it was made for: the Secret carries them in the
+annotation laboratory.cybericebox.com/tls-sans. When registry.gate.address (or the release namespace) changes, or the Secret has no such
+annotation (made by an earlier version, whose names cannot be read back), a new authority and a new certificate are made, and the pods that mount
+the authority roll (laboratory.registryCAChecksum). The authority has no key kept anywhere, so a new certificate always means a new authority.
+To rotate on demand, delete the Secret laboratory-registry-tls and upgrade.
 */}}
-{{- define "laboratory.registryTLS" -}}
-{{- if not (hasKey .Values "_registryTLS") -}}
-{{- $existing := lookup "v1" "Secret" .Release.Namespace "laboratory-registry-tls" -}}
-{{- if and $existing $existing.data (hasKey $existing.data "ca.crt") (hasKey $existing.data "tls.crt") -}}
-{{- $_ := set .Values "_registryTLS" (dict "ca" (index $existing.data "ca.crt" | b64dec) "crt" (index $existing.data "tls.crt" | b64dec) "key" (index $existing.data "tls.key" | b64dec)) -}}
-{{- else -}}
+{{- define "laboratory.registryTLSNames" -}}
 {{- $ns := .Release.Namespace -}}
-{{- $ca := genCA "laboratory-registry-ca" 3650 -}}
 {{- $alt := list "laboratory-registry" (printf "laboratory-registry.%s" $ns) (printf "laboratory-registry.%s.svc" $ns) -}}
 {{- $ips := list -}}
 {{- $host := include "laboratory.registryGateHost" . -}}
 {{- if $host -}}
 {{- if regexMatch "^[0-9.]+$|:" $host -}}{{- $ips = append $ips $host -}}{{- else -}}{{- $alt = append $alt $host -}}{{- end -}}
 {{- end -}}
-{{- $cert := genSignedCert (printf "laboratory-registry.%s.svc" $ns) $ips $alt 3650 $ca -}}
-{{- $_ := set .Values "_registryTLS" (dict "ca" $ca.Cert "crt" $cert.Cert "key" $cert.Key) -}}
+{{- toJson (dict "dns" $alt "ips" $ips) -}}
+{{- end }}
+
+{{- define "laboratory.registryTLS" -}}
+{{- if not (hasKey .Values "_registryTLS") -}}
+{{- $ns := .Release.Namespace -}}
+{{- $names := include "laboratory.registryTLSNames" . | fromJson -}}
+{{- $sans := join "," (concat $names.dns $names.ips) -}}
+{{- /* _registryTLSSecret stands for the lookup result in a test (helm template has no cluster to look in). */ -}}
+{{- $existing := .Values._registryTLSSecret | default (lookup "v1" "Secret" .Release.Namespace "laboratory-registry-tls") -}}
+{{- $keep := false -}}
+{{- if and $existing $existing.data (hasKey $existing.data "ca.crt") (hasKey $existing.data "tls.crt") (hasKey $existing.data "tls.key") -}}
+{{- $have := dig "metadata" "annotations" "laboratory.cybericebox.com/tls-sans" "" $existing -}}
+{{- if eq $have $sans -}}{{- $keep = true -}}{{- end -}}
+{{- end -}}
+{{- if $keep -}}
+{{- $_ := set .Values "_registryTLS" (dict "ca" (index $existing.data "ca.crt" | b64dec) "crt" (index $existing.data "tls.crt" | b64dec) "key" (index $existing.data "tls.key" | b64dec) "sans" $sans) -}}
+{{- else -}}
+{{- $ca := genCA "laboratory-registry-ca" 3650 -}}
+{{- $cert := genSignedCert (printf "laboratory-registry.%s.svc" $ns) $names.ips $names.dns 3650 $ca -}}
+{{- $_ := set .Values "_registryTLS" (dict "ca" $ca.Cert "crt" $cert.Cert "key" $cert.Key "sans" $sans) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+A checksum of the registry authority, for the pod annotation of every pod that mounts the ConfigMap laboratory-registry-ca: a pod reads the file
+once at start, so a new authority (see laboratory.registryTLS) must roll it. laboratory.registryTLSChecksum adds the server certificate, for the
+registry pod, which mounts the Secret.
+*/}}
+{{- define "laboratory.registryCAChecksum" -}}
+{{- include "laboratory.registryTLS" . | trim -}}{{- .Values._registryTLS.ca | sha256sum -}}
+{{- end -}}
+
+{{- define "laboratory.registryTLSChecksum" -}}
+{{- include "laboratory.registryTLS" . | trim -}}{{- printf "%s%s" .Values._registryTLS.ca .Values._registryTLS.crt | sha256sum -}}
 {{- end -}}
 
 {{/*

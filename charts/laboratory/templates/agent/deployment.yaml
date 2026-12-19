@@ -27,8 +27,11 @@ spec:
         app: laboratory-agent
         {{- include "laboratory.selectorLabels" . | nindent 8 }}
       {{- $scrape := include "laboratory.scrapeAnnotations" (dict "metrics" .Values.agent.metrics) }}
-      {{- if or $scrape (and .Values.bandwidth.enabled .Values.bandwidth.reserves.agentMbit) }}
       annotations:
+        {{- if include "laboratory.registryEnabled" . }}
+        # It reads the registry authority once at start: a new authority rolls it.
+        checksum/registry-ca: {{ include "laboratory.registryCAChecksum" . }}
+        {{- end }}
         {{- if and .Values.bandwidth.enabled .Values.bandwidth.reserves.agentMbit }}
         # What the agent keeps of its node's bandwidth for itself (Mbit/s), taken off that node only.
         cybericebox.com/bandwidth-reserve: {{ .Values.bandwidth.reserves.agentMbit | quote }}
@@ -36,7 +39,6 @@ spec:
         {{- with $scrape }}
         {{- . | nindent 8 }}
         {{- end }}
-      {{- end }}
     spec:
       serviceAccountName: laboratory-agent
       priorityClassName: {{ include "laboratory.priorityClass.platform" . }}

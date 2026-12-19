@@ -21,10 +21,14 @@ spec:
       maxUnavailable: 1
   template:
     metadata:
-      {{- with include "laboratory.scrapeAnnotations" (dict "metrics" .Values.nodeAgent.metrics) }}
       annotations:
+        {{- if include "laboratory.registryEnabled" . }}
+        # It reads the registry authority once at start: a new authority rolls it.
+        checksum/registry-ca: {{ include "laboratory.registryCAChecksum" . }}
+        {{- end }}
+        {{- with include "laboratory.scrapeAnnotations" (dict "metrics" .Values.nodeAgent.metrics) }}
         {{- . | nindent 8 }}
-      {{- end }}
+        {{- end }}
       labels:
         app: node-agent
         {{- include "laboratory.labels" . | nindent 8 }}
