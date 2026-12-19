@@ -63,6 +63,23 @@ elevated prompt run it once from there:
 `guestagent.exe uninstall` removes it. The service needs no driver: COM2 is a plain serial port of the virtual machine.
 Run `install` while preparing the image (before the last shutdown), so the service is already registered at the first boot.
 
+## Configuration commands
+
+Besides the QEMU guest agent subset, the agent has two commands of its own for a guest that has no cloud-init (they are idempotent, so the host
+may send them at every boot). Run them with `/vm ga` (or any client of the serial channel):
+
+```bash
+/vm ga '{"execute":"ice-set-hostname","arguments":{"name":"web1"}}'
+/vm ga '{"execute":"ice-set-network","arguments":{"interfaces":[{"mac":"52:54:00:ab:cd:ef","addresses":["10.0.0.5/24","fd00::5/64"],"gateway":"10.0.0.1","routes":[{"to":"10.9.0.0/16","via":"10.0.0.254"}],"dns":["10.0.0.2"]}]}}'
+```
+
+- `ice-set-hostname` answers `{"reboot-required":false}`. A Windows computer name has at most 15 characters and is taken at the next boot
+  (`reboot-required` is true).
+- `ice-set-network` finds each interface by its MAC address, turns DHCP off on it, replaces its addresses (the IPv6 link-local one stays) and sets the
+  routes (`gateway` is the default route; a route is a prefix or `"default"` with `via`; without `via` it is on-link) and the name servers. It
+  answers `{"applied":N}`. On Linux it uses `ip` and `resolvectl` (else it writes `/etc/resolv.conf`); on Windows PowerShell's NetTCPIP cmdlets. The
+  Go types are `guestagent.NetworkConfig` and `guestagent.HostnameRequest`.
+
 ## Check from the host
 
 ```bash
