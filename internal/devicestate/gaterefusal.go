@@ -51,7 +51,7 @@ func refusalDeferral(ref *snapshot.Refusal) *errDeferred {
 		if after <= 0 {
 			after = defaultGateRetry
 		}
-		return &errDeferred{after: clampRetry(after), reason: ref.Error()}
+		return &errDeferred{after: clampRetry(after), reason: ref.Error(), code: ref.Code}
 	}
 	return nil
 }
