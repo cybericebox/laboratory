@@ -37,13 +37,15 @@ func (g sessionGrant) client() string { return g.Subject }
 var validTaskRE = regexp.MustCompile(`^[a-z0-9][a-z0-9\-]{0,62}$`)
 
 // kindOfHost is the grant kind a request host can be the host of: a web host (no kind letter, or the web letter) takes a web grant, a
-// console host a console grant. Another kind (vnc, rdp, a reserved letter) takes none.
+// console host a console grant, a vnc host a vnc grant. Another kind (rdp, a reserved letter) takes none.
 func kindOfHost(task string) (string, bool) {
 	switch _, _, kind := names.ParseAccessHost(task); kind {
 	case "", names.AccessKindHTTP:
 		return grant.KindWeb, true
 	case names.AccessKindTerminal:
 		return grant.KindConsole, true
+	case names.AccessKindVNC:
+		return grant.KindVNC, true
 	}
 	return "", false
 }

@@ -6193,6 +6193,8 @@ func (x *LabConnectionStatus) GetReady() bool {
 // the host of its console, https://<device>-<code>t.<endpoints.labs_domain>. Every access host is one label <device>-<code><kind>; the
 // last character is the kind of access (w web, t console, v vnc, r rdp), which is the lab's private encoding: a caller never parses the host, it
 // takes the link and its kind from this entry (protocol + url). url is empty until the device has its code; no link is built by the caller.
+// protocol "vnc" (contract 2.9) is the screen of a vm device, the same way: port 0, url https://<device>-<code>v.<endpoints.labs_domain>. The page
+// of that host takes a grant of kind "vnc" (not "console") posted to its /_auth, signed for exactly that host like the console grant.
 type LabAccessEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Device        string                 `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
@@ -8705,11 +8707,12 @@ func (x *ChecksFeature) GetObservations() []string {
 }
 
 // AccessFeature: http is always served (the L7 proxy). terminal is true only when its option is on AND the component that serves
-// it is there. vnc and rdp are accepted in a device spec and stored, and nothing serves them: always false in this version.
+// it is there. vnc (contract 2.9) is true when proxy.vnc.enabled is on and the device access service is there (it goes through it); rdp is accepted in
+// a device spec and stored, and nothing serves it: always false.
 // The address of a kind of access to a device is a host name alone, never a path or a query: the link is LabAccessEntry.url of the entry
 // of that kind, and the daemon takes it from there, as it does for http.
 // Which accesses of a device the laboratory serves. http needs the L7 proxy and is served whenever it runs (proxy.enabled); terminal also
-// needs terminal.enabled; vnc and rdp need proxy.vnc.enabled / proxy.rdp.enabled (nothing serves them yet, so they are false). A lab with a
+// needs terminal.enabled; vnc needs proxy.vnc.enabled and terminal.enabled; rdp needs proxy.rdp.enabled (nothing serves it, so it is false). A lab with a
 // device that asks for an access that is not served is refused (reason ACCESS_UNAVAILABLE, contract 2.8; terminal had its own refusal before).
 type AccessFeature struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

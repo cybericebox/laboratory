@@ -172,6 +172,8 @@ func (s *Service) Serve(ctx context.Context, conn Conn) {
 	switch req.Kind {
 	case wire.KindConsole:
 		s.serveConsole(ctx, conn, req, claims)
+	case wire.KindVNC:
+		s.serveVNC(ctx, conn, req, claims)
 	default:
 		s.refuse(ctx, conn, req, wire.CodeBadRequest, fmt.Errorf("unknown kind %q", req.Kind))
 	}
@@ -243,7 +245,12 @@ func (s *Service) refuse(ctx context.Context, conn Conn, req wire.OpenRequest, c
 // It must also carry the tenant that signed the grant (names.LabelTenant, stamped by the operator from the LabGroup): the service verifies a
 // grant with the keys of every tenant, so this is what stops a tenant that holds a valid key from opening another tenant's device.
 func (s *Service) resolve(ctx context.Context, req wire.OpenRequest, group, tenant string) (Device, string, error) {
-	dev, err := Resolve(ctx, s.rt, Target{Namespace: req.Namespace, Lab: req.Lab, Device: req.Device, GroupName: names.EncodeName(group), Tenant: tenant})
+	return s.resolveWith(ctx, Resolve, req, group, tenant)
+}
+
+// resolveWith is resolve with the resolver of the kind of stream (Resolve for a console, ResolveVNC for a screen).
+func (s *Service) resolveWith(ctx context.Context, find func(context.Context, Runtime, Target) (Device, error), req wire.OpenRequest, group, tenant string) (Device, string, error) {
+	dev, err := find(ctx, s.rt, Target{Namespace: req.Namespace, Lab: req.Lab, Device: req.Device, GroupName: names.EncodeName(group), Tenant: tenant})
 	switch {
 	case err == nil:
 		return dev, "", nil

@@ -45,6 +45,12 @@ const (
 	// LabelTerminal. The device access service runs only the command and user whose digest equals it, so a compromised proxy that holds a
 	// valid grant cannot choose a program or a user: it can only repeat what the Device says. Pod labels cannot carry a list, hence a digest.
 	LabelTerminalSpec = LabelPrefix + "terminal-spec"
+	// VMBinary is the launcher of a vm device in its container: the main process (vm run), the probe (vm ready) and the screen bridge the device
+	// access service starts (vm vnc-bridge).
+	VMBinary = "/vm"
+	// LabelVNC is "true" on the pod of a vm device whose lab asks for a vnc access (the screen of the guest in the browser). The device access service
+	// reads it from the sandbox like LabelTerminal and refuses a screen to a device without it.
+	LabelVNC = LabelPrefix + "vnc"
 	// LabelPorts is the digest (consolespec.PortsHash) of the console and serial ports of a device, stamped by the operator on its pod. The
 	// device access service trusts sandbox labels only: it attaches a line only to a port of a list whose digest equals this label.
 	LabelPorts = LabelPrefix + "ports"

@@ -1061,21 +1061,31 @@ func (r *LabReconciler) updateStatus(ctx context.Context, lab *laboratoryv1alpha
 // The host of a web port is the name of the device's existing web Service, never
 // recomputed; a device whose Service does not exist yet is skipped.
 func (r *LabReconciler) buildAccessEntries(ctx context.Context, lab *laboratoryv1alpha1.Lab, snapshots ...*labServiceSnapshot) []laboratoryv1alpha1.AccessEntry {
-	return append(r.buildWebAccessEntries(ctx, lab, snapshots...), r.terminalAccessEntries(ctx, lab)...)
+	return append(append(r.buildWebAccessEntries(ctx, lab, snapshots...), r.terminalAccessEntries(ctx, lab)...), r.vncAccessEntries(ctx, lab)...)
 }
 
 // terminalAccessEntries is one entry per device with a terminal access.
 func (r *LabReconciler) terminalAccessEntries(ctx context.Context, lab *laboratoryv1alpha1.Lab) []laboratoryv1alpha1.AccessEntry {
+	return r.hostAccessEntries(ctx, lab, laboratoryv1alpha1.AccessTerminal, "terminal", names.AccessKindTerminal)
+}
+
+// vncAccessEntries is one entry per device with a vnc access (the screen of a vm): protocol "vnc", no port, the url is the vnc host of the device
+// (<device>-<code>v), empty until the device has its code (contract 2.9).
+func (r *LabReconciler) vncAccessEntries(ctx context.Context, lab *laboratoryv1alpha1.Lab) []laboratoryv1alpha1.AccessEntry {
+	return r.hostAccessEntries(ctx, lab, laboratoryv1alpha1.AccessVNC, "vnc", names.AccessKindVNC)
+}
+
+// hostAccessEntries is one entry per device that has the access kind and no port, whose url is the access host of that kind.
+func (r *LabReconciler) hostAccessEntries(ctx context.Context, lab *laboratoryv1alpha1.Lab, kind laboratoryv1alpha1.AccessKind, protocol, hostKind string) []laboratoryv1alpha1.AccessEntry {
 	var out []laboratoryv1alpha1.AccessEntry
 	for _, d := range lab.Spec.Devices {
-		term := laboratoryv1alpha1.AccessOf(d.Access, laboratoryv1alpha1.AccessTerminal)
-		if term == nil {
+		if laboratoryv1alpha1.AccessOf(d.Access, kind) == nil {
 			continue
 		}
-		entry := laboratoryv1alpha1.AccessEntry{Device: d.Name, Protocol: "terminal"}
+		entry := laboratoryv1alpha1.AccessEntry{Device: d.Name, Protocol: protocol}
 		if r.BaseDomain != "" {
 			if dev, err := devices.Get(ctx, r.reader(), lab.Namespace, lab.Name, d.Name); err == nil && dev.Spec.Code != "" {
-				if label, ok := names.AccessHostLabel(d.Name, dev.Spec.Code, names.AccessKindTerminal); ok {
+				if label, ok := names.AccessHostLabel(d.Name, dev.Spec.Code, hostKind); ok {
 					entry.URL = fmt.Sprintf("https://%s.%s", label, r.BaseDomain)
 				}
 			}

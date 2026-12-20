@@ -106,6 +106,9 @@ func Run() {
 			os.Exit(1)
 		}
 		tc.Devices = access.Device
+		if cfg.VNCEnabled {
+			tc.Screens = access.VNCDevice
+		}
 		tc.Services = l7.EndpointDirectory(mgr.GetClient(), cfg.TerminalNamespace, names.DeviceAccessApp, cfg.TerminalPort)
 		handler.WithTerminal(tc)
 	}

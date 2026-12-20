@@ -30,6 +30,32 @@ func TestDevicePodOwnerIsALabelNotEnvironment(t *testing.T) {
 	}
 }
 
+// A device pod carries the screen label exactly when it is a vm whose device asks for a vnc access, and a user cannot set it by a label of their own.
+func TestDevicePodScreenLabel(t *testing.T) {
+	device := &laboratoryv1alpha1.Device{ObjectMeta: metav1.ObjectMeta{UID: "device-uid", Labels: map[string]string{names.LabelVNC: "true"}}}
+	device.Spec.Name = "win"
+	device.Spec.LabRef = "lab"
+	device.Spec.Profile = laboratoryv1alpha1.DeviceProfileVM
+	device.Spec.VM = &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSWindows}
+	labels, _, _, _ := (&DeviceReconciler{}).workloadTemplate(device)
+	if _, ok := labels[names.LabelVNC]; ok {
+		t.Errorf("a vm without a vnc access got the label (or a user label set it): %v", labels)
+	}
+	device.Spec.Access = []laboratoryv1alpha1.DeviceAccess{{Kind: laboratoryv1alpha1.AccessVNC}}
+	labels, selector, _, _ := (&DeviceReconciler{}).workloadTemplate(device)
+	if labels[names.LabelVNC] != "true" || labels[names.LabelTerminal] != "" {
+		t.Errorf("labels = %v", labels)
+	}
+	if _, ok := selector[names.LabelVNC]; ok {
+		t.Errorf("the screen label leaked into the selector: %v", selector)
+	}
+	// a container device that asks for a vnc access (the agent refuses it, but the CRD admits it) has no screen
+	device.Spec.Profile, device.Spec.VM = "", nil
+	if labels, _, _, _ = (&DeviceReconciler{}).workloadTemplate(device); labels[names.LabelVNC] != "" {
+		t.Errorf("a container device got the screen label: %v", labels)
+	}
+}
+
 // A device pod carries the console label exactly when its device asks for a console, and a user cannot set it by a label of their own.
 func TestDevicePodConsoleLabel(t *testing.T) {
 	device := &laboratoryv1alpha1.Device{ObjectMeta: metav1.ObjectMeta{UID: "device-uid", Labels: map[string]string{names.LabelTerminal: "true"}}}

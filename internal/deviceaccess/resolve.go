@@ -62,17 +62,23 @@ type Device struct {
 // The device container is then the running container of the same pod (the same pod UID) whose name is the device name; the other
 // containers of the pod (init containers, a helper) never match.
 func Resolve(ctx context.Context, rt Runtime, t Target) (Device, error) {
-	return resolve(ctx, rt, t, true)
+	return resolve(ctx, rt, t, names.LabelTerminal)
+}
+
+// ResolveVNC is Resolve for a screen: the device must be a vm whose lab asked for a vnc access (names.LabelVNC), otherwise ErrDisabled.
+func ResolveVNC(ctx context.Context, rt Runtime, t Target) (Device, error) {
+	return resolve(ctx, rt, t, names.LabelVNC)
 }
 
 // ResolveLabDevice is Resolve for a caller that needs no console on the device: the checker socket runs the probe in any lab device. It is
 // the same white list (a sandbox with both UIDs of the operator and no component label, then the running container of that pod named
 // like the device) without the console label.
 func ResolveLabDevice(ctx context.Context, rt Runtime, t Target) (Device, error) {
-	return resolve(ctx, rt, t, false)
+	return resolve(ctx, rt, t, "")
 }
 
-func resolve(ctx context.Context, rt Runtime, t Target, needConsole bool) (Device, error) {
+// resolve finds the container of a device; need is the label the pod must carry with the value "true" (the console, the screen), empty for none.
+func resolve(ctx context.Context, rt Runtime, t Target, need string) (Device, error) {
 	if t.Namespace == "" || t.Lab == "" || t.Device == "" {
 		return Device{}, ErrNotFound
 	}
@@ -105,7 +111,7 @@ func resolve(ctx context.Context, rt Runtime, t Target, needConsole bool) (Devic
 		if t.Tenant != "" && l[names.LabelTenant] != t.Tenant {
 			continue
 		}
-		if needConsole && l[names.LabelTerminal] != "true" {
+		if need != "" && l[need] != "true" {
 			disabled = true
 			continue
 		}

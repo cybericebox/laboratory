@@ -468,19 +468,23 @@ func stripClientAddress(h http.Header) {
 	h["X-Forwarded-For"] = nil
 }
 
-// serveOwnAuthKind serves the kind that does not use the session cookie: the console (its own handoff, token and WebSocket, see terminal_console.go). It reports whether the host was one of them.
+// serveOwnAuthKind serves the kinds that do not use the session cookie: the console (its own handoff, token and WebSocket, see terminal_console.go)
+// and the screen of a vm (the same scheme, see vnc.go). It reports whether the host was one of them.
 func (h *Handler) serveOwnAuthKind(w http.ResponseWriter, r *http.Request, task string) bool {
 	switch _, _, kind := names.ParseAccessHost(task); {
 	case kind == names.AccessKindTerminal && h.terminal != nil && h.access != nil:
 		h.serveConsoleHost(w, r, task)
+		return true
+	case kind == names.AccessKindVNC && h.terminal != nil && h.terminal.cfg.Screens != nil && h.access != nil:
+		h.serveVNCHost(w, r, task)
 		return true
 	}
 	return false
 }
 
 // serveAccessKind answers a host that is the access of a kind other than http to a device and reports whether it did. The last character
-// of the first label says which access the host is: a host of another kind is never the Service of a device. Only the console is served;
-// vnc, rdp and the reserved characters answer like a host that does not exist.
+// of the first label says which access the host is: a host of another kind is never the Service of a device. Only the console and the
+// screen are served; rdp and the reserved characters answer like a host that does not exist.
 func (h *Handler) serveAccessKind(w http.ResponseWriter, r *http.Request, task string) bool {
 	_, _, kind := names.ParseAccessHost(task)
 	if kind == "" || kind == names.AccessKindHTTP {

@@ -75,10 +75,15 @@ func QEMUArgs(m Machine) []string {
 		"-chardev", "socket,id=qga,path="+QGASocket+",server=on,wait=off",
 		"-device", "isa-serial,chardev=qga,index=1",
 		"-qmp", "unix:"+QMPSocket+",server=on,wait=off",
-		"-vnc", "unix:"+VNCSocket)
-	if win {
-		args = append(args, "-device", "qemu-xhci", "-device", "usb-tablet")
-	}
+		"-vnc", "unix:"+VNCSocket,
+		// The clipboard of the VNC viewer and of the guest: the SPICE agent channel (QEMU's own vdagent chardev, the VNC server does the extended
+		// clipboard of RFB with it) on a virtio serial port. The guest syncs it when the agent runs in it (spice-vdagent on Linux, the SPICE
+		// guest tools on Windows); without an agent the port is just there. The pointer is the tablet, not the agent (mouse=off).
+		"-chardev", "qemu-vdagent,id=vdagent,name=vdagent,clipboard=on,mouse=off",
+		"-device", "virtio-serial-pci,id=vserial0",
+		"-device", "virtserialport,chardev=vdagent,name=com.redhat.spice.0",
+		// An absolute pointer for every guest: the VNC viewer sends positions, and a relative mouse cannot follow them.
+		"-device", "qemu-xhci", "-device", "usb-tablet")
 	return args
 }
 

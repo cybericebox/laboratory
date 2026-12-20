@@ -40,19 +40,21 @@ const (
 	// AccessTerminal is a browser terminal (a shell in the device). Container devices only; refused by a laboratory whose terminal
 	// option is off.
 	AccessTerminal AccessKind = "terminal"
-	// AccessVNC and AccessRDP are accepted and stored, and served by nothing yet: the laboratory reports them as not available.
+	// AccessVNC is the screen of a vm device in the browser (the VNC server of its QEMU behind the L7 proxy, contract 2.9). It takes no port: the
+	// screen is the guest's display, not a port of the pod. A vm device only; refused by a laboratory whose proxy.vnc.enabled is off.
 	AccessVNC AccessKind = "vnc"
+	// AccessRDP is accepted and stored, and served by nothing: the laboratory reports it as not available.
 	AccessRDP AccessKind = "rdp"
 )
 
-// DeviceAccess is one access of a device (an entry of the EDA access list). At most one entry per kind. http, vnc and rdp need a
-// port (and http a protocol); terminal takes a command and a user and no port.
-// +kubebuilder:validation:XValidation:rule="self.kind == 'terminal' ? (!has(self.port) && !has(self.protocol)) : (has(self.port) && self.port > 0 && self.port <= 65535)",message="http, vnc and rdp need a port from 1 to 65535, terminal takes none"
+// DeviceAccess is one access of a device (an entry of the EDA access list). At most one entry per kind. http and rdp need a
+// port (and http a protocol); terminal takes a command and a user and no port; vnc takes no port (the screen of a vm).
+// +kubebuilder:validation:XValidation:rule="self.kind == 'terminal' || self.kind == 'vnc' ? (!has(self.port) && !has(self.protocol)) : (has(self.port) && self.port > 0 && self.port <= 65535)",message="http and rdp need a port from 1 to 65535, terminal and vnc take none"
 // +kubebuilder:validation:XValidation:rule="self.kind == 'http' || !has(self.protocol)",message="only an http access has a protocol"
 // +kubebuilder:validation:XValidation:rule="self.kind == 'terminal' || (!has(self.command) && !has(self.user))",message="only a terminal access has a command and a user"
 type DeviceAccess struct {
 	Kind AccessKind `json:"kind"`
-	// Port of the device (http, vnc, rdp).
+	// Port of the device (http, rdp).
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	// +optional

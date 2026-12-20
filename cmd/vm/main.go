@@ -3,6 +3,7 @@
 //	vm run                start the guest: disk overlay, taps, QEMU (the main process of the pod)
 //	vm ready              exit 0 when the guest is running (the kubelet's exec probe)
 //	vm ga [-timeout D] JSON   send one guest agent command and print the answer
+//	vm vnc-bridge         copy standard input and output to the VNC socket of QEMU (the device access service execs it)
 package main
 
 import (
@@ -21,7 +22,7 @@ const gaTimeout = 30 * time.Second
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: vm run | vm ready | vm ga [-timeout D] JSON")
+		fmt.Fprintln(os.Stderr, "usage: vm run | vm ready | vm ga [-timeout D] JSON | vm vnc-bridge")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -36,6 +37,13 @@ func main() {
 		}
 	case "ga":
 		os.Exit(ga(os.Args[2:]))
+	case "vnc-bridge":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		if err := vm.VNCBridge(ctx, vm.VNCSocket, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "vm vnc-bridge:", err)
+			os.Exit(1)
+		}
 	default:
 		fmt.Fprintln(os.Stderr, "unknown command", os.Args[1])
 		os.Exit(2)

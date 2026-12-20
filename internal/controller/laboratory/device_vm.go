@@ -23,7 +23,7 @@ import (
 // clean. The guest owns its addresses (no netconfig init container). The VM is the wall: the pod gets NET_ADMIN (taps, tc) and the
 // KVM and TUN device-plugin resources, and no user namespace.
 const (
-	vmContainerBinary = "/vm"
+	vmContainerBinary = names.VMBinary
 	vmDiskVolume      = names.VMDiskVolume
 	vmOverlayVolume   = "vm-overlay"
 	vmRunVolume       = "vm-run"
