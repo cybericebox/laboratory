@@ -104,6 +104,17 @@ spec:
     - toEntities:
         - kube-apiserver
 {{- if include "laboratory.registryEnabled" . }}
+{{- if include "laboratory.registryHostNet" . }}
+    # The registry gate (TLS port only): snapshot export, and PrewarmImages with the cache. registry.gate.hostNetwork: the pod runs on the network of its
+    # lab-control node, so it is no endpoint: the call goes to the node's address (host when the agent is on that node, remote-node when on another).
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: {{ include "laboratory.registryGatePort" . | quote }}
+              protocol: TCP
+{{- else }}
     # The registry gate (TLS port only): snapshot export, and PrewarmImages with the cache.
     - toEndpoints:
         - matchLabels:
@@ -113,6 +124,7 @@ spec:
         - ports:
             - port: "5443"
               protocol: TCP
+{{- end }}
     # DNS: the gate's Service name and the upstream registries of PrewarmImages. The agent is the one component of this entry set that needs it.
     - toEndpoints:
         - matchLabels:
