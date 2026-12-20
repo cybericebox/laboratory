@@ -250,6 +250,10 @@ type DeviceStatus struct {
 	// not throttled (or no data yet).
 	// +optional
 	CPUThrottle *DeviceCPUThrottle `json:"cpuThrottle,omitempty"`
+	// Guest is what the launcher sees of the agents in a vm guest; absent for a device that is not a vm, and for a vm whose launcher has
+	// not said yet. The node-agent of the pod's node keeps it.
+	// +optional
+	Guest *DeviceGuestStatus `json:"guest,omitempty"`
 	// Bootstrap is the observed bootstrap of the device; absent for a device without one. Written by the launcher side (not yet built).
 	// +optional
 	Bootstrap *DeviceBootstrapStatus `json:"bootstrap,omitempty"`
@@ -261,6 +265,18 @@ type DeviceStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
+}
+
+// DeviceGuestStatus is which agents run in a vm guest. The launcher watches the virtio ports from outside; the guest owns both ends, so
+// this is for people to read (the screen page, the lab list), never a decision of the laboratory.
+type DeviceGuestStatus struct {
+	// ClipboardAgent: the guest has the clipboard channel open (spice-vdagent, or the SPICE agent of the Windows guest tools runs), so
+	// the clipboard goes both ways between the browser and the guest. False: only text typed as key presses reaches the guest.
+	ClipboardAgent bool `json:"clipboardAgent"`
+	// GuestAgent: our guest agent answers on its serial port (the bootstrap and the address setup need it).
+	GuestAgent bool `json:"guestAgent"`
+	// ObservedAt is when the answer last changed.
+	ObservedAt metav1.Time `json:"observedAt"`
 }
 
 // DeviceCPUThrottle is the share of the CFS periods in which the device container was throttled (it used up its CPU limit

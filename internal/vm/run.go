@@ -36,6 +36,10 @@ type Launcher struct {
 	Requests <-chan struct{}
 	// Guest is where the launcher tells the guest its configuration (guestcfg.go): the seed inputs, and for a Windows guest the guest agent.
 	Guest GuestSetup
+	// GuestStateFile is where the launcher writes what it sees of the agents in the guest (guest.go); empty: GuestStateFile. GuestObserve is how
+	// often it looks (zero: every 5 seconds).
+	GuestStateFile string
+	GuestObserve   time.Duration
 }
 
 // GuestSetup is what Run needs to configure a guest. Zero values are the pod's paths and timings.
@@ -115,6 +119,9 @@ func (l Launcher) Run(ctx context.Context) error {
 	if l.Config.OS == OSWindows {
 		go l.configureGuest(ctx, seed)
 	}
+	obsCtx, stopObserving := context.WithCancel(ctx)
+	defer stopObserving()
+	go l.observeGuest(obsCtx)
 	if l.Capture == nil {
 		return l.supervise(ctx, p)
 	}

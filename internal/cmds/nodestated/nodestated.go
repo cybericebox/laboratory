@@ -29,6 +29,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
+	"github.com/cybericebox/laboratory/internal/devicestate"
 	"github.com/cybericebox/laboratory/internal/errorlog"
 	"github.com/cybericebox/laboratory/internal/health"
 	"github.com/cybericebox/laboratory/internal/names"
@@ -102,6 +103,12 @@ func Run() {
 func Setup(mgr ctrl.Manager, cfg *nodeagent.Config, log logr.Logger) error {
 	if err := mgr.Add(&nodeagent.CPUThrottleMonitor{Client: mgr.GetClient(), NodeName: cfg.NodeName, CgroupRoot: cfg.CgroupRoot}); err != nil {
 		return fmt.Errorf("cpu throttle monitor: %w", err)
+	}
+	if rt, err := devicestate.NewContainerdRuntime(cfg.CRISock, cfg.ContainerdNamespace, cfg.CgroupRoot, log); err != nil {
+		// The screen page then shows the clipboard as not known; nothing else depends on it.
+		log.Info("WARNING: guest agents of vm devices are not reported", "reason", err.Error())
+	} else if err := mgr.Add(&nodeagent.GuestMonitor{Client: mgr.GetClient(), NodeName: cfg.NodeName, Runtime: rt}); err != nil {
+		return fmt.Errorf("guest monitor: %w", err)
 	}
 
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: cfg.NodeName}}

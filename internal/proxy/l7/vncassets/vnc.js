@@ -78,6 +78,24 @@ $('typekeys').addEventListener('click', async () => {
   rfb.focus();
 });
 
+// Whether the guest runs a clipboard agent (the launcher watches the virtio port from outside): asked every few seconds, shown in the panel. Without an
+// agent neither direction of the clipboard works, only "type as key presses" does.
+async function pollAgent() {
+  if (ended) return;
+  try {
+    const res = await fetch('/state', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+    if (res.ok) {
+      const { clipboard } = await res.json();
+      const el = $('agent');
+      el.textContent = clipboard === 'connected' ? text.agentBoth : clipboard === 'absent' ? text.agentNone : text.agentWait;
+      el.dataset.state = clipboard;
+      $('toguest').disabled = clipboard === 'absent';
+    }
+  } catch { /* the next round asks again */ }
+}
+setInterval(pollAgent, 10000);
+pollAgent();
+
 $('cad').addEventListener('click', () => { if (rfb) { rfb.sendCtrlAltDel(); rfb.focus(); } });
 $('clip').addEventListener('click', () => { $('panel').hidden = !$('panel').hidden; });
 $('closepanel').addEventListener('click', () => { $('panel').hidden = true; if (rfb) rfb.focus(); });

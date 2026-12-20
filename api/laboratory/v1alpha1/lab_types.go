@@ -298,6 +298,9 @@ type DeviceRef struct {
 	// CPUThrottle is the device's CPU throttling (see DeviceStatus.CPUThrottle); absent means none.
 	// +optional
 	CPUThrottle *DeviceCPUThrottle `json:"cpuThrottle,omitempty"`
+	// Guest is which agents run in the vm guest (see DeviceStatus.Guest); absent for a device that is not a vm.
+	// +optional
+	Guest *DeviceGuestStatus `json:"guest,omitempty"`
 	// Bootstrap is the bootstrap state of the device (see DeviceStatus.Bootstrap); absent without a bootstrap.
 	// +optional
 	Bootstrap *DeviceBootstrapStatus `json:"bootstrap,omitempty"`

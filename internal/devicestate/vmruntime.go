@@ -345,6 +345,27 @@ func readVMState(upper, rel string) (vm.CaptureState, bool) {
 	return st, true
 }
 
+// ReadVMGuestState reads what the launcher saw of the agents in the guest (vm.GuestStateFile) from the writable layer; false when the launcher
+// has not written it (yet) or it is not readable.
+func ReadVMGuestState(upper string) (vm.GuestState, bool) {
+	var st vm.GuestState
+	root, err := os.OpenRoot(upper)
+	if err != nil {
+		return st, false
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(strings.TrimPrefix(vm.GuestStateFile, "/"))
+	if err != nil {
+		return st, false
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, 4<<10))
+	if err != nil || json.Unmarshal(b, &st) != nil {
+		return vm.GuestState{}, false
+	}
+	return st, true
+}
+
 var (
 	vmLayerFile = regexp.MustCompile(`^(snap-[0-9]{4,}\.qcow2|top|` + regexp.QuoteMeta(vm.VarsName) + `|` + regexp.QuoteMeta(vm.CaptureSupersededName) + `)$`)
 	vmSnapFile  = regexp.MustCompile(`^snap-[0-9]{4,}\.qcow2$`)

@@ -98,6 +98,9 @@ func labProjection(l *laboratoryv1alpha1.Lab, includeSpec bool, sizing ...limits
 			Bootstrap: bootstrapStatusToProto(st.Devices[i].Bootstrap),
 			Stopped:   st.Devices[i].Stopped,
 		})
+		if gs := st.Devices[i].Guest; gs != nil {
+			status.Devices[len(status.Devices)-1].Guest = &protobuf.GuestAgentsStatus{ClipboardAgent: gs.ClipboardAgent, GuestAgent: gs.GuestAgent, ObservedUnixMs: gs.ObservedAt.UnixMilli()}
+		}
 		if t := st.Devices[i].CPUThrottle; t != nil {
 			last := status.Devices[len(status.Devices)-1]
 			last.CpuThrottledPercent, last.CpuThrottleWindowSeconds = t.Percent, t.WindowSeconds

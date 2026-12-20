@@ -697,7 +697,10 @@ func TestRunStartsQEMUAndPowersDownOnSIGTERM(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the guest ignored the powerdown: after the grace QEMU is told to quit
-	if !slices.Equal(*monitored, []string{"qmp_capabilities", "system_powerdown", "qmp_capabilities", "quit"}) {
+	// the guest observer asks which chardevs are open now and then: not part of the stop sequence
+	stop := slices.DeleteFunc(slices.Clone(*monitored), func(c string) bool { return c == "query-chardev" })
+	stop = slices.DeleteFunc(stop, func(c string) bool { return c == "qmp_capabilities" })
+	if !slices.Equal(stop, []string{"system_powerdown", "quit"}) {
 		t.Fatalf("%v", *monitored)
 	}
 }
