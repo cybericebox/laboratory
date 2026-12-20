@@ -48,6 +48,8 @@ type fakeRuntime struct {
 	// failDiff is the number of Diff calls that fail before one succeeds.
 	failDiff int
 	diffs    int
+	// layerGoneAfterDiff: the container is removed after the first diff, like the one of an ended pod (the kubelet removes it within seconds).
+	layerGoneAfterDiff bool
 }
 
 func (f *fakeRuntime) Inspect(_ context.Context, id string) (Container, error) {
@@ -68,6 +70,9 @@ func (f *fakeRuntime) Diff(_ context.Context, _ Container, freeze bool, _ snapsh
 	defer f.mu.Unlock()
 	f.freeze = append(f.freeze, freeze)
 	f.diffs++
+	if f.layerGoneAfterDiff && f.diffs > 1 {
+		return nil, fmt.Errorf("stat snapshot c1: snapshot c1 does not exist: not found")
+	}
 	if f.failDiff > 0 {
 		f.failDiff--
 		return nil, fmt.Errorf("content digest sha256:x: not found")

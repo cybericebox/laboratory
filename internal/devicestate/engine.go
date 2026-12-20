@@ -113,10 +113,13 @@ type tracked struct {
 
 	cancel context.CancelFunc
 
-	mu                sync.Mutex // one snapshot at a time
-	lastPublishedDiff string     // only a successfully recorded digest; lastDiff also remembers legacy refusals
-	lastDiff          string     // digest of the last layer published or refused
-	pushed            bool       // a snapshot of this run was published
+	mu sync.Mutex // one snapshot at a time
+	// held is the layer of an exit snapshot that the registry asked to wait for. The container of an ended device is removed by the kubelet within
+	// seconds, and its layer with it, so a retry must not diff the layer again: it pushes this one (guarded by mu).
+	held              *layerFile
+	lastPublishedDiff string // only a successfully recorded digest; lastDiff also remembers legacy refusals
+	lastDiff          string // digest of the last layer published or refused
+	pushed            bool   // a snapshot of this run was published
 	lastWarn          string
 	exited            bool
 	required          *requiredHold
@@ -631,6 +634,7 @@ const maxExitAttempts = 4
 // used up, the exit state is given up and the lab status says that it was not saved. A refusal for the least interval between pushes is not
 // waited out but asked again soon, with no bound on the attempts but the deadline (see below).
 func (t *tracked) exitSnapshot(ctx, sctx context.Context) error {
+	defer t.dropHeldLayer()
 	for attempt := 1; ; attempt++ {
 		err := t.snapshot(sctx, false)
 		var def *errDeferred
@@ -662,6 +666,37 @@ func (t *tracked) exitSnapshot(ctx, sctx context.Context) error {
 			return sctx.Err()
 		case <-timer.C:
 		}
+	}
+}
+
+// layerToPush is the layer of this snapshot: the one kept by the last try of an exit snapshot (see held), else a new one from the writable layer.
+func (t *tracked) layerToPush(ctx context.Context, freeze, required bool, pol snapshot.Policy, started time.Time) (*layerFile, bool, error) {
+	if t.held != nil && !freeze && !required {
+		lf := t.held
+		t.held = nil
+		return lf, false, nil
+	}
+	return t.takeLayer(ctx, freeze, required, pol, started)
+}
+
+// releaseLayer ends the use of a layer: an exit snapshot that is asked to wait keeps it for the retry (exitSnapshot drops it when the retries
+// end), any other layer is removed.
+func (t *tracked) releaseLayer(lf *layerFile, err error, live bool) {
+	var def *errDeferred
+	if !live && errors.As(err, &def) {
+		t.held = lf
+		return
+	}
+	lf.cleanup()
+}
+
+// dropHeldLayer removes the layer kept for the retries of an exit snapshot.
+func (t *tracked) dropHeldLayer() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.held != nil {
+		t.held.cleanup()
+		t.held = nil
 	}
 }
 
@@ -720,9 +755,9 @@ func (t *tracked) snapshotLocked(ctx context.Context, freeze, required bool) (er
 		}
 	}()
 
-	lf, stop, err := t.takeLayer(ctx, freeze, required, pol, started)
+	lf, stop, err := t.layerToPush(ctx, freeze, required, pol, started)
 	if lf != nil {
-		defer lf.cleanup()
+		defer func() { t.releaseLayer(lf, err, freeze || required) }()
 	}
 	if stop {
 		return err
