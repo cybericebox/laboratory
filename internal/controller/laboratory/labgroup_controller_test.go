@@ -13,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/grouppods"
@@ -388,8 +389,11 @@ var _ = Describe(
 					func(g Gomega) {
 						var pdb policyv1.PodDisruptionBudget
 						g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: groupDisruptionBudgetName, Namespace: laboratoryv1alpha1.LabGroupNamespace("pdb-labgroup")}, &pdb)).To(Succeed())
-						g.Expect(pdb.Spec.MaxUnavailable).NotTo(BeNil())
-						g.Expect(pdb.Spec.MaxUnavailable.IntValue()).To(Equal(0))
+						// an integer minAvailable above any pod count: no eviction, and no scale of the Device (a custom resource) is asked for
+						g.Expect(pdb.Spec.MaxUnavailable).To(BeNil())
+						g.Expect(pdb.Spec.MinAvailable).NotTo(BeNil())
+						g.Expect(pdb.Spec.MinAvailable.Type).To(Equal(intstr.Int))
+						g.Expect(pdb.Spec.MinAvailable.IntValue()).To(Equal(groupDisruptionBlockAll))
 						g.Expect(pdb.Spec.Selector).NotTo(BeNil())
 						g.Expect(pdb.Spec.Selector.MatchLabels).To(BeEmpty())
 						g.Expect(pdb.Spec.Selector.MatchExpressions).To(BeEmpty())

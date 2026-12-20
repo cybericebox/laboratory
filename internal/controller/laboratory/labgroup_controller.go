@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -1156,19 +1157,28 @@ func (r *LabGroupReconciler) ensureDefaultDeny(ctx context.Context, ns string) e
 // groupDisruptionBudgetName is the PodDisruptionBudget of a lab group namespace.
 const groupDisruptionBudgetName = "lab-group"
 
+// groupDisruptionBlockAll is the minAvailable of the group budget: more pods than a namespace can ever hold, so no eviction is ever allowed.
+const groupDisruptionBlockAll = math.MaxInt32
+
 // ensureGroupDisruptionBudget blocks voluntary evictions (node drains, the
 // autoscaler) of every pod in the group namespace: the VPN, the gateway and the
 // single-replica device pods all belong to running labs, so a drain must be an
 // explicit, force-deleting decision. One budget covers the whole namespace; a
 // pod under two budgets cannot be evicted at all, so nothing else may select
 // these pods.
+//
+// The budget is an integer minAvailable, not maxUnavailable 0 (or a percentage): those make the disruption controller
+// ask the controller of every pod for its scale, and the pod of a device is owned by a Device, a custom resource with no
+// scale subresource, so the budget raised CalculateExpectedPodCountFailed ("does not implement the scale subresource") on
+// every sync. With an integer minAvailable the controller only counts the pods, and a minAvailable above their number
+// allows no disruption, which is the same rule.
 func (r *LabGroupReconciler) ensureGroupDisruptionBudget(ctx context.Context, ns string) error {
 	pdb := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: groupDisruptionBudgetName, Namespace: ns}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pdb, func() error {
-		maxUnavailable := intstr.FromInt32(0)
+		minAvailable := intstr.FromInt32(groupDisruptionBlockAll)
 		pdb.Spec.Selector = &metav1.LabelSelector{}
-		pdb.Spec.MaxUnavailable = &maxUnavailable
-		pdb.Spec.MinAvailable = nil
+		pdb.Spec.MinAvailable = &minAvailable
+		pdb.Spec.MaxUnavailable = nil
 		return nil
 	})
 	return err
