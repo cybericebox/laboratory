@@ -10,7 +10,7 @@ for s in hack/stand/*-*.sh; do
   echo "== $s --dry-run"
   bash "$s" --dry-run >/dev/null
 done
-for t in .github/scripts/*.test.sh scripts/dev.test.sh; do
+for t in .github/scripts/*.test.sh scripts/dev.test.sh hack/vm-images/ubuntu/upstream-resolv.test.sh; do
   echo "== $t"
   bash "$t"
 done
