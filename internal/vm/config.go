@@ -58,6 +58,8 @@ type Config struct {
 	Hostname   string
 	InstanceID string
 	Net        []NetEntry
+	// ClipboardAgent: the guest is asked to install the clipboard agent at its first boot (VM_CLIPBOARD_AGENT=install).
+	ClipboardAgent bool
 }
 
 // DefaultSnapshotMaxDepth is the chain length a capture may reach when the controller names none.
@@ -97,6 +99,13 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		c.Persist = true
 	default:
 		return Config{}, fmt.Errorf("VM_SNAPSHOT must be true or false, got %q", getenv("VM_SNAPSHOT"))
+	}
+	switch v := strings.ToLower(strings.TrimSpace(getenv("VM_CLIPBOARD_AGENT"))); v {
+	case "":
+	case ClipboardAgentInstall:
+		c.ClipboardAgent = true
+	default:
+		return Config{}, fmt.Errorf("VM_CLIPBOARD_AGENT must be %q or empty, got %q", ClipboardAgentInstall, getenv("VM_CLIPBOARD_AGENT"))
 	}
 	c.SnapshotMaxDepth = DefaultSnapshotMaxDepth
 	if c.Hostname = strings.TrimSpace(getenv("VM_HOSTNAME")); c.Hostname != "" && !hostnameRE.MatchString(c.Hostname) {

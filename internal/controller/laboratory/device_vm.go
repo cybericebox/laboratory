@@ -104,6 +104,9 @@ func (r *DeviceReconciler) vmEnv(device *laboratoryv1alpha1.Device) []corev1.Env
 		// netconfig init container (a vm has none: the guest owns its addresses, set by cloud-init or the guest agent).
 		{Name: "VM_HOSTNAME", Value: device.Spec.Name},
 	}
+	if vm.ClipboardAgent != "" {
+		env = append(env, corev1.EnvVar{Name: "VM_CLIPBOARD_AGENT", Value: vm.ClipboardAgent})
+	}
 	if device.UID != "" {
 		env = append(env, corev1.EnvVar{Name: "VM_INSTANCE_ID", Value: string(device.UID)})
 	}

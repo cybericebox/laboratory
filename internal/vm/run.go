@@ -39,7 +39,9 @@ type Launcher struct {
 	// GuestStateFile is where the launcher writes what it sees of the agents in the guest (guest.go); empty: GuestStateFile. GuestObserve is how
 	// often it looks (zero: every 5 seconds).
 	GuestStateFile string
-	GuestObserve   time.Duration
+	// AgentsDir is where the installers of the clipboard agent are (empty: AgentsDir).
+	AgentsDir    string
+	GuestObserve time.Duration
 }
 
 // GuestSetup is what Run needs to configure a guest. Zero values are the pod's paths and timings.
@@ -232,12 +234,22 @@ func (l Launcher) prepareSeed(ctx context.Context, nics []NIC) (Seed, error) {
 	if l.Config.OS == OSWindows && (!bootstrap.Empty() || len(env) > 0) {
 		return Seed{}, errors.New("a Windows guest takes no variables and no bootstrap yet: they reach a guest through cloud-init, which a Windows guest does not run")
 	}
-	seed := Seed{OS: l.Config.OS, InstanceID: l.Config.InstanceID, Hostname: l.Config.Hostname, NICs: nics, Net: l.Config.Net, Env: env, Bootstrap: bootstrap}
+	seed := Seed{OS: l.Config.OS, InstanceID: l.Config.InstanceID, Hostname: l.Config.Hostname, NICs: nics, Net: l.Config.Net, Env: env, Bootstrap: bootstrap, ClipboardAgent: l.Config.ClipboardAgent}
 	files, err := seed.SeedFiles()
 	if err != nil {
 		return Seed{}, err
 	}
-	if err := BuildSeedISO(ctx, l.Runner, files, g.ISO); err != nil {
+	var media map[string]string
+	if seed.ClipboardAgent {
+		dir := l.AgentsDir
+		if dir == "" {
+			dir = AgentsDir
+		}
+		if media = AgentMedia(dir); len(media) == 0 {
+			l.Log("the clipboard agent is asked for, but %s has no installers: a linux guest uses its package manager, a Windows guest cannot install it", dir)
+		}
+	}
+	if err := BuildSeedISOWith(ctx, l.Runner, files, media, g.ISO); err != nil {
 		return Seed{}, err
 	}
 	return seed, nil

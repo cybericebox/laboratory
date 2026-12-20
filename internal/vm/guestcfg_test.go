@@ -385,3 +385,99 @@ func TestConfigureGuestGivesUp(t *testing.T) {
 		t.Fatal("it never gave up")
 	}
 }
+
+func TestClipboardAgentInstallInTheSeed(t *testing.T) {
+	// off by default: nothing about the agent in the guest's boot work
+	off, err := Seed{OS: OSLinux}.SeedFiles()
+	if err != nil || strings.Contains(string(off["user-data"]), "spice-vdagent") {
+		t.Fatalf("a guest that did not ask is left alone: %v %s", err, off["user-data"])
+	}
+	on, err := Seed{OS: OSLinux, ClipboardAgent: true}.SeedFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := decodeCloudConfig(t, on["user-data"])
+	run, _ := cfg["runcmd"].([]any)
+	if len(run) != 1 || !strings.Contains(string(on["user-data"]), "agents/linux/*.deb") || !strings.Contains(string(on["user-data"]), "spice-vdagentd") {
+		t.Fatalf("linux install: %s", on["user-data"])
+	}
+	win, err := Seed{OS: OSWindows, ClipboardAgent: true}.SeedFiles()
+	if err != nil || !strings.HasPrefix(string(win["user-data"]), "#ps1_sysnative\n") || !strings.Contains(string(win["user-data"]), "virtio-win-guest-tools.exe") {
+		t.Fatalf("windows install: %v %s", err, win["user-data"])
+	}
+	plain, _ := Seed{OS: OSWindows}.SeedFiles()
+	if string(plain["user-data"]) != "#cloud-config\n{}\n" {
+		t.Fatalf("windows without the option: %s", plain["user-data"])
+	}
+}
+
+func TestConfigClipboardAgent(t *testing.T) {
+	base := map[string]string{"VM_OS": "linux", "VM_CPUS": "1", "VM_MEMORY_MIB": "512", "VM_DISK_SIZE_GI": "1"}
+	get := func(extra string) func(string) string {
+		return func(k string) string {
+			if k == "VM_CLIPBOARD_AGENT" {
+				return extra
+			}
+			return base[k]
+		}
+	}
+	if c, err := ConfigFromEnv(get("")); err != nil || c.ClipboardAgent {
+		t.Fatalf("default: %+v %v", c, err)
+	}
+	if c, err := ConfigFromEnv(get("install")); err != nil || !c.ClipboardAgent {
+		t.Fatalf("install: %+v %v", c, err)
+	}
+	if _, err := ConfigFromEnv(get("yes")); err == nil {
+		t.Fatal("an unknown value is refused")
+	}
+}
+
+func TestAgentMediaGoesOnTheSeedDisk(t *testing.T) {
+	dir := t.TempDir()
+	if len(AgentMedia(dir)) != 0 || len(AgentMedia(filepath.Join(dir, "missing"))) != 0 {
+		t.Fatal("no installers, no media")
+	}
+	for _, f := range []string{"linux/spice-vdagent_1.deb", "linux/libspice_1.deb", "linux/notes.txt", "windows/virtio-win-guest-tools.exe", "windows/other.exe"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	media := AgentMedia(dir)
+	want := []string{"agents/linux/libspice_1.deb", "agents/linux/spice-vdagent_1.deb", "agents/windows/virtio-win-guest-tools.exe"}
+	got := make([]string, 0, len(media))
+	for k := range media {
+		got = append(got, k)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%v", got)
+	}
+
+	iso := filepath.Join(t.TempDir(), "seed.iso")
+	var staged []string
+	r := &fakeRunner{fail: func(c []string) error {
+		// the staging directory is the last argument of genisoimage: what is in it is what goes on the disk
+		_ = filepath.Walk(c[len(c)-1], func(p string, st os.FileInfo, err error) error {
+			if err == nil && st.Mode().IsRegular() {
+				rel, _ := filepath.Rel(c[len(c)-1], p)
+				staged = append(staged, rel)
+			}
+			return nil
+		})
+		return nil
+	}}
+	if err := BuildSeedISOWith(context.Background(), r, map[string][]byte{"meta-data": []byte("m")}, media, iso); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(staged)
+	if !slices.Equal(staged, []string{"agents/linux/libspice_1.deb", "agents/linux/spice-vdagent_1.deb", "agents/windows/virtio-win-guest-tools.exe", "meta-data"}) {
+		t.Fatalf("%v", staged)
+	}
+	// a path that leaves the disk is refused
+	if err := BuildSeedISOWith(context.Background(), &fakeRunner{}, nil, map[string]string{"../x": filepath.Join(dir, "linux", "notes.txt")}, iso); err == nil {
+		t.Fatal("a path outside the disk")
+	}
+}
