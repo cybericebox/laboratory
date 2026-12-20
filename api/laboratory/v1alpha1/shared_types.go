@@ -93,7 +93,7 @@ const (
 )
 
 // DeviceVMSpec is what a vm-profile device needs besides its image. The disk is not here: it ships inside the device image as an
-// ordinary OCI image (files under /disk/, /disk/top names the qcow2 file to boot; its backing chain lies in the image layers), so it
+// ordinary OCI image (the qcow2 files and the file top at the root of the image, which the pod mounts at /disk; top names the qcow2 file to boot; its backing chain lies in the image layers), so it
 // is pulled by the same path, mirror and digest pinning as a container image. The guest's vCPUs and memory are the device resources.
 type DeviceVMSpec struct {
 	// OS is the guest operating system family.

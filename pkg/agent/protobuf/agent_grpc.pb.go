@@ -240,7 +240,7 @@ type LabManagerClient interface {
 	// PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
 	// everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
 	// the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
-	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and top naming the newest one (and OVMF_VARS.fd), all at the root of the image, so the pushed image
 	// boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
 	// or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
 	// the push secrets namespace laboratory-push-secrets); the platform's own credentials are never used. The call returns when the image is in the registry.
@@ -910,7 +910,7 @@ type LabManagerServer interface {
 	// PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
 	// everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
 	// the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
-	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+	// image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and top naming the newest one (and OVMF_VARS.fd), all at the root of the image, so the pushed image
 	// boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
 	// or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
 	// the push secrets namespace laboratory-push-secrets); the platform's own credentials are never used. The call returns when the image is in the registry.
