@@ -65,11 +65,16 @@ try {
   $unattend = Join-Path $conf 'Unattend.xml'
   if (-not (Test-Path $unattend)) { throw "cloudbase-init has no $unattend" }
 
-  # The path has spaces, so the argument is quoted. (The first version of this line was /unattend:(Join-Path ...): PowerShell passes that as literal text, and
-  # sysprep, started with /quiet, ends without a word and without a power off.)
-  Write-Log 'sysprep starts'
+  # sysprep parses its command line itself and refuses a quoted /unattend: path ("no dash or slash present in option"; the first version, with the path
+  # unquoted and with spaces, ended without a word). So the answer file is copied to a path WITHOUT spaces and the arguments go as ONE string, no quotes.
+  $cib = 'C:\cib'
+  New-Item -ItemType Directory -Path $cib -Force | Out-Null
+  $answer = Join-Path $cib 'unattend.xml'
+  Copy-Item $unattend $answer -Force
   $sysprep = Join-Path $env:SystemRoot 'System32\Sysprep\sysprep.exe'
-  $sp = Start-Process $sysprep -ArgumentList @('/generalize', '/oobe', '/shutdown', '/quiet', "/unattend:`"$unattend`"") -PassThru -Wait
+  $sysArgs = "/generalize /oobe /shutdown /quiet /unattend:$answer"
+  Write-Log "sysprep starts: $sysprep $sysArgs"
+  $sp = Start-Process -FilePath $sysprep -ArgumentList $sysArgs -PassThru -Wait
   Write-Log "sysprep ended with exit code $($sp.ExitCode)"
   if ($sp.ExitCode -ne 0) { throw "sysprep failed: exit code $($sp.ExitCode)" }
   # With /shutdown the machine powers off by itself; getting here for long means it did not.
