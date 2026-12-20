@@ -26,12 +26,17 @@ RUN curl -fsSL -o base.img "https://cloud-images.ubuntu.com/releases/noble/${UBU
 COPY --from=guestagent /guestagent/linux-amd64/guestagent /guestagent/cybericebox-guestagent.service /guestagent/
 COPY cybericebox.cfg /guestagent/
 ENV LIBGUESTFS_BACKEND=direct
+# The cloud image's /etc/resolv.conf is a link to the systemd-resolved stub (127.0.0.53), which does not run inside virt-customize, so the package
+# install could not resolve the archive. For the install only, resolv.conf is the DNS of the appliance's user-mode network (10.0.2.3), and the
+# original link is put back after it, so the image keeps its own resolv.conf.
 RUN virt-customize -a base.img \
       --copy-in /guestagent/guestagent:/usr/local/sbin \
       --chmod 0755:/usr/local/sbin/guestagent \
       --copy-in /guestagent/cybericebox-guestagent.service:/etc/systemd/system \
       --copy-in /guestagent/cybericebox.cfg:/etc/cloud/cloud.cfg.d \
+      --run-command 'rm -f /etc/resolv.conf && echo "nameserver 10.0.2.3" > /etc/resolv.conf' \
       --install spice-vdagent \
+      --run-command 'ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf' \
       --run-command 'systemctl enable cybericebox-guestagent.service' \
       --run-command 'cloud-init clean --logs --seed' \
       --truncate /etc/machine-id && \
