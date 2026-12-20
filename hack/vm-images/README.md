@@ -1,7 +1,7 @@
 # VM disk images
 
 Recipes for the OCI images of VM disks of the `vm` device profile (the disk contract: the qcow2 and the file `top` at the **root** of the image, which the node mounts at `/disk` of the pod, so the launcher reads `/disk/top`; see `Dockerfile.disk`).
-They are built in CI (the workflow `VM disk image`, below) or on a Linux builder, not on a workstation.
+They are built on a Linux builder or a cluster node, not on a workstation (see "Build and push").
 
 | Recipe | Result | Needs |
 |---|---|---|
@@ -10,37 +10,24 @@ They are built in CI (the workflow `VM disk image`, below) or on a Linux builder
 
 `mise run vm-image:ubuntu` and `mise run vm-image:windows` run them; the variables are in their descriptions (`mise tasks`).
 
-## Build in CI (no manual steps)
+## Build and push
 
-The workflow `.github/workflows/vm-image.yml` (**Actions > VM disk image > Run workflow**, from `develop`) builds one image and pushes it to GHCR:
+Test disk images are not built by CI: the owner of an environment builds them for its own registry. The inputs are variables, the registry is any registry that
+the Docker of the builder is logged in to.
 
-| Input | Meaning |
-|---|---|
-| `os` | `ubuntu` or `windows` |
-| `guestagent_tag` | the tag of `cybericebox/laboratory-guestagent` on Docker Hub whose guest agent goes into the image (`sha-<7 characters>` of a built commit, or a version) |
-| `tag` | the tag of the disk image (default: the date, `YYYYMMDD`) |
-| `win_iso_url`, `win_iso_sha256` | Windows only, both or none: another evaluation ISO than the pinned one |
-
-From a shell: `gh workflow run vm-image.yml -R cybericebox/laboratory --ref develop -f os=windows -f guestagent_tag=sha-1234567` (the same with `os=ubuntu`).
-
-| `os` | Result | Time |
-|---|---|---|
-| `ubuntu` | `ghcr.io/cybericebox/vm-disk-ubuntu-2404:<tag>` | about 10 minutes |
-| `windows` | `ghcr.io/cybericebox/vm-disk-windows-2025:<tag>` | 1 to 2 hours: an unattended install in QEMU |
+```
+GUESTAGENT_IMAGE=cybericebox/laboratory-guestagent:<tag> IMAGE=<registry>/<repository>/vm-disk-ubuntu-2404:<tag> PUSH=true mise run vm-image:ubuntu
+GUESTAGENT_DIR=<the /guestagent directory of the guest agent image> OUT=<empty directory> IMAGE=<registry>/<repository>/vm-disk-windows-2025:<tag> PUSH=true mise run vm-image:windows
+```
 
 - Both images have the disk contract at the root of the image: `/disk.qcow2` and `/top` (the node mounts the image at `/disk` of the pod, so the launcher reads `/disk/top`). `top` holds `disk.qcow2`.
-- The Windows install needs KVM. The Linux runners of a public repository expose `/dev/kvm` (4 vCPU, 16 GB); the workflow opens the device with a udev rule and fails at once if it is missing. The files of the build live on `/mnt` (the system disk of a runner is too small for the ISO and the disk).
-- The pinned inputs are in the `env` of the workflow: the Windows Server 2025 evaluation ISO (a dated link of Microsoft, build 26100.1742, SHA-256 checked) and cloudbase-init 1.1.9 (SHA-256 checked). A new release is a change of these values. If Microsoft takes the dated link down, run with `win_iso_url` and `win_iso_sha256`.
-- If the install does not finish, `BUILD_TIMEOUT` stops it and the run keeps a screenshot of the guest as the artifact `windows-install-screen` (3 days).
+- Ubuntu needs only Docker. Windows needs a Linux host with KVM, about 20 GB in `TMPDIR` and 1 to 2 hours (an unattended install in QEMU; a line every 5 minutes shows it is alive). The infrastructure repository builds it on the lab node of a test cluster (`mise run vm-image` there).
+- The pinned inputs of the Windows image are in `windows/sources.env`: the Windows Server 2025 evaluation ISO (a dated link of Microsoft, build 26100.1742) and cloudbase-init 1.1.9, both downloaded and SHA-256 checked by `build.sh`. A new release is a change of that file; the environment overrides any value.
+- If the install does not finish, `BUILD_TIMEOUT` stops it; with `SCREENSHOT_DIR` set the screen of the guest is kept as `screen.png`.
 
 ### The Windows image is private
 
-It is built from a Microsoft **evaluation** licence (180 days): it must never be public or copied to a public registry.
-
-- The package is created by the first push and is private by default. The image has no `org.opencontainers.image.source` label on purpose: that label links the package to this public repository and makes it inherit the visibility. The workflow reads the visibility after the push and fails if it is public.
-- The cluster pulls the private package with a pull secret for `ghcr.io` (a token with `read:packages`, kept in the vault, never in the repository).
-- If a later run is refused to push to an existing package: in the package settings, under *Manage Actions access*, add this repository with the Write role.
-- Retention: an evaluation image stops being valid 180 days after the install, so build a new one at least every 3 months and delete the old versions (Packages > the package > Package settings > versions, or `gh api -X DELETE /orgs/cybericebox/packages/container/vm-disk-windows-2025/versions/<id>`). Keep one version per tag in use by a catalog.
+It is built from a Microsoft **evaluation** licence (180 days): push it only to a private registry, never make it public or copy it to a public registry. Build a new one at least every 3 months and delete the old versions.
 
 ## What a guest gets from the launcher
 
