@@ -311,8 +311,8 @@ microvm:
     cpu: 50m
     memory: 120Mi
 vm:
-  # Offer the vm profile: a full virtual machine (QEMU on KVM) in an ordinary pod, booted from the disk the device image carries (files under
-  # /disk/ of the image, /disk/top names the qcow2 to boot). It runs only on nodes labelled cybericebox.com/profile-vm=true (the node-agent sets
+  # Offer the vm profile: a full virtual machine (QEMU on KVM) in an ordinary pod, booted from the disk the device image carries (the qcow2
+  # files and the file top at the root of the image, mounted at /disk of the pod; top names the qcow2 to boot). It runs only on nodes labelled cybericebox.com/profile-vm=true (the node-agent sets
   # it where /dev/kvm exists on an amd64 node) and asks the node-agent's device plugin for /dev/kvm (devices.cybericebox.com/kvm) and /dev/net/tun.
   # The disk is an image volume: needs Kubernetes 1.35 (on by default) and containerd 2.1 or newer.
   enabled: false

@@ -1,14 +1,33 @@
 # VM disk images
 
 Recipes for the OCI images of VM disks of the `vm` device profile (the disk contract: the qcow2 and the file `top` at the **root** of the image, which the node mounts at `/disk` of the pod, so the launcher reads `/disk/top`; see `Dockerfile.disk`).
-They are built on a builder or a cluster node, not on a workstation.
+They are built on a Linux builder or a cluster node, not on a workstation (see "Build and push").
 
 | Recipe | Result | Needs |
 |---|---|---|
 | `ubuntu/` | Ubuntu 24.04 server: the cloud image, the guest agent as a systemd service, cloud-init limited to the NoCloud seed of the launcher | any Docker builder (no KVM) |
-| `windows/` | Windows Server (evaluation ISO): unattended install, the guest agent service, cloudbase-init (NoCloud, host name), sysprep | a Linux host with KVM, the ISO and the cloudbase-init MSI with their checksums |
+| `windows/` | Windows Server 2025 (evaluation ISO): unattended install, the guest agent service, cloudbase-init (NoCloud, host name), sysprep | a Linux host with KVM, the ISO and the cloudbase-init MSI with their checksums |
 
 `mise run vm-image:ubuntu` and `mise run vm-image:windows` run them; the variables are in their descriptions (`mise tasks`).
+
+## Build and push
+
+Test disk images are not built by CI: the owner of an environment builds them for its own registry. The inputs are variables, the registry is any registry that
+the Docker of the builder is logged in to.
+
+```
+GUESTAGENT_IMAGE=cybericebox/laboratory-guestagent:<tag> IMAGE=<registry>/<repository>/vm-disk-ubuntu-2404:<tag> PUSH=true mise run vm-image:ubuntu
+GUESTAGENT_DIR=<the /guestagent directory of the guest agent image> OUT=<empty directory> IMAGE=<registry>/<repository>/vm-disk-windows-2025:<tag> PUSH=true mise run vm-image:windows
+```
+
+- Both images have the disk contract at the root of the image: `/disk.qcow2` and `/top` (the node mounts the image at `/disk` of the pod, so the launcher reads `/disk/top`). `top` holds `disk.qcow2`.
+- Ubuntu needs only Docker. Windows needs a Linux host with KVM, about 20 GB in `TMPDIR` and 1 to 2 hours (an unattended install in QEMU; a line every 5 minutes shows it is alive). The infrastructure repository builds it on the lab node of a test cluster (`mise run vm-image` there).
+- The pinned inputs of the Windows image are in `windows/sources.env`: the Windows Server 2025 evaluation ISO (a dated link of Microsoft, build 26100.1742) and cloudbase-init 1.1.9, both downloaded and SHA-256 checked by `build.sh`. A new release is a change of that file; the environment overrides any value.
+- If the install does not finish, `BUILD_TIMEOUT` stops it; with `SCREENSHOT_DIR` set the screen of the guest is kept as `screen.png`.
+
+### The Windows image is private
+
+It is built from a Microsoft **evaluation** licence (180 days): push it only to a private registry, never make it public or copy it to a public registry. Build a new one at least every 3 months and delete the old versions.
 
 ## What a guest gets from the launcher
 

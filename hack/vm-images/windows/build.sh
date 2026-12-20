@@ -2,17 +2,18 @@
 # Builds the disk image of a Windows Server guest for the vm profile: an unattended install in QEMU (UEFI, AHCI, e1000e: the devices the launcher gives a
 # Windows guest), the guest agent and cloudbase-init installed on the first logon, then sysprep. It needs a Linux host with /dev/kvm (a cluster node with
 # nested virtualization, a CI runner with KVM): the install takes tens of minutes and is not run on a workstation.
-#   WIN_ISO=<Windows Server evaluation ISO>        WIN_ISO_SHA256=<its checksum>
-#   CBI_MSI=<CloudbaseInitSetup_Stable_x64.msi>    CBI_SHA256=<its checksum>
+#   WIN_ISO, CBI_MSI  files of the Windows Server evaluation ISO and of the cloudbase-init MSI. Without them they are downloaded from
+#   WIN_ISO_URL, CBI_URL (into TMPDIR); the URLs and the checksums WIN_ISO_SHA256, CBI_SHA256 are pinned in sources.env, the environment overrides them.
 #   GUESTAGENT_DIR=<the /guestagent directory of the guest agent image>      OUT=<output directory>
-#   WIN_IMAGE_NAME  the edition in the ISO (default "Windows Server 2022 SERVERSTANDARD", the one with the desktop)
+#   WIN_IMAGE_NAME  the edition in the ISO (default "Windows Server 2025 SERVERSTANDARD", the one with the desktop)
 #   VM_CPUS, VM_MEMORY_MIB, VM_DISK_GI  (4, 8192, 40)     BUILD_TIMEOUT  (seconds, 7200)
+#   SCREENSHOT_DIR  (optional) a directory for screen.png: the screen of the guest when the install does not finish, to see where it stopped
+# The work files (a copy of the disk, the provisioning ISO) go to TMPDIR: it needs about 20 GB free.
 # Result: $OUT/disk.qcow2 and $OUT/top, the files of hack/vm-images/Dockerfile.disk. Needs qemu-system-x86_64, qemu-img, genisoimage, socat, OVMF.
 set -euo pipefail
 
-: "${WIN_ISO:?WIN_ISO is not set}" "${WIN_ISO_SHA256:?WIN_ISO_SHA256 is not set}" "${CBI_MSI:?CBI_MSI is not set}" "${CBI_SHA256:?CBI_SHA256 is not set}"
 : "${GUESTAGENT_DIR:?GUESTAGENT_DIR is not set}" "${OUT:?OUT is not set}"
-WIN_IMAGE_NAME=${WIN_IMAGE_NAME:-Windows Server 2022 SERVERSTANDARD}
+WIN_IMAGE_NAME=${WIN_IMAGE_NAME:-Windows Server 2025 SERVERSTANDARD}
 cpus=${VM_CPUS:-4}
 mem=${VM_MEMORY_MIB:-8192}
 disk=${VM_DISK_GI:-40}
@@ -20,15 +21,28 @@ timeout_s=${BUILD_TIMEOUT:-7200}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ovmf_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE.fd}
 ovmf_vars=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS.fd}
+# shellcheck source=/dev/null
+. "$here/sources.env"
 
 [[ -c /dev/kvm ]] || { echo "no /dev/kvm: this build needs KVM" >&2; exit 1; }
-echo "$WIN_ISO_SHA256  $WIN_ISO" | sha256sum -c - >&2
-echo "$CBI_SHA256  $CBI_MSI" | sha256sum -c - >&2
 [[ -f $GUESTAGENT_DIR/windows-amd64/guestagent.exe ]] || { echo "$GUESTAGENT_DIR/windows-amd64/guestagent.exe is missing" >&2; exit 1; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/prov" "$OUT"
+
+# The inputs are downloaded when no file is given, and checked either way.
+if [[ -z ${WIN_ISO:-} ]]; then
+  WIN_ISO=$work/windows.iso
+  echo "downloading the Windows ISO" >&2
+  curl -fsSL --retry 5 --retry-delay 10 -o "$WIN_ISO" "$WIN_ISO_URL"
+fi
+if [[ -z ${CBI_MSI:-} ]]; then
+  CBI_MSI=$work/cloudbase-init.msi
+  curl -fsSL --retry 5 --retry-delay 10 -o "$CBI_MSI" "$CBI_URL"
+fi
+echo "$WIN_ISO_SHA256  $WIN_ISO" | sha256sum -c - >&2
+echo "$CBI_SHA256  $CBI_MSI" | sha256sum -c - >&2
 
 # The Administrator password only lives for the install: it is random, never printed and never kept (the sysprep'd image is the product).
 password=$(head -c 24 /dev/urandom | base64 | tr -d '+/=' | cut -c1-24)aA1
@@ -60,12 +74,23 @@ for _ in $(seq 1 20); do
     socat -t1 - "UNIX-CONNECT:$work/qmp.sock" >/dev/null 2>&1 || true
 done
 
-# sysprep ends the install by powering the machine off, which ends QEMU.
+# The screen of the guest as a PNG, through the QMP socket (best effort: it only helps to see where a stuck install is).
+screenshot() {
+  [[ -n ${SCREENSHOT_DIR:-} && -S $work/qmp.sock ]] || return 0
+  mkdir -p "$SCREENSHOT_DIR"
+  printf '%s\n' '{"execute":"qmp_capabilities"}' "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$SCREENSHOT_DIR/screen.png\",\"format\":\"png\"}}" |
+    socat -t2 - "UNIX-CONNECT:$work/qmp.sock" >/dev/null 2>&1 || true
+}
+
+# sysprep ends the install by powering the machine off, which ends QEMU. A line every 5 minutes shows that a long install is alive.
 for ((waited = 0; waited < timeout_s; waited += 10)); do
   kill -0 "$qemu" 2>/dev/null || break
   sleep 10
+  if (( (waited + 10) % 300 == 0 )); then echo "the install runs: $(((waited + 10) / 60)) min" >&2; fi
 done
 if kill -0 "$qemu" 2>/dev/null; then
+  screenshot
+  sleep 2
   kill "$qemu" || true
   echo "the install did not finish in ${timeout_s}s" >&2
   exit 1

@@ -10936,12 +10936,12 @@ type SnapshotMeta struct {
 	Format string `protobuf:"bytes,9,opt,name=format,proto3" json:"format,omitempty"`
 	// The size of every data chunk except the last (bytes).
 	ChunkSize int32 `protobuf:"varint,10,opt,name=chunk_size,json=chunkSize,proto3" json:"chunk_size,omitempty"`
-	// How the device runs: "container" or "vm" (contract 3.5). For "vm" the archive holds files of /disk/ of the base disk image: the qcow2
+	// How the device runs: "container" or "vm" (contract 3.5). For "vm" the archive holds files at the root of the base disk image (the /disk of the pod): the qcow2
 	// layers of the guest's writes (snap-NNNN.qcow2; each is backed by the previous one by its plain file name, the first by the base image's
 	// own newest disk file), a file "top" that names the newest layer, and OVMF_VARS.fd (the UEFI variables) when the guest has them.
 	// Applied over the base image like any layer, it gives the disk the guest had.
 	Profile string `protobuf:"bytes,11,opt,name=profile,proto3" json:"profile,omitempty"`
-	// For a vm device: the name of the newest layer (the content of /disk/top of the state). Empty otherwise.
+	// For a vm device: the name of the newest layer (the content of the file top of the state, /disk/top in the pod). Empty otherwise.
 	DiskTop       string `protobuf:"bytes,12,opt,name=disk_top,json=diskTop,proto3" json:"disk_top,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -213,7 +213,7 @@ service LabManager {
   // PromoteSnapshot (contract 3.5) writes the LATEST snapshot of a device as an image: the base image of the device plus ONE layer that holds
   // everything the snapshot chain changed (the layers squashed, deletions kept as OCI whiteouts), pushed to `repository` ("host/path[:tag]",
   // the tag is "latest" when absent). For a container the layer is its file system difference; for a vm device it is the disk layout of its
-  // image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and /disk/top naming the newest one (and OVMF_VARS.fd), so the pushed image
+  // image, FROM the source image: the qcow2 layers snap-NNNN.qcow2 and top naming the newest one (and OVMF_VARS.fd), all at the root of the image, so the pushed image
   // boots the state of the device. The registry must be named by the tenant's push policy (Tenant.spec.images.push.allow: an entry equal to
   // or above the repository) and the push is made with the tenant's push secret (Tenant.spec.images.push.secret, a dockerconfigjson Secret of
   // the push secrets namespace laboratory-push-secrets); the platform's own credentials are never used. The call returns when the image is in the registry.
@@ -1687,12 +1687,12 @@ message SnapshotMeta {
   string format = 9;
   // The size of every data chunk except the last (bytes).
   int32 chunk_size = 10;
-  // How the device runs: "container" or "vm" (contract 3.5). For "vm" the archive holds files of /disk/ of the base disk image: the qcow2
+  // How the device runs: "container" or "vm" (contract 3.5). For "vm" the archive holds files at the root of the base disk image (the /disk of the pod): the qcow2
   // layers of the guest's writes (snap-NNNN.qcow2; each is backed by the previous one by its plain file name, the first by the base image's
   // own newest disk file), a file "top" that names the newest layer, and OVMF_VARS.fd (the UEFI variables) when the guest has them.
   // Applied over the base image like any layer, it gives the disk the guest had.
   string profile = 11;
-  // For a vm device: the name of the newest layer (the content of /disk/top of the state). Empty otherwise.
+  // For a vm device: the name of the newest layer (the content of the file top of the state, /disk/top in the pod). Empty otherwise.
   string disk_top = 12;
 }
 

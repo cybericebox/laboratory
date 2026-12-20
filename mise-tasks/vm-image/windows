@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build the Windows Server VM disk image (hack/vm-images/windows) and, with IMAGE, its OCI image; needs a KVM host, not a workstation. Env: WIN_ISO, WIN_ISO_SHA256, CBI_MSI, CBI_SHA256, GUESTAGENT_DIR, OUT (see hack/vm-images/windows/build.sh), IMAGE (optional: build the OCI image of the disk under this reference), PUSH (true to push it), CONTAINER_TOOL (docker)"
+#MISE description="Build the Windows Server VM disk image (hack/vm-images/windows) and, with IMAGE, its OCI image; needs a KVM host, not a workstation. Env: GUESTAGENT_DIR, OUT (the input files are pinned in hack/vm-images/windows/sources.env; see build.sh), IMAGE (optional: build the OCI image of the disk under this reference, in any registry, e.g. europe-west4-docker.pkg.dev/<project>/<repo>/vm-disk-windows-2025:<tag>), PUSH (true to push it; docker must be logged in to that registry), CONTAINER_TOOL (docker)"
 set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?run through mise}"
 hack/vm-images/windows/build.sh
