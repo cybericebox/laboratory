@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -431,5 +432,39 @@ func TestRetryAfterIsClamped(t *testing.T) {
 	var def *errDeferred
 	if err := push(t, r, tr, "a", "1"); !errors.As(err, &def) || def.after != maxGateRetry {
 		t.Fatalf("%v", err)
+	}
+}
+
+// The container of a device that ended is removed by the kubelet within seconds, and its layer with it. When the gate asks the exit snapshot to wait,
+// the retry pushes the layer taken the first time: it does not diff the layer again (that failed with "snapshot does not exist" and lost the exit state).
+func TestExitSnapshotRetryDoesNotDiffTheLayerAgain(t *testing.T) {
+	fastGateRetry(t)
+	r, _ := rigWithClock(t)
+	tr := r.track(t)
+	r.rt.mu.Lock()
+	r.rt.layerGoneAfterDiff = true
+	r.rt.mu.Unlock()
+	r.gate.refuse(&gateAnswer{status: http.StatusTooManyRequests, code: snapshot.CodeUploadLimit, retry: 1, msg: "too many uploads"})
+	go func() {
+		for r.gate.refusals() < 1 {
+			time.Sleep(2 * time.Millisecond)
+		}
+		r.gate.refuse(nil)
+	}()
+	r.rt.setDiff(tarOf(map[string]string{"x": "exit state"}))
+	r.e.finish(context.Background(), tr)
+	recs, warns, exits := r.cl.snapshot()
+	if len(recs) != 1 || len(warns) != 0 || len(exits) != 1 {
+		t.Fatalf("the exit state must be saved from the first diff: %v %v %v", recs, warns, exits)
+	}
+	r.rt.mu.Lock()
+	diffs := r.rt.diffs
+	r.rt.mu.Unlock()
+	if diffs != 1 {
+		t.Fatalf("the layer was diffed %d times", diffs)
+	}
+	// nothing is left in the work directory
+	if left, _ := filepath.Glob(filepath.Join(r.e.WorkDir, "snap-*")); len(left) != 0 {
+		t.Fatalf("temporary layers left behind: %v", left)
 	}
 }
