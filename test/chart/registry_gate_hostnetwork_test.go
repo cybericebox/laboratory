@@ -116,3 +116,89 @@ func TestRegistryGateHostNetworkRefusals(t *testing.T) {
 		}
 	}
 }
+
+// The operator and the agent reach the gate on the node's address in this mode: their egress policies name the node entities (host for the node the caller
+// is on, remote-node for the others) on the gate's port, and no longer the registry pod, which is no endpoint when it is on the node's network.
+func TestRegistryGateHostNetworkEgressOfTheCallers(t *testing.T) {
+	type egress struct {
+		ToEntities  []string `json:"toEntities"`
+		ToEndpoints []struct {
+			MatchLabels map[string]string `json:"matchLabels"`
+		} `json:"toEndpoints"`
+		ToPorts []struct {
+			Ports []struct{ Port string } `json:"ports"`
+		} `json:"toPorts"`
+	}
+	policy := func(template, kind string, extra ...string) []egress {
+		t.Helper()
+		out, err := helmTemplate(t, append([]string{"--set", "agent.enabled=true", "--set", "operator.networkPolicy.enabled=true", "-s", template}, extra...)...)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		var pol struct {
+			Spec struct {
+				Egress []egress `json:"egress"`
+			} `json:"spec"`
+		}
+		for _, d := range strings.Split(out, "\n---\n") {
+			if strings.Contains(d, "kind: "+kind) {
+				if err := yaml.Unmarshal([]byte(d), &pol); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return pol.Spec.Egress
+	}
+	gateRules := func(rules []egress, port string) (nodes, pod int) {
+		for _, r := range rules {
+			for _, p := range r.ToPorts {
+				for _, pp := range p.Ports {
+					if pp.Port != port {
+						continue
+					}
+					if strings.Join(r.ToEntities, ",") == "host,remote-node" {
+						nodes++
+					}
+					for _, e := range r.ToEndpoints {
+						if e.MatchLabels["app"] == "laboratory-registry" || strings.Contains(strings.Join(mapValues(e.MatchLabels), ","), "registry") {
+							pod++
+						}
+					}
+				}
+			}
+		}
+		return
+	}
+	for _, tc := range []struct{ name, template string }{{"operator", "templates/netpol/controller.yaml"}, {"agent", "templates/netpol/agent.yaml"}} {
+		off := policy(tc.template, "CiliumNetworkPolicy")
+		if nodes, pod := gateRules(off, "5443"); nodes != 0 || pod != 1 {
+			t.Errorf("%s, default: the registry pod is the one peer of the gate port (nodes %d, pod %d)", tc.name, nodes, pod)
+		}
+		on := policy(tc.template, "CiliumNetworkPolicy", hostNet...)
+		if nodes, pod := gateRules(on, "5443"); nodes != 1 || pod != 0 {
+			t.Errorf("%s, hostNetwork: the gate port is open to the node entities and to no pod (nodes %d, pod %d): %+v", tc.name, nodes, pod, on)
+		}
+		for _, r := range on {
+			for _, p := range r.ToPorts {
+				for _, pp := range p.Ports {
+					if strings.Join(r.ToEntities, ",") == "host,remote-node" && pp.Port != "5443" {
+						t.Errorf("%s: the node entities are open on %s, the gate's port only", tc.name, pp.Port)
+					}
+				}
+			}
+		}
+	}
+	// another port of the node: the rule follows it
+	other := append(append([]string{}, "--set", "registry.gate.address=10.10.0.6:6443", "--set", "registry.gate.hostNetwork.enabled=true"), "--set", "registry.gate.hostNetwork.port=6443")
+	if nodes, _ := gateRules(policy("templates/netpol/controller.yaml", "CiliumNetworkPolicy", other...), "6443"); nodes != 1 {
+		t.Errorf("the operator's rule follows registry.gate.hostNetwork.port")
+	}
+}
+
+func mapValues(m map[string]string) []string {
+	var out []string
+	for _, v := range m {
+		out = append(out, v)
+	}
+	return out
+}
