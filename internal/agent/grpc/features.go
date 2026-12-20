@@ -332,7 +332,7 @@ func (h *Handler) cluster() switches.Cluster {
 // accessFeature is which accesses of a device the laboratory serves: http while the L7 proxy runs, the others also by their own switch.
 func (h *Handler) accessFeature() *protobuf.AccessFeature {
 	c, f := h.cluster(), h.features
-	return &protobuf.AccessFeature{Http: c.L7, Terminal: c.L7 && f.TerminalEnabled && f.TerminalServed, Rdp: c.L7 && c.RDP, Vnc: c.L7 && c.VNC}
+	return &protobuf.AccessFeature{Http: c.L7, Terminal: c.L7 && f.TerminalEnabled && f.TerminalServed, Rdp: c.L7 && c.RDP, Vnc: c.L7 && c.VNC && f.TerminalEnabled && f.TerminalServed}
 }
 
 // clusterRefusal is the refusal of a lab spec that asks for what a switch of the laboratory has turned off, as an error with a stable

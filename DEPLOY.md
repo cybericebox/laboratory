@@ -217,7 +217,8 @@ What a laboratory serves is set in the chart, once for the whole cluster. A lab 
 | `inetGateway.enabled` | on | no internet gateway pod in any group. Refused: a Lab with an Internet gateway, `LabGroup.spec.gateway.enabled=true` | `INTERNET_UNAVAILABLE` |
 | `proxy.enabled` + `proxy.l7.enabled` | on | no L7 proxy at all. Refused: every device access (http, terminal, rdp, vnc). HTTP(S) is served whenever the proxy is on | `ACCESS_UNAVAILABLE` |
 | `terminal.enabled` | off | the console: no device access DaemonSet, no console route. Refused: a `terminal` access | `ACCESS_UNAVAILABLE` |
-| `proxy.rdp.enabled`, `proxy.vnc.enabled` | off | not served yet: the proxy answers "does not exist" for those hosts, so a visitor learns nothing. Refused: an `rdp` / `vnc` access. They become usable once the proxy serves them (the chart refuses to render either on without the L7 proxy) | `ACCESS_UNAVAILABLE` |
+| `proxy.rdp.enabled` | off | RDP is not served (to a guest it goes over the VPN): the proxy answers "does not exist" for an `r` host, so a visitor learns nothing. Refused: an `rdp` access | `ACCESS_UNAVAILABLE` |
+| `proxy.vnc.enabled` | off | the screen of a vm device (see "The screen of a vm"). It goes through the device access service, so the chart refuses to render it on without `terminal.enabled`. Refused: a `vnc` access | `ACCESS_UNAVAILABLE` |
 | `checks.enabled` | off | no checker DaemonSet. Refused: a Lab with `spec.checks` | `CHECKS_UNAVAILABLE` |
 | `consoleCables.enabled` | off | console lines (see "Console cables"). Refused: a Lab with a device that has `consolePorts` or `serialPorts`, or with `spec.consoleCables` | `CONSOLE_CABLES_UNAVAILABLE` |
 | `scheduler.enabled` | on | every pod starts as soon as it exists. Not a refusal: nothing is asked of it by a user object | - |
@@ -252,6 +253,8 @@ Three layers, as for the feature switches:
 3. **The API server**: the policy `laboratory-operator-pods` denies a pod the operator creates (a device, the VPN or gateway pod) when an image or init-container image is from a registry that is not on the list; `localhost:5035` always passes. The rule is not rendered with `"*"`. A change of the list is a `helm upgrade`: the policy and the environment of the agent and operator change together, the pods restart.
 
 Contract 2.8 adds `GetFeatures.allowed_registries`; the daemon should read it and show a task whose image is from another registry as not deployable here, and map `REGISTRY_NOT_ALLOWED` to a planning error, not a retry.
+
+Contract 2.9 adds the `vnc` access entry of a vm device (`LabAccessEntry.protocol = "vnc"`, no port, `url` the vnc host `<device>-<code>v`) and makes `GetFeatures.access.vnc` true (it was always false); a grant for that host is of kind `vnc`. The daemon opens it like the console link (the form post of the grant). See "The screen of a vm".
 
 ---
 
@@ -1238,7 +1241,7 @@ and `<kind>` is ONE character that only says which access it is: `w` web, `t` co
 last hyphen; it does not depend on the length of the code. The letters are the lab's private encoding (an internal note, not an interface): A client never parses the host: it takes the link and its kind from the access entry of the lab (`LabAccessEntry.protocol` + `url`), and frames a console link only if the entry says `terminal` and the host is one label under the labs domain (a CSP cannot say more, so `frame-src` is `https://*.<labs domain>`). The web host of a device never reads as its console, because its kind letter is `w`. The management agent puts the link in the `terminal` entry of
 the lab's access list (`LabAccessEntry.url`, same source as the web host, empty until the device has its code), so the daemon builds nothing. The link is opened by the platform page like a device link: a form `POST` of the grant for that host to the host's `/_auth`. The proxy reads the device and the kind from the label, looks the device up among the devices of
 the session's own group only and compares full hosts (Origin, lookup): the console host of another group, or of a lab the client may not use, is the same "not found" page,
-and so is a kind that is not served (vnc, rdp, reserved). The page and the WebSocket (`/ws`) are on that host. **Older devices:** the stored code is
+and so is a kind that is not served (rdp, reserved, and vnc while `proxy.vnc.enabled` is off). The page and the WebSocket (`/ws`) are on that host. **Older devices:** the stored code is
 only the random part, so a Device keeps its code whatever its length; a Service named before the kind character existed (`<device>-<code>`) is read as an unknown kind until its lab is
 created again. There is no production data to migrate.
 
@@ -1252,6 +1255,19 @@ one function (`stream.pass`); recording a console could be attached there later 
 first run needs one runc node and one Kata node (`hack/device-access-check.sh`).
 
 Check it: `kubectl -n laboratory-device-access get ds laboratory-device-access`, then open a console of a lab with `terminal.enabled` in its device template.
+
+## The screen of a vm
+
+A `vm` device whose lab asks for a **vnc access** (`access: [{kind: vnc}]`, no port: the screen is the guest's display) can be opened in the browser. It is the console's scheme for the VNC server that the launcher always gives QEMU (`-vnc unix:/run/vm/vnc.sock`), and nothing opens a port on the pod network. Contract 2.9 (additive).
+
+- **Switch.** `proxy.vnc.enabled` (off by default). It needs `terminal.enabled`: the stream goes through the device access service (the chart refuses a render with vnc and no terminal). `GetFeatures.access.vnc` is true when both are on and the service is deployed; a lab with a vnc access on a laboratory that does not serve it is refused with `ACCESS_UNAVAILABLE`. The limits (`terminal.limits`: per client, idle, lifetime, grant lifetime) and the embedding lists (`terminal.embedding`) are the console's.
+- **Device.** Only a vm device (`profile: vm`) has a vnc access (the agent refuses it on a container device); the CRD takes no port or protocol for it. The operator marks the pod `laboratory.cybericebox.com/vnc: "true"`, which the device access service reads from the runtime (like the console label) and refuses a screen to a device without.
+- **Host and entry.** The access host is `<device>-<code>v.<operator.baseDomain>` (kind character `v`). The lab's access list has an entry with `protocol: "vnc"`, no port and that URL (empty until the device has its code); the daemon takes the link from there and never builds it.
+- **Grant.** The platform page posts a grant of **kind `vnc`** (not `console`), signed with the tenant's access key for exactly that host, to `/_auth` of the host, as for the console; a console or web grant opens no screen and a vnc grant opens no console or web host. The answer is the page (noVNC); the page opens a WebSocket with subprotocol `cib.vnc.v1` and the grant as the second one. The same checks as the console: the group of the tenant, the client's policy, the lab running, the Origin, the embedding lists, CheckLive (the stream ends within seconds when the policy or the lab goes) and the end of the grant.
+- **Path.** Browser, L7 proxy, the device access service on the node of the device, an exec of `/vm vnc-bridge` in the VM container (the container's own process block: its user, capabilities and mounts), the VNC socket of QEMU. The socket has no password and is reachable by nobody else; the grant is the access control. The browser speaks RFB (noVNC 1.7.0, MPL-2.0, the files of the npm package unmodified and pinned by `SHA256SUMS`, served from the proxy binary; nothing is loaded from another host). The proxy carries the bytes as data frames and reads none of them; a slow browser slows the stream like TCP does (no acknowledgement window).
+- **Clipboard.** QEMU gets a `qemu-vdagent` chardev with `clipboard=on` on a virtio serial port named `com.redhat.spice.0`, so a guest that runs a SPICE agent shares its clipboard with the viewer both ways (the extended clipboard of RFB): `spice-vdagent` on Linux (the Ubuntu image has it), the SPICE agent of virtio-win-guest-tools on Windows (the Windows image installs it; `hack/vm-images/windows/sources.env` pins it). The page puts what the guest copies into its panel and, where the browser allows it, into the browser's clipboard, and sends the browser's clipboard to the guest when the viewer is entered or focused, or from the panel. A guest with no agent has the fallback "type as key presses" (host to guest only). The pointer is a USB tablet (every guest has one).
+- **Not built.** Activity reports and the address ledger do not see screens yet (the report kinds are a closed list); the log has one line at the start and one at the end of a screen with metadata only. RDP stays a guest matter over the VPN.
+- **Live check** (not run yet): a vm device with a vnc access on a test cluster with `terminal.enabled` and `proxy.vnc.enabled`: open the host from a platform page, see the login screen, type, move the pointer, copy text both ways, stop the lab (the screen closes), and open the host of another group (the same "not found" page).
 
 ## Console cables
 

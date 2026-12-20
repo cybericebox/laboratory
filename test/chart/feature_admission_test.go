@@ -130,7 +130,7 @@ func withGateway(kind laboratoryv1alpha1.GatewayKind) func(*laboratoryv1alpha1.L
 func withAccess(kind laboratoryv1alpha1.AccessKind) func(*laboratoryv1alpha1.LabSpec) {
 	return func(s *laboratoryv1alpha1.LabSpec) {
 		a := laboratoryv1alpha1.DeviceAccess{Kind: kind}
-		if kind != laboratoryv1alpha1.AccessTerminal {
+		if kind != laboratoryv1alpha1.AccessTerminal && kind != laboratoryv1alpha1.AccessVNC { // a terminal and a screen have no port
 			a.Port = 8080
 		}
 		s.Devices = append(s.Devices, laboratoryv1alpha1.DeviceTemplate{Name: "dev", Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "nginx", Access: []laboratoryv1alpha1.DeviceAccess{a}})

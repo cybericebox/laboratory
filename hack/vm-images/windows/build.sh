@@ -2,8 +2,10 @@
 # Builds the disk image of a Windows Server guest for the vm profile: an unattended install in QEMU (UEFI, AHCI, e1000e: the devices the launcher gives a
 # Windows guest), the guest agent and cloudbase-init installed on the first logon, then sysprep. It needs a Linux host with /dev/kvm (a cluster node with
 # nested virtualization, a CI runner with KVM): the install takes tens of minutes and is not run on a workstation.
-#   WIN_ISO, CBI_MSI  files of the Windows Server evaluation ISO and of the cloudbase-init MSI. Without them they are downloaded from
-#   WIN_ISO_URL, CBI_URL (into TMPDIR); the URLs and the checksums WIN_ISO_SHA256, CBI_SHA256 are pinned in sources.env, the environment overrides them.
+#   WIN_ISO, CBI_MSI, GUEST_TOOLS  files of the Windows Server evaluation ISO, of the cloudbase-init MSI and of virtio-win-guest-tools.exe (the SPICE agent
+#   that shares the clipboard with the VNC viewer, and the virtio serial driver it needs). Without them they are downloaded from WIN_ISO_URL, CBI_URL,
+#   GUEST_TOOLS_URL (into TMPDIR); the URLs and the checksums WIN_ISO_SHA256, CBI_SHA256, GUEST_TOOLS_SHA256 are pinned in sources.env, the environment
+#   overrides them.
 #   GUESTAGENT_DIR=<the /guestagent directory of the guest agent image>      OUT=<output directory>
 #   WIN_IMAGE_NAME  the edition in the ISO (default "Windows Server 2025 SERVERSTANDARD", the one with the desktop)
 #   VM_CPUS, VM_MEMORY_MIB, VM_DISK_GI  (4, 8192, 40)     BUILD_TIMEOUT  (seconds, 7200)
@@ -41,8 +43,13 @@ if [[ -z ${CBI_MSI:-} ]]; then
   CBI_MSI=$work/cloudbase-init.msi
   curl -fsSL --retry 5 --retry-delay 10 -o "$CBI_MSI" "$CBI_URL"
 fi
+if [[ -z ${GUEST_TOOLS:-} ]]; then
+  GUEST_TOOLS=$work/virtio-win-guest-tools.exe
+  curl -fsSL --retry 5 --retry-delay 10 -o "$GUEST_TOOLS" "$GUEST_TOOLS_URL"
+fi
 echo "$WIN_ISO_SHA256  $WIN_ISO" | sha256sum -c - >&2
 echo "$CBI_SHA256  $CBI_MSI" | sha256sum -c - >&2
+echo "$GUEST_TOOLS_SHA256  $GUEST_TOOLS" | sha256sum -c - >&2
 
 # The Administrator password only lives for the install: it is random, never printed and never kept (the sysprep'd image is the product).
 password=$(head -c 24 /dev/urandom | base64 | tr -d '+/=' | cut -c1-24)aA1
@@ -50,6 +57,7 @@ sed -e "s|@IMAGE_NAME@|$WIN_IMAGE_NAME|" -e "s|@ADMIN_PASSWORD@|$password|g" "$h
 cp "$here/provision.ps1" "$here/cloudbase-init.conf" "$work/prov/"
 cp "$GUESTAGENT_DIR/windows-amd64/guestagent.exe" "$work/prov/"
 cp "$CBI_MSI" "$work/prov/CloudbaseInitSetup.msi"
+cp "$GUEST_TOOLS" "$work/prov/virtio-win-guest-tools.exe"
 genisoimage -quiet -output "$work/prov.iso" -volid PROVISION -joliet -rock -input-charset utf-8 "$work/prov"
 
 qemu-img create -q -f qcow2 "$work/disk.qcow2" "${disk}G"
@@ -63,6 +71,7 @@ qemu-system-x86_64 -nodefaults -no-user-config -display none \
   -drive "if=none,id=install,format=raw,media=cdrom,readonly=on,file=$WIN_ISO" -device ide-cd,drive=install,bus=ahci0.1,bootindex=0 \
   -drive "if=none,id=prov,format=raw,media=cdrom,readonly=on,file=$work/prov.iso" -device ide-cd,drive=prov,bus=ahci0.2 \
   -netdev user,id=net0 -device e1000e,netdev=net0 -device VGA \
+  -device virtio-serial-pci,id=vserial0 \
   -qmp "unix:$work/qmp.sock,server=on,wait=off" -pidfile "$work/qemu.pid" &
 qemu=$!
 

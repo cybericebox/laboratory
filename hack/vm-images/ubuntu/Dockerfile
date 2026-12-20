@@ -31,6 +31,7 @@ RUN virt-customize -a base.img \
       --chmod 0755:/usr/local/sbin/guestagent \
       --copy-in /guestagent/cybericebox-guestagent.service:/etc/systemd/system \
       --copy-in /guestagent/cybericebox.cfg:/etc/cloud/cloud.cfg.d \
+      --install spice-vdagent \
       --run-command 'systemctl enable cybericebox-guestagent.service' \
       --run-command 'cloud-init clean --logs --seed' \
       --truncate /etc/machine-id && \

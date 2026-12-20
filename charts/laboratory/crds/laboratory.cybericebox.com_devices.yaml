@@ -45,8 +45,8 @@ spec:
                   and rdp. At most one entry per kind.
                 items:
                   description: |-
-                    DeviceAccess is one access of a device (an entry of the EDA access list). At most one entry per kind. http, vnc and rdp need a
-                    port (and http a protocol); terminal takes a command and a user and no port.
+                    DeviceAccess is one access of a device (an entry of the EDA access list). At most one entry per kind. http and rdp need a
+                    port (and http a protocol); terminal takes a command and a user and no port; vnc takes no port (the screen of a vm).
                   properties:
                     command:
                       description: Command starts the terminal session; empty means
@@ -67,7 +67,7 @@ spec:
                       - rdp
                       type: string
                     port:
-                      description: Port of the device (http, vnc, rdp).
+                      description: Port of the device (http, rdp).
                       format: int32
                       maximum: 65535
                       minimum: 1
@@ -89,10 +89,11 @@ spec:
                   - kind
                   type: object
                   x-kubernetes-validations:
-                  - message: http, vnc and rdp need a port from 1 to 65535, terminal
-                      takes none
-                    rule: 'self.kind == ''terminal'' ? (!has(self.port) && !has(self.protocol))
-                      : (has(self.port) && self.port > 0 && self.port <= 65535)'
+                  - message: http and rdp need a port from 1 to 65535, terminal and
+                      vnc take none
+                    rule: 'self.kind == ''terminal'' || self.kind == ''vnc'' ? (!has(self.port)
+                      && !has(self.protocol)) : (has(self.port) && self.port > 0 &&
+                      self.port <= 65535)'
                   - message: only an http access has a protocol
                     rule: self.kind == 'http' || !has(self.protocol)
                   - message: only a terminal access has a command and a user

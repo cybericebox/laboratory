@@ -27,9 +27,11 @@ const (
 	AudienceProxy        = "laboratory-proxy"
 	AudienceDeviceAccess = "laboratory-device-access"
 
-	// KindWeb is the grant of a web host (a cookie is set from it); KindConsole is the grant of a console host (it opens a stream).
+	// KindWeb is the grant of a web host (a cookie is set from it); KindConsole is the grant of a console host (it opens a stream); KindVNC is the
+	// grant of a VNC host (the screen of a vm device, also a stream).
 	KindWeb     = "web"
 	KindConsole = "console"
+	KindVNC     = "vnc"
 
 	// Leeway is the clock difference between the platform and the verifier that is tolerated on iat, nbf and exp.
 	Leeway = 30 * time.Second
@@ -48,7 +50,7 @@ type Claims struct {
 	Dev string `json:"dev"`
 	// Host is the FULL access host (<device>-<code><kind letter>.<base domain>), lower case, no port. A request is served only for exactly this host.
 	Host string `json:"host"`
-	// Kind is KindWeb or KindConsole and agrees with the kind letter of Host.
+	// Kind is KindWeb, KindConsole or KindVNC and agrees with the kind letter of Host.
 	Kind string `json:"kind"`
 	// KeyID is the kid of the key the grant was verified with (set by Verify, never read from the payload): a long-lived stream asks the
 	// key lookup again for (iss, KeyID) to learn that the key was removed.
@@ -135,7 +137,7 @@ func Verify(raw string, o Options) (Claims, error) {
 	if claims.ExpiresAt.Sub(claims.IssuedAt.Time) > max {
 		return Claims{}, fmt.Errorf("%w: lives too long", ErrInvalid)
 	}
-	if claims.Kind != o.Kind || (claims.Kind != KindWeb && claims.Kind != KindConsole) {
+	if claims.Kind != o.Kind || (claims.Kind != KindWeb && claims.Kind != KindConsole && claims.Kind != KindVNC) {
 		return Claims{}, fmt.Errorf("%w: kind", ErrInvalid)
 	}
 	if o.Host != "" && claims.Host != o.Host {

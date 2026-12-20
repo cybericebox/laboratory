@@ -45,6 +45,8 @@ const StreamPath = "/v1/stream"
 // Kinds of a stream the service serves.
 const (
 	KindConsole = "console"
+	// KindVNC is the screen of a vm device: the bytes of the RFB protocol, both ways, in data frames (no terminal size, no acknowledgements).
+	KindVNC = "vnc"
 )
 
 // Codes of a refusal: the short words in OpenReply.Error and in the error message the browser gets. They name what

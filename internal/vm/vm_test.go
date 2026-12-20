@@ -429,13 +429,14 @@ func TestQEMUArgs(t *testing.T) {
 		"-machine q35,accel=kvm", "-cpu host ", "-smp 2", "-m 2048", "virtio-blk-pci,drive=overlay", "filename=/overlay/overlay.qcow2", "driver=qcow2,node-name=overlay,file=ofile,backing=",
 		"tap,id=net0,ifname=vmtap0,script=no,downscript=no", "virtio-net-pci,netdev=net0,mac=02:00:00:00:00:01",
 		"-serial tcp:127.0.0.1:5000,server=on,wait=off", "socket,id=qga,path=/run/vm/qga.sock,server=on,wait=off", "isa-serial,chardev=qga",
-		"-qmp unix:/run/vm/qmp.sock,server=on,wait=off", "-vnc unix:/run/vm/vnc.sock", "-nodefaults", "-no-user-config", "-display none",
+		"-qmp unix:/run/vm/qmp.sock,server=on,wait=off", "-vnc unix:/run/vm/vnc.sock", "-chardev qemu-vdagent,id=vdagent,name=vdagent,clipboard=on,mouse=off",
+		"virtio-serial-pci,id=vserial0", "virtserialport,chardev=vdagent,name=com.redhat.spice.0", "-device qemu-xhci -device usb-tablet", "-nodefaults", "-no-user-config", "-display none",
 	} {
 		if !strings.Contains(lin+" ", want) {
 			t.Errorf("linux: missing %q in %s", want, lin)
 		}
 	}
-	for _, not := range []string{"pflash", "localtime", "usb-tablet", "e1000e", "ahci", "hv_"} {
+	for _, not := range []string{"pflash", "localtime", "e1000e", "ahci", "hv_"} {
 		if strings.Contains(lin, not) {
 			t.Errorf("linux has %q", not)
 		}
@@ -449,8 +450,10 @@ func TestQEMUArgs(t *testing.T) {
 			t.Errorf("windows: missing %q in %s", want, win)
 		}
 	}
-	if strings.Contains(win, "virtio") {
-		t.Error("windows must not use virtio")
+	// Windows has no virtio driver of its own: the disk and the network are inbox devices. The one virtio device is the serial port of the
+	// clipboard agent, which the SPICE guest tools of the image give a driver.
+	if strings.Contains(strings.ReplaceAll(strings.ReplaceAll(win, "virtio-serial-pci", ""), "virtserialport", ""), "virtio") {
+		t.Error("windows must use no virtio but the serial port of the agent")
 	}
 	tcg := strings.Join(QEMUArgs(Machine{Config: Config{OS: OSWindows, Firmware: FWBIOS, CPUs: 1, MemoryMiB: 512}, Disk: "/o.qcow2"}), " ")
 	if !strings.Contains(tcg, "accel=tcg") || !strings.Contains(tcg, "-cpu max ") || strings.Contains(tcg, "hv_") {

@@ -6,6 +6,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
+	"github.com/cybericebox/laboratory/internal/names"
+	"github.com/cybericebox/laboratory/internal/nodecap"
 	"github.com/cybericebox/laboratory/internal/switches"
 	"github.com/cybericebox/laboratory/pkg/agent/client"
 	"github.com/cybericebox/laboratory/pkg/agent/protobuf"
@@ -13,6 +15,7 @@ import (
 
 func offFeatures(mod func(*switches.Cluster)) Features {
 	f := testFeatures
+	f.TerminalEnabled, f.TerminalServed = true, true // the device access service: the screen of a vm goes through it
 	sw := switches.Everything()
 	mod(&sw)
 	f.Switches = &sw
@@ -23,7 +26,9 @@ func offFeatures(mod func(*switches.Cluster)) Features {
 // (the order of a chart upgrade).
 func switchedHandler(t *testing.T, f Features) *Handler {
 	t.Helper()
-	h, _ := contractHandler(t, testFeatures)
+	h, k := contractHandler(t, testFeatures)
+	addNode(t, k, "kvm", map[string]string{names.LabelProfileVM: "true"}) // a vm device (the screen's) can run
+	f.Profiles = nodecap.ProfilePolicy{VM: true}
 	h.SetFeatures(f)
 	return h
 }
@@ -40,6 +45,7 @@ func TestFeaturesReportClusterSwitches(t *testing.T) {
 		{"internet off", func(s *switches.Cluster) { s.Internet = false }, true, false, true, true, true},
 		{"proxy off", func(s *switches.Cluster) { s.L7 = false }, true, true, false, false, false},
 		{"rdp and vnc off", func(s *switches.Cluster) { s.RDP, s.VNC = false, false }, true, true, true, false, false},
+		{"no device access service", func(s *switches.Cluster) { s.Terminal = false }, true, true, true, true, true},
 	} {
 		h := featuresHandler(t, offFeatures(c.mod), newTenantTenant("a", true, nil))
 		got, err := h.GetFeatures(asClient("a"), &protobuf.Empty{})
@@ -73,8 +79,12 @@ func TestCreateLabsRefusedByClusterSwitches(t *testing.T) {
 	access := func(k laboratoryv1alpha1.AccessKind) func(*laboratoryv1alpha1.LabSpec) {
 		return func(s *laboratoryv1alpha1.LabSpec) {
 			a := laboratoryv1alpha1.DeviceAccess{Kind: k}
-			if k != laboratoryv1alpha1.AccessTerminal {
+			if k != laboratoryv1alpha1.AccessTerminal && k != laboratoryv1alpha1.AccessVNC {
 				a.Port = 8080
+			}
+			if k == laboratoryv1alpha1.AccessVNC {
+				s.Devices[0].Profile = laboratoryv1alpha1.DeviceProfileVM // the screen is a vm's
+				s.Devices[0].VM = &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSLinux}
 			}
 			s.Devices[0].Access = []laboratoryv1alpha1.DeviceAccess{a}
 		}
@@ -90,6 +100,7 @@ func TestCreateLabsRefusedByClusterSwitches(t *testing.T) {
 		{"http without the proxy", func(s *switches.Cluster) { s.L7 = false }, access(laboratoryv1alpha1.AccessHTTP), client.ReasonAccessUnavailable},
 		{"rdp", func(s *switches.Cluster) { s.RDP = false }, access(laboratoryv1alpha1.AccessRDP), client.ReasonAccessUnavailable},
 		{"vnc", func(s *switches.Cluster) { s.VNC = false }, access(laboratoryv1alpha1.AccessVNC), client.ReasonAccessUnavailable},
+		{"vnc without the device access service", func(s *switches.Cluster) { s.Terminal = false }, access(laboratoryv1alpha1.AccessVNC), client.ReasonAccessUnavailable},
 		{"console port", func(s *switches.Cluster) { s.ConsoleCables = false }, func(s *laboratoryv1alpha1.LabSpec) {
 			s.Devices[0].ConsolePorts = []laboratoryv1alpha1.ConsolePortSpec{{Name: "console0"}}
 		}, client.ReasonConsoleCablesUnavailable},
@@ -102,7 +113,7 @@ func TestCreateLabsRefusedByClusterSwitches(t *testing.T) {
 		refusedWith(t, res, nil, c.reason)
 	}
 	// the same specs pass while the laboratory serves everything
-	for _, spec := range []func(*laboratoryv1alpha1.LabSpec){gw(laboratoryv1alpha1.GatewayKindVPN), gw(laboratoryv1alpha1.GatewayKindInternet), access(laboratoryv1alpha1.AccessHTTP)} {
+	for _, spec := range []func(*laboratoryv1alpha1.LabSpec){gw(laboratoryv1alpha1.GatewayKindVPN), gw(laboratoryv1alpha1.GatewayKindInternet), access(laboratoryv1alpha1.AccessHTTP), access(laboratoryv1alpha1.AccessVNC)} {
 		h := switchedHandler(t, offFeatures(func(*switches.Cluster) {}))
 		wantStates(t, createContractLab(t, h, &protobuf.LabVariant{SpecJson: contractSpecJSON(t, spec, "web")}, &protobuf.LabItem{}), nil, stCreated)
 	}

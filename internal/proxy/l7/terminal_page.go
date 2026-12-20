@@ -18,10 +18,10 @@ var terminalFS embed.FS
 
 // terminalAssetTypes is the list of files that may be served, with their types. Nothing else of the embedded tree is reachable.
 var terminalAssetTypes = map[string]string{
-	"xterm.js":           "text/javascript; charset=utf-8",
-	"addon-fit.js":       "text/javascript; charset=utf-8",
-	"addon-web-links.js": "text/javascript; charset=utf-8",
-	"terminal.js":        "text/javascript; charset=utf-8",
+	"xterm.js":           javascriptType,
+	"addon-fit.js":       javascriptType,
+	"addon-web-links.js": javascriptType,
+	"terminal.js":        javascriptType,
 	"xterm.css":          "text/css; charset=utf-8",
 	"terminal.css":       "text/css; charset=utf-8",
 }

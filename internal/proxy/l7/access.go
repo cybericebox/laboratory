@@ -140,6 +140,26 @@ func (a *AccessReader) Device(ctx context.Context, namespace, device, code strin
 	return DeviceInfo{}, ErrNoConsole
 }
 
+// VNCDevice finds the device of a lab that has a vnc access (the screen of a vm). It is Device for a screen: a device without one, a missing device
+// and a deleting one are the same answer. Node is empty while the device has no pod placed yet.
+func (a *AccessReader) VNCDevice(ctx context.Context, namespace, device, code string) (DeviceInfo, error) {
+	var list lab.DeviceList
+	if err := a.Reader.List(ctx, &list, client.InNamespace(namespace)); err != nil {
+		return DeviceInfo{}, ErrNoConsole
+	}
+	for i := range list.Items {
+		d := &list.Items[i]
+		if d.Spec.Code == "" || d.Spec.Code != code || d.Spec.Name != device {
+			continue
+		}
+		if !d.DeletionTimestamp.IsZero() || lab.AccessOf(d.Spec.Access, lab.AccessVNC) == nil {
+			break
+		}
+		return DeviceInfo{Lab: d.Spec.LabRef, Device: d.Spec.Name, Node: d.Status.NodeName}, nil
+	}
+	return DeviceInfo{}, ErrNoConsole
+}
+
 func (a *AccessReader) Tenant(id string) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

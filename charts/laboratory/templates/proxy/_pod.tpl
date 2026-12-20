@@ -94,6 +94,11 @@ spec:
       value: "true"
     - name: TERMINAL_SERVICE_NAMESPACE
       value: {{ include "laboratory.deviceAccess.namespace" . | quote }}
+    {{- if .Values.proxy.vnc.enabled }}
+    # The screen of a vm device: the same service and limits, its own host kind (v).
+    - name: VNC_ENABLED
+      value: "true"
+    {{- end }}
     - name: TERMINAL_EMBED_ALLOW
       value: {{ join "," .Values.terminal.embedding.allow | quote }}
     - name: TERMINAL_EMBED_DENY

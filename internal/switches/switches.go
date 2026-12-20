@@ -87,6 +87,9 @@ func (c Cluster) accessRefusal(kind laboratoryv1alpha1.AccessKind) string {
 		if !c.VNC {
 			return "the vnc access is not served by this laboratory (proxy.vnc.enabled is off)"
 		}
+		if !c.Terminal {
+			return "the vnc access needs the device access service of this laboratory (terminal.enabled is off)"
+		}
 	}
 	return ""
 }

@@ -30,15 +30,19 @@ func NewAuth(keys grant.KeyLookup, maxTTL time.Duration) *Auth {
 	return &Auth{Keys: keys, MaxTTL: maxTTL}
 }
 
-// Check authenticates a request: a console grant for this service (aud laboratory-device-access), valid now, lived no longer than MaxTTL,
+// Check authenticates a request: a console grant (a VNC grant for a vnc stream) for this service (aud laboratory-device-access), valid now, lived no longer than MaxTTL,
 // and the open request agrees with it: client with sub, group with group_id, lab, and device with dev. It returns the claims; the stream
 // ends at their exp. A failure never says which check failed.
 func (a *Auth) Check(r wire.OpenRequest) (grant.Claims, error) {
 	if a == nil || a.Keys == nil {
 		return grant.Claims{}, errUnsigned
 	}
+	kind := grant.KindConsole
+	if r.Kind == wire.KindVNC {
+		kind = grant.KindVNC // a console grant never opens a screen, and a VNC grant never opens a shell
+	}
 	claims, err := grant.Verify(r.Grant, grant.Options{
-		Keys: a.Keys, Now: a.Now, MaxTTL: a.MaxTTL, Audience: grant.AudienceDeviceAccess, Kind: grant.KindConsole,
+		Keys: a.Keys, Now: a.Now, MaxTTL: a.MaxTTL, Audience: grant.AudienceDeviceAccess, Kind: kind,
 	})
 	if err != nil {
 		return grant.Claims{}, errUnsigned

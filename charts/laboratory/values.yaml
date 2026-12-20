@@ -533,12 +533,14 @@ proxy:
   # (the console and its device access service), rdp.enabled and vnc.enabled below. The WireGuard demultiplexer does not depend on it (see
   # vpn.enabled and proxy.wg.enabled).
   enabled: true
-  # RDP and VNC accesses of devices. The proxy does not serve them yet (it answers "does not exist" for those hosts, so a visitor learns
-  # nothing), so both are off and a device that asks for one is refused (reason ACCESS_UNAVAILABLE). They become usable once the proxy
-  # serves them; turning one on before that only admits labs whose access cannot be opened. They need the L7 proxy.
+  # RDP and VNC accesses of devices. The proxy does not serve RDP (it answers "does not exist" for that host, so a visitor learns nothing; RDP
+  # to a guest goes over the VPN), so it stays off and a device that asks for it is refused (reason ACCESS_UNAVAILABLE).
   rdp:
     enabled: false
   vnc:
+    # The screen of a vm device (a vnc access, contract 2.9): the VNC server of its QEMU in the browser, on a host of its own (<device>-<code>v), with
+    # a clipboard shared with the guest when the guest runs an agent (spice-vdagent, the SPICE guest tools). It goes through the device access service,
+    # so it needs terminal.enabled, and it uses the console's limits (terminal.limits) and embedding lists (terminal.embedding).
     enabled: false
 
   # Kubernetes namespace for the L7 proxy Deployment/Service/ServiceAccount/NetworkPolicy

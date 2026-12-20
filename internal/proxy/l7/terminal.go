@@ -50,7 +50,9 @@ type ServiceDirectory func(node string) (baseURL string, ok bool)
 
 // TerminalConfig switches the console on in a Handler.
 type TerminalConfig struct {
-	Devices  DeviceLookup
+	Devices DeviceLookup
+	// Screens finds the vm device with a vnc access that a host names (see vnc.go). Nil: the screens are not served and a vnc host is "not found".
+	Screens  DeviceLookup
 	Services ServiceDirectory
 	Log      logr.Logger
 	// PerClient bounds the consoles one client of a group has open through this proxy. 0 is no limit.
@@ -145,15 +147,21 @@ type terminalTarget struct {
 // request: the client exists, the policy allows the lab, the lab is not stopped) and the device has a console. Every refusal is the
 // same card, so the answer does not tell a lab that does not exist from one the client may not use.
 func (h *Handler) authorizeTerminal(w http.ResponseWriter, r *http.Request, hostDevice, hostCode string, claims sessionGrant, client string, group AccessGroup) (terminalTarget, bool) {
+	return h.authorizeDevice(w, r, h.terminal.cfg.Devices, hostDevice, hostCode, claims, client, group)
+}
+
+// authorizeDevice is authorizeTerminal for any kind of access that is a stream to the device access service: lookup finds the device that
+// has the access (a console, a screen).
+func (h *Handler) authorizeDevice(w http.ResponseWriter, r *http.Request, lookup DeviceLookup, hostDevice, hostCode string, claims sessionGrant, client string, group AccessGroup) (terminalTarget, bool) {
 	t := h.terminal
-	if t.cfg.Devices == nil || t.cfg.Services == nil {
+	if lookup == nil || t.cfg.Services == nil {
 		fail(w, r, http.StatusNotFound, pageGone, "not found")
 		return terminalTarget{}, false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	// The host is looked up in the namespace of the session's own group only: a console host of another group is no device here.
-	info, err := t.cfg.Devices(ctx, group.Namespace, hostDevice, hostCode)
+	info, err := lookup(ctx, group.Namespace, hostDevice, hostCode)
 	if err != nil || !plainName(info.Lab) || !plainName(info.Device) || !h.access.Allowed(ctx, group.Namespace, client, info.Lab) {
 		fail(w, r, http.StatusNotFound, pageGone, "not found")
 		return terminalTarget{}, false

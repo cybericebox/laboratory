@@ -1,0 +1,20 @@
+html, body { margin: 0; height: 100%; background: #0d1117; color: #e6edf3; font: 14px/1.4 system-ui, sans-serif; }
+#app { display: flex; flex-direction: column; height: 100%; }
+header { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: #161b22; border-bottom: 1px solid #30363d; }
+h1 { font-size: 15px; margin: 0; font-weight: 600; }
+#target { color: #8b949e; }
+#status { color: #8b949e; flex: 1; }
+.bar { display: flex; gap: 6px; }
+button { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer; }
+button:hover { background: #30363d; }
+button[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; }
+#screen { flex: 1; min-height: 0; position: relative; }
+#panel { position: absolute; right: 12px; top: 48px; width: 360px; max-width: calc(100% - 24px); background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 10px; z-index: 5; }
+#panel[hidden] { display: none; }
+#panel p { margin: 0 0 8px; color: #8b949e; }
+#cliptext { width: 100%; box-sizing: border-box; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; font: 13px ui-monospace, monospace; }
+#panel div { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+#over { display: none; position: fixed; inset: 0; background: rgba(13,17,23,.85); align-items: center; justify-content: center; z-index: 10; }
+#over.show { display: flex; }
+#over > div { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px 28px; text-align: center; }
+#over p { margin: 0 0 14px; }

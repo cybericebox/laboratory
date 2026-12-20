@@ -36,7 +36,7 @@ const (
 )
 
 // termCodes are the codes of the test devices, one per (lab, device): the console host of a device is <device>-<code>t (names.AccessHostLabel).
-var termCodes = map[string]string{"lab1/kali": "k10", "lab1/plain": "p10", "lab1/unplaced": "u10", "stopped/kali": "k20", "lab3/kali": "k30", "lab2/kali": "k40"}
+var termCodes = map[string]string{"lab1/kali": "k10", "lab1/plain": "p10", "lab1/unplaced": "u10", "stopped/kali": "k20", "lab3/kali": "k30", "lab2/kali": "k40", "lab1/screen": "s10", "lab1/noscreen": "n10"}
 
 // termHostFor is the console host of a device of the test cluster.
 func termHostFor(labName, device string) string {
@@ -82,7 +82,11 @@ func (f *fakeService) serve(w http.ResponseWriter, r *http.Request) {
 	f.opens = append(f.opens, req)
 	f.mu.Unlock()
 	// the service verifies the grant the proxy forwards, with the tenant's key; it signs and holds nothing else
-	if _, err := grant.Verify(req.Grant, grant.Options{Keys: testKeys(), Audience: grant.AudienceDeviceAccess, Kind: grant.KindConsole}); err != nil {
+	kind := grant.KindConsole
+	if req.Kind == wire.KindVNC {
+		kind = grant.KindVNC
+	}
+	if _, err := grant.Verify(req.Grant, grant.Options{Keys: testKeys(), Audience: grant.AudienceDeviceAccess, Kind: kind}); err != nil {
 		b, _ := json.Marshal(wire.OpenReply{Error: wire.CodeUnauthorized})
 		_ = c.Write(ctx, websocket.MessageText, b)
 		return
@@ -99,7 +103,7 @@ func (f *fakeService) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Kind {
-	case wire.KindConsole:
+	case wire.KindConsole, wire.KindVNC:
 		reply(wire.OpenReply{OK: true})
 		for {
 			_, m, err := c.Read(ctx)

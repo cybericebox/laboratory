@@ -55,8 +55,27 @@ func TestRDPAndVNCNeedTheL7Proxy(t *testing.T) {
 		} else if !strings.Contains(out, "proxy") {
 			t.Errorf("%s: the message must name the proxy: %s", set, out)
 		}
-		if out, err := helmTemplate(t, "--set", set+"=true"); err != nil {
+		if out, err := helmTemplate(t, "--set", set+"=true", "--set", "terminal.enabled=true"); err != nil {
 			t.Errorf("%s with the proxy: %v\n%s", set, err, out)
+		}
+	}
+}
+
+// The screen of a vm goes through the device access service, which terminal.enabled deploys: vnc without it is a mistake the chart refuses, and
+// with both the proxy gets VNC_ENABLED.
+func TestVNCNeedsTheDeviceAccessService(t *testing.T) {
+	if out, err := helmTemplate(t, "--set", "proxy.vnc.enabled=true"); err == nil {
+		t.Error("proxy.vnc.enabled without terminal.enabled must fail to render")
+	} else if !strings.Contains(out, "terminal.enabled") {
+		t.Errorf("the message must name terminal.enabled: %s", out)
+	}
+	for set, want := range map[string]bool{"proxy.vnc.enabled": true, "proxy.rdp.enabled": false} {
+		out, err := helmTemplate(t, "--set", set+"=true", "--set", "terminal.enabled=true", "-s", "templates/proxy/deployment.yaml")
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", set, err, out)
+		}
+		if got := strings.Contains(out, "name: VNC_ENABLED"); got != want {
+			t.Errorf("%s: VNC_ENABLED in the proxy = %v, want %v", set, got, want)
 		}
 	}
 }

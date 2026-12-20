@@ -327,7 +327,7 @@ type ConnectionRef struct {
 type AccessEntry struct {
 	Device string `json:"device"`
 	Port   int32  `json:"port"`
-	// Protocol is http or https for a web port, and "terminal" for the browser terminal of the device.
+	// Protocol is http or https for a web port, "terminal" for the browser terminal of the device and "vnc" for the screen of a vm device (no port).
 	Protocol string `json:"protocol"`
 	// URL is the address of a web port, and of the console of a terminal entry (https://<device>-<code>t.<labs domain>; the last character of the first label is the kind of access). It is empty
 	// until the device has its code.

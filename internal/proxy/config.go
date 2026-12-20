@@ -78,6 +78,9 @@ type L7Config struct {
 	TerminalLifetime  time.Duration `env:"TERMINAL_MAX_LIFETIME" envDefault:"8h"`
 	// TerminalEmbedAllow and TerminalEmbedDeny are the lists of sites that may (and may not) show the console page in a frame; see
 	// l7.EmbedMatcher. Empty allow: no embedding.
+	// VNCEnabled serves the screen of a vm device (a vnc access) on a host of its own, through the same device access service and with the same limits
+	// and embedding lists as the console: it needs TerminalEnabled (the chart renders it only then).
+	VNCEnabled         bool     `env:"VNC_ENABLED" envDefault:"false"`
 	TerminalEmbedAllow []string `env:"TERMINAL_EMBED_ALLOW" envSeparator:","`
 	TerminalEmbedDeny  []string `env:"TERMINAL_EMBED_DENY" envSeparator:","`
 }
@@ -130,6 +133,9 @@ func LoadL7Config() (*L7Config, error) {
 	}
 	if cfg.GrantMaxTTL <= 0 {
 		return cfg, fmt.Errorf("GRANT_MAX_TTL must be positive")
+	}
+	if cfg.VNCEnabled && !cfg.TerminalEnabled {
+		return cfg, fmt.Errorf("VNC_ENABLED needs TERMINAL_ENABLED: the screen goes through the device access service")
 	}
 	if cfg.TerminalEnabled {
 		if cfg.TerminalNamespace == "" || cfg.TerminalPort < 1 || cfg.TerminalPort > 65535 || cfg.TerminalPerClient < 0 {

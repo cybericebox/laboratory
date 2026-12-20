@@ -566,6 +566,10 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 		labels[names.LabelTerminal] = valueTrue
 		labels[names.LabelTerminalSpec] = names.TerminalSpecHash(command, user)
 	}
+	// The device access service reads this label from the runtime and refuses a screen to a device without it: a vm with a vnc access.
+	if isVM(device) && laboratoryv1alpha1.AccessOf(device.Spec.Access, laboratoryv1alpha1.AccessVNC) != nil {
+		labels[names.LabelVNC] = valueTrue
+	}
 	// The device access service attaches a console line only to a port of the list whose digest is this label (it reads sandbox labels
 	// only, never the Kubernetes API).
 	if device.Spec.HasPorts() {

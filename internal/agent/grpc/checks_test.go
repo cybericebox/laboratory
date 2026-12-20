@@ -375,8 +375,16 @@ func TestContractValidationAtTheAgent(t *testing.T) {
 			s.Devices[0].Access = []laboratoryv1alpha1.DeviceAccess{{Kind: laboratoryv1alpha1.AccessHTTP}}
 		}, nil, nil, "needs a port"},
 		{"vnc with a protocol", func(s *laboratoryv1alpha1.LabSpec) {
-			s.Devices[0].Access = []laboratoryv1alpha1.DeviceAccess{{Kind: laboratoryv1alpha1.AccessVNC, Port: 5900, Protocol: "https"}}
-		}, nil, nil, "only an http access has a protocol"},
+			s.Devices[0].Profile = laboratoryv1alpha1.DeviceProfileVM
+			s.Devices[0].Access = []laboratoryv1alpha1.DeviceAccess{{Kind: laboratoryv1alpha1.AccessVNC, Protocol: "https"}}
+		}, nil, nil, "no port, protocol, command or user"},
+		{"vnc with a port", func(s *laboratoryv1alpha1.LabSpec) {
+			s.Devices[0].Profile = laboratoryv1alpha1.DeviceProfileVM
+			s.Devices[0].Access = []laboratoryv1alpha1.DeviceAccess{{Kind: laboratoryv1alpha1.AccessVNC, Port: 5900}}
+		}, nil, nil, "no port, protocol, command or user"},
+		{"vnc on a container device", func(s *laboratoryv1alpha1.LabSpec) {
+			s.Devices[0].Access = []laboratoryv1alpha1.DeviceAccess{{Kind: laboratoryv1alpha1.AccessVNC}}
+		}, nil, nil, "only a vm device"},
 		{"terminal with a port", func(s *laboratoryv1alpha1.LabSpec) {
 			s.Devices[0].Access = []laboratoryv1alpha1.DeviceAccess{{Kind: laboratoryv1alpha1.AccessTerminal, Port: 22}}
 		}, nil, nil, "no port or protocol"},
