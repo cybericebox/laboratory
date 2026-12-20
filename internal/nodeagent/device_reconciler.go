@@ -33,8 +33,11 @@ func (r *DevicePortReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	if !device.DeletionTimestamp.IsZero() {
-		// Wait for ConnectionReconciler to finish OVS cleanup for all connections
-		// that include this device before removing the finalizer.
+		// Wait for ConnectionReconciler to finish OVS cleanup for the connections
+		// that include this device before removing the finalizer. A live Connection carries that
+		// finalizer for its whole life, so only the ones that name this device count: the others
+		// belong to devices that stay, and waiting for them kept a removed device (and its pod)
+		// until the whole lab was gone.
 		var connList laboratoryv1alpha1.ConnectionList
 		if err := r.List(
 			ctx, &connList,
@@ -44,7 +47,7 @@ func (r *DevicePortReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			return ctrl.Result{}, err
 		}
 		for _, conn := range connList.Items {
-			if controllerutil.ContainsFinalizer(&conn, names.FinalizerOVSCleanup) {
+			if controllerutil.ContainsFinalizer(&conn, names.FinalizerOVSCleanup) && connectionNamesDevice(&conn, device.Spec.Name) {
 				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 			}
 		}
@@ -83,6 +86,16 @@ func (r *DevicePortReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// connectionNamesDevice says whether one of the two endpoints of the Connection is the device (by its name in the Lab).
+func connectionNamesDevice(conn *laboratoryv1alpha1.Connection, device string) bool {
+	for _, e := range conn.Spec.Endpoints {
+		if e.Device == device {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *DevicePortReconciler) SetupWithManager(mgr ctrl.Manager) error {
