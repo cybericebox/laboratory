@@ -1,0 +1,184 @@
+name: VM disk image
+
+# Builds the disk image of a VM device for the vm profile and pushes it to GHCR as a PRIVATE package (ghcr.io/<owner>/vm-disk-<name>:<tag>):
+# the files of the disk contract at the root of the image (disk.qcow2 and top, see hack/vm-images/Dockerfile.disk). Manual only (Actions > VM disk
+# image > Run workflow); hack/vm-images/README.md says how to run it and what to do with the result.
+#   ubuntu   the Ubuntu 24.04 cloud image with the guest agent (Docker, no KVM)
+#   windows  Windows Server 2025 from the evaluation ISO, an unattended install in QEMU with KVM (the Linux runners of a public repository
+#            expose /dev/kvm), about 1 to 2 hours
+# The package is created by the first push and is private. Never make it public: the Windows image is built from a Microsoft evaluation licence
+# (it is not redistributable). That is also why the image carries no org.opencontainers.image.source label: it would link the package to this
+# public repository and make it inherit the visibility.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Which disk image to build
+        type: choice
+        options: [ ubuntu, windows ]
+        required: true
+      guestagent_tag:
+        description: Tag of cybericebox/laboratory-guestagent on Docker Hub whose guest agent goes into the image (sha-<7 characters> or a version)
+        type: string
+        required: true
+      tag:
+        description: Tag of the disk image (the build date, YYYYMMDD, by default)
+        type: string
+        required: false
+      win_iso_url:
+        description: Windows only, with win_iso_sha256 - another evaluation ISO than the pinned one (the pinned link is a dated file of Microsoft)
+        type: string
+        required: false
+      win_iso_sha256:
+        description: Windows only - the SHA-256 of that ISO (computed by you from a download you trust)
+        type: string
+        required: false
+
+concurrency:
+  group: vm-image-${{ inputs.os }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Windows Server 2025 evaluation (180 days), English, build 26100.1742 (the file of the evaluation centre of Microsoft, a dated link).
+  WIN_ISO_URL: https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_SERVER_EVAL_x64FRE_en-us.iso
+  WIN_ISO_SHA256: d0ef4502e350e3c6c53c15b1b3020d38a5ded011bf04998e950720ac8579b23d
+  # cloudbase-init 1.1.9 (the release asset of the project) and its checksum.
+  CBI_URL: https://github.com/cloudbase/cloudbase-init/releases/download/1.1.9/CloudbaseInitSetup_1_1_9_x64.msi
+  CBI_SHA256: ffbf80515a7311ed00800276a6af7aab23b41d7acf13e79ce3d2d56844f638f7
+
+jobs:
+  ubuntu:
+    name: Ubuntu 24.04
+    if: inputs.os == 'ubuntu'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and push
+        env:
+          MISE_PROJECT_ROOT: ${{ github.workspace }}
+          GUESTAGENT_TAG: ${{ inputs.guestagent_tag }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          export GUESTAGENT_IMAGE="cybericebox/laboratory-guestagent:$GUESTAGENT_TAG"
+          export IMAGE="ghcr.io/$owner/vm-disk-ubuntu-2404:${TAG:-$(date -u +%Y%m%d)}"
+          export PUSH=true
+          mise-tasks/vm-image/ubuntu
+          echo "Pushed $IMAGE (a private package)" >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: Windows Server 2025
+    if: inputs.os == 'windows'
+    runs-on: ubuntu-latest
+    # The install takes tens of minutes under KVM; the limit of BUILD_TIMEOUT (build.sh) is shorter than this one, so the script reports first.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # The disk of a runner has about 14 GB free; /mnt has more. The ISO, the work copy of the disk and the result go there.
+      WORK: /mnt/vm-image
+    steps:
+      - name: Check repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Which ISO
+        env:
+          URL: ${{ inputs.win_iso_url }}
+          SHA: ${{ inputs.win_iso_sha256 }}
+        run: |
+          if [[ -n $URL || -n $SHA ]]; then
+            [[ -n $URL && -n $SHA ]] || { echo "win_iso_url and win_iso_sha256 go together" >&2; exit 1; }
+            echo "WIN_ISO_URL=$URL" >> "$GITHUB_ENV"
+            echo "WIN_ISO_SHA256=$SHA" >> "$GITHUB_ENV"
+          fi
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          [[ -c /dev/kvm ]] || { echo "this runner has no /dev/kvm" >&2; exit 1; }
+          ls -l /dev/kvm
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage socat ovmf
+          sudo mkdir -p "$WORK" && sudo chown "$USER" "$WORK"
+          df -h "$WORK"
+      - name: Download the ISO and cloudbase-init
+        run: |
+          curl -fsSL --retry 5 --retry-delay 10 -o "$WORK/windows.iso" "$WIN_ISO_URL"
+          curl -fsSL --retry 5 --retry-delay 10 -o "$WORK/cloudbase-init.msi" "$CBI_URL"
+          # build.sh checks both again before it uses them; this fails early, without the QEMU start
+          echo "$WIN_ISO_SHA256  $WORK/windows.iso" | sha256sum -c -
+          echo "$CBI_SHA256  $WORK/cloudbase-init.msi" | sha256sum -c -
+      - name: The guest agent
+        env:
+          GUESTAGENT_TAG: ${{ inputs.guestagent_tag }}
+        run: |
+          # the image is files only (scratch, no command): docker create needs a dummy command, docker cp reads the files
+          id=$(docker create --platform linux/amd64 "cybericebox/laboratory-guestagent:$GUESTAGENT_TAG" /guestagent)
+          docker cp "$id:/guestagent" "$WORK/guestagent"
+          docker rm "$id" >/dev/null
+          ls -l "$WORK/guestagent/windows-amd64/guestagent.exe"
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Install Windows and push the image
+        env:
+          MISE_PROJECT_ROOT: ${{ github.workspace }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          export WIN_ISO="$WORK/windows.iso" CBI_MSI="$WORK/cloudbase-init.msi" GUESTAGENT_DIR="$WORK/guestagent" OUT="$WORK/out"
+          export TMPDIR="$WORK/tmp" SCREENSHOT_DIR="$WORK/screen"
+          mkdir -p "$TMPDIR"
+          export IMAGE="ghcr.io/$owner/vm-disk-windows-2025:${TAG:-$(date -u +%Y%m%d)}"
+          export PUSH=true
+          mise-tasks/vm-image/windows
+          echo "Pushed $IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          echo "IMAGE_NAME=vm-disk-windows-2025" >> "$GITHUB_ENV"
+      # The package must stay private. A package that is public here would be a redistribution of the evaluation image.
+      - name: The package is private
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          vis=$(gh api "/orgs/$owner/packages/container/$IMAGE_NAME" --jq .visibility 2>/dev/null || true)
+          if [[ $vis == public ]]; then
+            echo "::error::ghcr.io/$owner/$IMAGE_NAME is PUBLIC: make it private in the package settings and delete the version" >&2
+            exit 1
+          fi
+          echo "visibility of the package: ${vis:-unknown (check it in the package settings)}"
+      - name: The screen of the guest
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-install-screen
+          path: /mnt/vm-image/screen/screen.png
+          if-no-files-found: ignore
+          retention-days: 3

@@ -5,14 +5,16 @@
 #   WIN_ISO=<Windows Server evaluation ISO>        WIN_ISO_SHA256=<its checksum>
 #   CBI_MSI=<CloudbaseInitSetup_Stable_x64.msi>    CBI_SHA256=<its checksum>
 #   GUESTAGENT_DIR=<the /guestagent directory of the guest agent image>      OUT=<output directory>
-#   WIN_IMAGE_NAME  the edition in the ISO (default "Windows Server 2022 SERVERSTANDARD", the one with the desktop)
+#   WIN_IMAGE_NAME  the edition in the ISO (default "Windows Server 2025 SERVERSTANDARD", the one with the desktop)
 #   VM_CPUS, VM_MEMORY_MIB, VM_DISK_GI  (4, 8192, 40)     BUILD_TIMEOUT  (seconds, 7200)
+#   SCREENSHOT_DIR  (optional) a directory for screen.png: the screen of the guest when the install does not finish, to see where it stopped
+# The work files (a copy of the disk, the provisioning ISO) go to TMPDIR: it needs about 20 GB free.
 # Result: $OUT/disk.qcow2 and $OUT/top, the files of hack/vm-images/Dockerfile.disk. Needs qemu-system-x86_64, qemu-img, genisoimage, socat, OVMF.
 set -euo pipefail
 
 : "${WIN_ISO:?WIN_ISO is not set}" "${WIN_ISO_SHA256:?WIN_ISO_SHA256 is not set}" "${CBI_MSI:?CBI_MSI is not set}" "${CBI_SHA256:?CBI_SHA256 is not set}"
 : "${GUESTAGENT_DIR:?GUESTAGENT_DIR is not set}" "${OUT:?OUT is not set}"
-WIN_IMAGE_NAME=${WIN_IMAGE_NAME:-Windows Server 2022 SERVERSTANDARD}
+WIN_IMAGE_NAME=${WIN_IMAGE_NAME:-Windows Server 2025 SERVERSTANDARD}
 cpus=${VM_CPUS:-4}
 mem=${VM_MEMORY_MIB:-8192}
 disk=${VM_DISK_GI:-40}
@@ -60,12 +62,23 @@ for _ in $(seq 1 20); do
     socat -t1 - "UNIX-CONNECT:$work/qmp.sock" >/dev/null 2>&1 || true
 done
 
-# sysprep ends the install by powering the machine off, which ends QEMU.
+# The screen of the guest as a PNG, through the QMP socket (best effort: it only helps to see where a stuck install is).
+screenshot() {
+  [[ -n ${SCREENSHOT_DIR:-} && -S $work/qmp.sock ]] || return 0
+  mkdir -p "$SCREENSHOT_DIR"
+  printf '%s\n' '{"execute":"qmp_capabilities"}' "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$SCREENSHOT_DIR/screen.png\",\"format\":\"png\"}}" |
+    socat -t2 - "UNIX-CONNECT:$work/qmp.sock" >/dev/null 2>&1 || true
+}
+
+# sysprep ends the install by powering the machine off, which ends QEMU. A line every 5 minutes shows that a long install is alive.
 for ((waited = 0; waited < timeout_s; waited += 10)); do
   kill -0 "$qemu" 2>/dev/null || break
   sleep 10
+  if (( (waited + 10) % 300 == 0 )); then echo "the install runs: $(((waited + 10) / 60)) min" >&2; fi
 done
 if kill -0 "$qemu" 2>/dev/null; then
+  screenshot
+  sleep 2
   kill "$qemu" || true
   echo "the install did not finish in ${timeout_s}s" >&2
   exit 1
