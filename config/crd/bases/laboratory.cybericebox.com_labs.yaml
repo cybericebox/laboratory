@@ -639,6 +639,15 @@ spec:
                       description: VM holds the settings of a vm-profile device; set
                         exactly when the profile is vm.
                       properties:
+                        clipboardAgent:
+                          description: |-
+                            ClipboardAgent: "install" asks the guest to install its clipboard agent (spice-vdagent on Linux, the SPICE agent of the virtio-win guest tools
+                            on Windows) at its first boot, so the clipboard of the screen works both ways. Empty (the default) leaves the guest as its image is: a task that must
+                            not change the guest does not set it. It reaches the guest through cloud-init (Linux) or cloudbase-init with its user-data plugin (Windows); a
+                            guest without either cannot get it. The screen page shows whether the agent is there.
+                          enum:
+                          - install
+                          type: string
                         diskSizeGi:
                           description: |-
                             DiskSizeGi is the size in GiB of the writable layer over the image disk: how much the guest may write. Zero is the platform

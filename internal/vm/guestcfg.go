@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -32,6 +33,13 @@ const (
 	// GuestEnvFile and GuestBootstrapDir are where the seed puts the variables and the script inside a linux guest.
 	GuestEnvFile      = "/etc/cybericebox/device.env"
 	GuestBootstrapDir = "/var/lib/cybericebox/bootstrap"
+
+	// AgentsDir is a directory of the launcher image with the installers of the clipboard agent for a device that asks for it (vm.clipboardAgent: install):
+	// linux/*.deb (spice-vdagent and what it needs) and windows/virtio-win-guest-tools.exe. Its files go on the seed disk under agents/, so the guest can
+	// install without a network. A missing or empty directory is fine: a linux guest then uses its package manager, a Windows guest cannot install.
+	AgentsDir = "/usr/share/cybericebox/guest-agents"
+	// ClipboardAgentInstall is the value of VM_CLIPBOARD_AGENT (and of vm.clipboardAgent) that asks for the install.
+	ClipboardAgentInstall = "install"
 
 	// WindowsHostnameMax is the longest computer name of Windows.
 	WindowsHostnameMax = 15
@@ -150,6 +158,8 @@ type Seed struct {
 	Net        []NetEntry
 	Env        map[string]string
 	Bootstrap  *labchecks.Bootstrap
+	// ClipboardAgent asks the guest to install the clipboard agent (spice-vdagent, the SPICE agent of virtio-win-guest-tools) at its first boot.
+	ClipboardAgent bool
 }
 
 // SeedFiles returns the files of the NoCloud seed (user-data, meta-data and, for linux with addresses, network-config) by name.
@@ -159,6 +169,10 @@ func (s Seed) SeedFiles() (map[string][]byte, error) {
 		// cloudbase-init reads the seed for the host name only; the variables and the bootstrap of a Windows guest, and its addresses, are not
 		// carried by the seed.
 		files["user-data"] = []byte("#cloud-config\n{}\n")
+		if s.ClipboardAgent {
+			// a PowerShell script of cloudbase-init (its user-data plugin, enabled in the image of hack/vm-images/windows)
+			files["user-data"] = []byte(windowsClipboardScript)
+		}
 		return files, nil
 	}
 	ud, err := s.userData()
@@ -244,6 +258,9 @@ func (s Seed) userData() ([]byte, error) {
 				fmt.Sprint(b.TimeLimitSeconds), interp, script})
 		}
 	}
+	if s.ClipboardAgent {
+		runcmd = append(runcmd, []string{"/bin/sh", "-c", linuxClipboardScript})
+	}
 	if len(files) > 0 {
 		cfg["write_files"] = files
 	}
@@ -256,6 +273,38 @@ func (s Seed) userData() ([]byte, error) {
 	}
 	return append([]byte("#cloud-config\n"), body...), nil
 }
+
+// linuxClipboardScript installs spice-vdagent: from the .deb files on the seed disk when it carries them (no network needed), else with the package
+// manager of the guest (a mirror it can reach), then starts the agent daemon. A failure is not an error of the boot: the clipboard indicator of the
+// screen page shows that the agent is still not there. The user-level agent of the desktop session is the guest's own business (a server without a
+// graphical session has the daemon, which opens the port, and no clipboard to share).
+const linuxClipboardScript = `
+d=$(mktemp -d) && mount -o ro -L cidata "$d" 2>/dev/null
+if ls "$d"/agents/linux/*.deb >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
+  dpkg -i "$d"/agents/linux/*.deb
+elif command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive timeout 600 apt-get install -y spice-vdagent
+elif command -v dnf >/dev/null 2>&1; then
+  timeout 600 dnf install -y spice-vdagent
+elif command -v yum >/dev/null 2>&1; then
+  timeout 600 yum install -y spice-vdagent
+fi
+umount "$d" 2>/dev/null
+systemctl enable --now spice-vdagentd.service 2>/dev/null || systemctl enable --now spice-vdagentd.socket 2>/dev/null
+exit 0
+`
+
+// windowsClipboardScript runs the installer of virtio-win-guest-tools (it carries the SPICE agent) from the seed disk, found by its label.
+const windowsClipboardScript = `#ps1_sysnative
+$ErrorActionPreference = 'Stop'
+$vol = Get-Volume | Where-Object { $_.FileSystemLabel -eq 'cidata' } | Select-Object -First 1
+if (-not $vol) { Write-Output 'the seed disk is not there'; exit 1 }
+$exe = Join-Path ($vol.DriveLetter + ':\') 'agents\windows\virtio-win-guest-tools.exe'
+if (-not (Test-Path $exe)) { Write-Output 'the seed disk has no installer of the guest tools'; exit 1 }
+$p = Start-Process -FilePath $exe -ArgumentList '/install /quiet /norestart' -Wait -PassThru
+Write-Output ('guest tools installer exit code ' + $p.ExitCode)
+if (@(0, 3010) -notcontains $p.ExitCode) { exit 1 }
+`
 
 // shellQuote quotes a value for a POSIX shell (the env file is sourced).
 func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
@@ -378,6 +427,11 @@ func LoadSeedInputs(envDir, bootstrapFile string) (map[string]string, *labchecks
 // BuildSeedISO writes the seed files into a private directory next to the image and packs them into an ISO 9660 disk labelled cidata with Rock Ridge and
 // Joliet names (cloud-init looks for the label and the exact file names). The directory is removed whatever happens.
 func BuildSeedISO(ctx context.Context, r Runner, files map[string][]byte, iso string) error {
+	return BuildSeedISOWith(ctx, r, files, nil, iso)
+}
+
+// BuildSeedISOWith is BuildSeedISO with more files copied from the pod: extra maps a path on the disk (agents/linux/x.deb) to the file to copy.
+func BuildSeedISOWith(ctx context.Context, r Runner, files map[string][]byte, extra map[string]string, iso string) error {
 	dir, err := os.MkdirTemp(filepath.Dir(iso), ".seed-*")
 	if err != nil {
 		return fmt.Errorf("cannot make the seed: %w", err)
@@ -388,9 +442,54 @@ func BuildSeedISO(ctx context.Context, r Runner, files map[string][]byte, iso st
 			return fmt.Errorf("cannot make the seed: %w", err)
 		}
 	}
+	for name, src := range extra {
+		if err := copyIntoSeed(dir, name, src); err != nil {
+			return fmt.Errorf("cannot make the seed: %w", err)
+		}
+	}
 	if _, err := r.Output(ctx, "genisoimage", "-quiet", "-output", iso, "-volid", seedVolumeID, "-joliet", "-rock", "-input-charset", "utf-8", dir); err != nil {
 		_ = os.Remove(iso)
 		return fmt.Errorf("cannot make the seed disk: %w", err)
 	}
 	return os.Chmod(iso, 0o600)
+}
+
+// copyIntoSeed copies the regular file src to dir/name (name is a relative path without ..).
+func copyIntoSeed(dir, name, src string) error {
+	if !filepath.IsLocal(name) {
+		return fmt.Errorf("%q is not a path on the seed disk", name)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	dst := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// AgentMedia lists the installers in dir that go on the seed disk: the .deb files of linux/ and the installer of windows/, as disk path -> file.
+// A missing directory is no media.
+func AgentMedia(dir string) map[string]string {
+	out := map[string]string{}
+	debs, _ := filepath.Glob(filepath.Join(dir, "linux", "*.deb"))
+	for _, f := range debs {
+		out["agents/linux/"+filepath.Base(f)] = f
+	}
+	exe := filepath.Join(dir, "windows", "virtio-win-guest-tools.exe")
+	if st, err := os.Stat(exe); err == nil && st.Mode().IsRegular() {
+		out["agents/windows/virtio-win-guest-tools.exe"] = exe
+	}
+	return out
 }

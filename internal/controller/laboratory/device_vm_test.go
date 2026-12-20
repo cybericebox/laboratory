@@ -432,3 +432,18 @@ func TestVMBootstrapSecretIsMountedAndRequired(t *testing.T) {
 		t.Fatalf("a windows vm with a bootstrap: %v", err)
 	}
 }
+
+func TestVMClipboardAgentReachesTheLauncher(t *testing.T) {
+	r := vmReconciler()
+	d := vmDevice()
+	d.Spec.VM = &laboratoryv1alpha1.DeviceVMSpec{OS: laboratoryv1alpha1.VMOSLinux}
+	_, _, _, spec := r.workloadTemplate(d)
+	if v, ok := envOf(spec.Containers[0])["VM_CLIPBOARD_AGENT"]; ok {
+		t.Errorf("off by default, the launcher is told nothing: %q", v)
+	}
+	d.Spec.VM.ClipboardAgent = "install"
+	_, _, _, spec = r.workloadTemplate(d)
+	if envOf(spec.Containers[0])["VM_CLIPBOARD_AGENT"] != "install" {
+		t.Error("install reaches the launcher")
+	}
+}

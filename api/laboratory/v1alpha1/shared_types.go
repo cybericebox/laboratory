@@ -108,6 +108,13 @@ type DeviceVMSpec struct {
 	// +kubebuilder:validation:Maximum=1024
 	// +optional
 	DiskSizeGi int32 `json:"diskSizeGi,omitempty"`
+	// ClipboardAgent: "install" asks the guest to install its clipboard agent (spice-vdagent on Linux, the SPICE agent of the virtio-win guest tools
+	// on Windows) at its first boot, so the clipboard of the screen works both ways. Empty (the default) leaves the guest as its image is: a task that must
+	// not change the guest does not set it. It reaches the guest through cloud-init (Linux) or cloudbase-init with its user-data plugin (Windows); a
+	// guest without either cannot get it. The screen page shows whether the agent is there.
+	// +kubebuilder:validation:Enum=install
+	// +optional
+	ClipboardAgent string `json:"clipboardAgent,omitempty"`
 }
 
 // Effective is the profile with the default applied.

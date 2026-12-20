@@ -35,6 +35,11 @@ type DeviceVMSpecApplyConfiguration struct {
 	// DiskSizeGi is the size in GiB of the writable layer over the image disk: how much the guest may write. Zero is the platform
 	// default.
 	DiskSizeGi *int32 `json:"diskSizeGi,omitempty"`
+	// ClipboardAgent: "install" asks the guest to install its clipboard agent (spice-vdagent on Linux, the SPICE agent of the virtio-win guest tools
+	// on Windows) at its first boot, so the clipboard of the screen works both ways. Empty (the default) leaves the guest as its image is: a task that must
+	// not change the guest does not set it. It reaches the guest through cloud-init (Linux) or cloudbase-init with its user-data plugin (Windows); a
+	// guest without either cannot get it. The screen page shows whether the agent is there.
+	ClipboardAgent *string `json:"clipboardAgent,omitempty"`
 }
 
 // DeviceVMSpecApplyConfiguration constructs a declarative configuration of the DeviceVMSpec type for use with
@@ -64,5 +69,13 @@ func (b *DeviceVMSpecApplyConfiguration) WithFirmware(value laboratoryv1alpha1.V
 // If called multiple times, the DiskSizeGi field is set to the value of the last call.
 func (b *DeviceVMSpecApplyConfiguration) WithDiskSizeGi(value int32) *DeviceVMSpecApplyConfiguration {
 	b.DiskSizeGi = &value
+	return b
+}
+
+// WithClipboardAgent sets the ClipboardAgent field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ClipboardAgent field is set to the value of the last call.
+func (b *DeviceVMSpecApplyConfiguration) WithClipboardAgent(value string) *DeviceVMSpecApplyConfiguration {
+	b.ClipboardAgent = &value
 	return b
 }
