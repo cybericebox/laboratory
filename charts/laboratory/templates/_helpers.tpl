@@ -727,3 +727,26 @@ laboratory.cybericebox.com/component: gateway
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+registry.gate.hostNetwork: the registry pod (zot and the gate) runs on the network of its node (opt-in; the Google internal load balancer cannot reach
+a NodePort served by Cilium, so it forwards the gate's own port to the node). "true" when on, empty when off.
+*/}}
+{{- define "laboratory.registryHostNet" -}}
+{{- if .Values.registry.gate.hostNetwork.enabled -}}true{{- end -}}
+{{- end }}
+
+{{/* The gate's TLS port in the pod: 5443, or registry.gate.hostNetwork.port, which is a port of the node itself. */}}
+{{- define "laboratory.registryGatePort" -}}
+{{- if include "laboratory.registryHostNet" . -}}{{ int .Values.registry.gate.hostNetwork.port }}{{- else -}}5443{{- end -}}
+{{- end }}
+
+{{/* The gate's health port: on the node's loopback only with hostNetwork (the kubelet probes 127.0.0.1), else the pod's. */}}
+{{- define "laboratory.registryGateHealthPort" -}}
+{{- if include "laboratory.registryHostNet" . -}}{{ int .Values.registry.gate.hostNetwork.healthPort }}{{- else -}}5002{{- end -}}
+{{- end }}
+
+{{/* The port of zot on the loopback: with hostNetwork the loopback is the node's, so the port is a value. */}}
+{{- define "laboratory.registryZotPort" -}}
+{{- if include "laboratory.registryHostNet" . -}}{{ int .Values.registry.gate.hostNetwork.zotPort }}{{- else -}}5001{{- end -}}
+{{- end }}
