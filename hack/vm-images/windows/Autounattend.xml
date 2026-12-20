@@ -57,10 +57,18 @@
         <Password><Value>@ADMIN_PASSWORD@</Value><PlainText>true</PlainText></Password>
       </AutoLogon>
       <FirstLogonCommands>
-        <!-- The provisioning disk is the one drive that holds provision.ps1; it ends with sysprep, which shuts the machine down. -->
+        <!-- 1: a mark on COM1 (the host logs it) that the first logon ran at all. No percent sign anywhere in these lines: Setup expands %names%, and a
+             "for %i" loop of cmd (the first version of this file) is read as one. -->
         <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
           <Order>1</Order>
-          <CommandLine>cmd /c for %i in (D E F G H I) do if exist %i:\provision.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %i:\provision.ps1</CommandLine>
+          <CommandLine>cmd /c mode COM1 BAUD=115200 &gt; NUL &amp; echo CIB-PROVISION: first logon commands run &gt; COM1</CommandLine>
+          <Description>Mark the first logon on the serial port</Description>
+        </SynchronousCommand>
+        <!-- 2: the provisioning disk is the one drive that holds provision.ps1 (any letter); it ends with sysprep, which shuts the machine down, or, when
+             something fails, with a power off after a message on COM1. -->
+        <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+          <Order>2</Order>
+          <CommandLine>powershell -NoProfile -ExecutionPolicy Bypass -Command "foreach ($d in Get-PSDrive -PSProvider FileSystem) { $f = Join-Path $d.Root 'provision.ps1'; if (Test-Path $f) { &amp; $f; break } }"</CommandLine>
           <Description>Install the guest agent and cloudbase-init, then generalize</Description>
         </SynchronousCommand>
       </FirstLogonCommands>

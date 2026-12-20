@@ -9,7 +9,9 @@
 #   GUESTAGENT_DIR=<the /guestagent directory of the guest agent image>      OUT=<output directory>
 #   WIN_IMAGE_NAME  the edition in the ISO (default "Windows Server 2025 SERVERSTANDARD", the one with the desktop)
 #   VM_CPUS, VM_MEMORY_MIB, VM_DISK_GI  (4, 8192, 40)     BUILD_TIMEOUT  (seconds, 7200)
-#   SCREENSHOT_DIR  (optional) a directory for screen.png: the screen of the guest when the install does not finish, to see where it stopped
+#   SCREENSHOT_DIR  (optional) a directory for what shows where a stuck install stopped: screen-<minutes>.png every 10 minutes, screen.png (the latest, and
+#   the one of a failure), serial.log (what provision.ps1 said on COM1). The lines of the guest are printed as "guest: ..." in any case.
+#   FIRST_LOGON_TIMEOUT  seconds to wait for provision.ps1 to start (5400): the first logon commands of Autounattend.xml run it
 # The work files (a copy of the disk, the provisioning ISO) go to TMPDIR: it needs about 20 GB free.
 # Result: $OUT/disk.qcow2 and $OUT/top, the files of hack/vm-images/Dockerfile.disk. Needs qemu-system-x86_64, qemu-img, genisoimage, socat, OVMF.
 set -euo pipefail
@@ -72,6 +74,7 @@ qemu-system-x86_64 -nodefaults -no-user-config -display none \
   -drive "if=none,id=prov,format=raw,media=cdrom,readonly=on,file=$work/prov.iso" -device ide-cd,drive=prov,bus=ahci0.2 \
   -netdev user,id=net0 -device e1000e,netdev=net0 -device VGA \
   -device virtio-serial-pci,id=vserial0 \
+  -serial "file:$work/serial.log" \
   -qmp "unix:$work/qmp.sock,server=on,wait=off" -pidfile "$work/qemu.pid" &
 qemu=$!
 
@@ -83,28 +86,76 @@ for _ in $(seq 1 20); do
     socat -t1 - "UNIX-CONNECT:$work/qmp.sock" >/dev/null 2>&1 || true
 done
 
-# The screen of the guest as a PNG, through the QMP socket (best effort: it only helps to see where a stuck install is).
+# The screen of the guest as a PNG, through the QMP socket (best effort: it only helps to see where a stuck install is). The name is the file without
+# .png; screen.png is always the latest.
 screenshot() {
   [[ -n ${SCREENSHOT_DIR:-} && -S $work/qmp.sock ]] || return 0
+  local name=${1:-screen}
   mkdir -p "$SCREENSHOT_DIR"
-  printf '%s\n' '{"execute":"qmp_capabilities"}' "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$SCREENSHOT_DIR/screen.png\",\"format\":\"png\"}}" |
+  printf '%s\n' '{"execute":"qmp_capabilities"}' "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$SCREENSHOT_DIR/$name.png\",\"format\":\"png\"}}" |
     socat -t2 - "UNIX-CONNECT:$work/qmp.sock" >/dev/null 2>&1 || true
+  sleep 1
+  if [[ $name != screen && -f $SCREENSHOT_DIR/$name.png ]]; then cp "$SCREENSHOT_DIR/$name.png" "$SCREENSHOT_DIR/screen.png"; fi
 }
 
-# sysprep ends the install by powering the machine off, which ends QEMU. A line every 5 minutes shows that a long install is alive.
+# What the guest says: provision.ps1 and the first logon write lines marked "CIB-PROVISION:" to COM1, which QEMU puts in serial.log. New lines are printed
+# as they come ("guest: ..."), so a build that is stuck shows where. The log is also kept next to the screenshots when the build fails.
+serial_log=$work/serial.log
+serial_seen=0
+poll_serial() {
+  local size
+  size=$(stat -c %s "$serial_log" 2>/dev/null || echo 0)
+  (( size > serial_seen )) || return 0
+  tail -c +$((serial_seen + 1)) "$serial_log" | tr -d '\r\000' | while IFS= read -r line; do [[ -z $line ]] || echo "guest: $line" >&2; done
+  serial_seen=$size
+}
+keep_logs() {
+  [[ -n ${SCREENSHOT_DIR:-} && -f $serial_log ]] || return 0
+  mkdir -p "$SCREENSHOT_DIR"
+  cp "$serial_log" "$SCREENSHOT_DIR/serial.log" || true
+}
+guest_said() { grep -aqF "CIB-PROVISION: $1" "$serial_log" 2>/dev/null; }
+fail_build() { # message
+  poll_serial
+  screenshot
+  keep_logs
+  sleep 2
+  kill "$qemu" 2>/dev/null || true
+  echo "$1" >&2
+  exit 1
+}
+
+# provision.ps1 ends the install by sysprep, which powers the machine off, which ends QEMU; a failure of it ends in a power off after a message, which
+# the check below after the loop turns into an error. Every 10 seconds the lines of the guest are printed, every 5 minutes a line says the install is alive,
+# every 10 minutes the screen is kept (screen-<minutes>.png). The first logon must have started provision.ps1 in first_logon_s (the install of Windows is
+# part of it, about 30 minutes under KVM).
+first_logon_s=${FIRST_LOGON_TIMEOUT:-5400}
 for ((waited = 0; waited < timeout_s; waited += 10)); do
   kill -0 "$qemu" 2>/dev/null || break
   sleep 10
-  if (( (waited + 10) % 300 == 0 )); then echo "the install runs: $(((waited + 10) / 60)) min" >&2; fi
+  poll_serial
+  elapsed=$((waited + 10))
+  if (( elapsed % 300 == 0 )); then echo "the install runs: $((elapsed / 60)) min" >&2; fi
+  if (( elapsed % 600 == 0 )); then screenshot "$(printf 'screen-%03d' $((elapsed / 60)))"; fi
+  if (( elapsed >= first_logon_s )) && ! guest_said "started from"; then
+    fail_build "provision.ps1 did not start in $((first_logon_s / 60)) minutes: the first logon commands (Autounattend.xml) did not run it"
+  fi
 done
+poll_serial
 if kill -0 "$qemu" 2>/dev/null; then
-  screenshot
-  sleep 2
-  kill "$qemu" || true
-  echo "the install did not finish in ${timeout_s}s" >&2
+  fail_build "the install did not finish in ${timeout_s}s"
+fi
+wait "$qemu" || { keep_logs; echo "QEMU failed" >&2; exit 1; }
+if guest_said "FAILED"; then
+  keep_logs
+  echo "provision.ps1 failed in the guest (see the lines above)" >&2
   exit 1
 fi
-wait "$qemu" || { echo "QEMU failed" >&2; exit 1; }
+if ! guest_said "sysprep starts"; then
+  keep_logs
+  echo "the guest powered off without reaching sysprep: the disk is not a generalized image" >&2
+  exit 1
+fi
 
 qemu-img convert -c -O qcow2 "$work/disk.qcow2" "$OUT/disk.qcow2"
 printf 'disk.qcow2\n' > "$OUT/top"

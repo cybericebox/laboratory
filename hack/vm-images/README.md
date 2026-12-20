@@ -23,7 +23,7 @@ GUESTAGENT_DIR=<the /guestagent directory of the guest agent image> OUT=<empty d
 - Both images have the disk contract at the root of the image: `/disk.qcow2` and `/top` (the node mounts the image at `/disk` of the pod, so the launcher reads `/disk/top`). `top` holds `disk.qcow2`.
 - Ubuntu needs only Docker. Windows needs a Linux host with KVM, about 20 GB in `TMPDIR` and 1 to 2 hours (an unattended install in QEMU; a line every 5 minutes shows it is alive). The infrastructure repository builds it on the lab node of a test cluster (`mise run vm-image` there).
 - The pinned inputs of the Windows image are in `windows/sources.env`: the Windows Server 2025 evaluation ISO (a dated link of Microsoft, build 26100.1742) and cloudbase-init 1.1.9, both downloaded and SHA-256 checked by `build.sh`. A new release is a change of that file; the environment overrides any value.
-- If the install does not finish, `BUILD_TIMEOUT` stops it; with `SCREENSHOT_DIR` set the screen of the guest is kept as `screen.png`.
+- The build is observable. The guest says what it does on COM1 (the first logon of Autounattend.xml and `provision.ps1`, one line per step marked `CIB-PROVISION:`), the host prints the lines as `guest: ...`, a line every 5 minutes says the install is alive, and with `SCREENSHOT_DIR` set the screen is kept every 10 minutes (`screen-<minutes>.png`, `screen.png` is the latest) together with `serial.log` when the build fails. A failure in the guest ends in a power off after a message, and the build fails at once; a guest that powers off without reaching sysprep, or whose first logon never starts `provision.ps1` (`FIRST_LOGON_TIMEOUT`, 90 minutes), is an error too. `BUILD_TIMEOUT` stops anything else.
 
 ### The Windows image is private
 
