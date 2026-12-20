@@ -12,8 +12,8 @@ The patterns are disjoint, there is no "**" catch-all and no admin policy: a rep
 {{- $gate := dict "policies" (list (dict "users" (list "gate") "actions" $all)) }}
 {{- $repos := dict "lab/**" $gate "base" $gate "base/**" $gate "c/**" $gate }}
 {{- $access := dict "repositories" $repos }}
-{{- /* zot listens on the loopback of the pod only: the gate container (TLS, port 5443) is the one way in, structurally. */}}
-{{- $http := dict "address" "127.0.0.1" "compat" (list "docker2s2") "port" "5001" "auth" (dict "htpasswd" (dict "path" "/etc/zot-auth/htpasswd")) "accessControl" $access }}
+{{- /* zot listens on the loopback of the pod only (with registry.gate.hostNetwork: of the node, on its own port, behind its one account): the gate container (TLS) is the one way in. */}}
+{{- $http := dict "address" "127.0.0.1" "compat" (list "docker2s2") "port" (include "laboratory.registryZotPort" . | toString) "auth" (dict "htpasswd" (dict "path" "/etc/zot-auth/htpasswd")) "accessControl" $access }}
 {{- $cfg := dict "distSpecVersion" "1.1.0" "storage" $storage "http" $http "log" (dict "level" "info") }}
 {{- if $cache.enabled }}
 {{- /* A cached image not pulled for unusedTTL is deleted (one in use is pulled, so kept); everything outside c/** matches no policy and is kept. The gate tags

@@ -948,9 +948,26 @@ registry:
     address: ""
     service:
       # The node port the target group of the internal load balancer points at (30000-32767); empty = Kubernetes picks one, and infrastructure
-      # follows the Service. annotations: for the Service.
+      # follows the Service. annotations: for the Service. Not with hostNetwork (the Service is then a ClusterIP, the load balancer targets the
+      # gate's port on the node itself).
       nodePort: null
       annotations: {}
+    # Opt-in: the registry pod (zot and the gate) runs on the network of its node (the lab-control node), and the gate listens on port of that node.
+    # For a load balancer that delivers to its own address and the port of the rule, never to a node port (Google's internal passthrough load
+    # balancer; Cilium's kube-proxy replacement serves a NodePort on the node addresses only, and a node address as registry.gate.address breaks
+    # bindSource, because Cilium on the client node rewrites the call). Then registry.gate.address is <the load balancer address>:<port> and the
+    # load balancer forwards that port to the lab-control nodes (health check on it). The pod is not covered by the NetworkPolicy of the chart (a
+    # pod on the node's network has the node's identity): the network rule is the provider's firewall (lab pool to the lab-control pool on port only),
+    # see DEPLOY.md, "The registry gate". Needs registry.gate.service.nodePort empty.
+    hostNetwork:
+      enabled: false
+      # The gate's TLS port on the node: the port of registry.gate.address.
+      port: 5443
+      # The gate's health port (readiness and liveness): bound to the loopback of the node, probed by the kubelet there, never reachable from the network.
+      healthPort: 5002
+      # zot's port on the loopback of the node. zot has one account (the gate's, a password only the gate holds) and no anonymous access, so a process
+      # of the node that reaches it still cannot read or write; the port is off the usual ones all the same.
+      zotPort: 15001
     # How a caller is known. The gate checks the ServiceAccount token every request carries (TokenReview) and remembers the answer for tokenCacheTTL
     # at most. bindSource: the peer address of a node's token must be one of the node's addresses, so a token read from one node cannot be used from
     # another (needs the client address to survive the load balancer).

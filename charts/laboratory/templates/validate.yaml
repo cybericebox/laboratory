@@ -275,6 +275,24 @@ at install time instead of shipping a broken deployment.
 {{- if not (regexMatch "^(\\[[0-9a-fA-F:.]+\\]|[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?):[0-9]{1,5}$" (toString .Values.registry.gate.address)) }}
 {{- fail (printf "registry.gate.address %q is not host:port" (toString .Values.registry.gate.address)) }}
 {{- end }}
+{{- if .Values.registry.gate.hostNetwork.enabled }}
+{{- if .Values.registry.gate.service.nodePort }}
+{{- fail "registry.gate.hostNetwork.enabled and registry.gate.service.nodePort are both set: with hostNetwork the Service is a ClusterIP and the load balancer targets the gate's port on the node, so there is no node port" }}
+{{- end }}
+{{- $hn := .Values.registry.gate.hostNetwork }}
+{{- range $k := list "port" "healthPort" "zotPort" }}
+{{- $p := int (index $hn $k) }}
+{{- if or (lt $p 1024) (gt $p 65535) }}
+{{- fail (printf "registry.gate.hostNetwork.%s must be a port from 1024 to 65535 (got %v)" $k (index $hn $k)) }}
+{{- end }}
+{{- end }}
+{{- if ne (len (uniq (list (int $hn.port) (int $hn.healthPort) (int $hn.zotPort)))) 3 }}
+{{- fail "registry.gate.hostNetwork.port, healthPort and zotPort must differ: they are ports of one node" }}
+{{- end }}
+{{- if not (hasSuffix (printf ":%d" (int $hn.port)) (toString .Values.registry.gate.address)) }}
+{{- fail (printf "registry.gate.address must end in :%d, the gate's port on the node (registry.gate.hostNetwork.port): the load balancer forwards that port as it is" (int $hn.port)) }}
+{{- end }}
+{{- end }}
 {{- if not (has (toString .Values.registry.cache.requireDigest) (list "true" "false")) }}
 {{- fail "registry.cache.requireDigest must be true or false" }}
 {{- end }}

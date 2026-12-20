@@ -35,6 +35,12 @@ spec:
       # its own ServiceAccount. The token is NOT mounted for the pod (that would give it to zot too): a projected volume (gate-api-access, below)
       # holds it, the cluster's CA and the namespace, and only the gate container mounts it where a client library looks for them.
       serviceAccountName: laboratory-registry-gate
+      {{- if include "laboratory.registryHostNet" . }}
+      # registry.gate.hostNetwork: the gate's TLS port is a port of the node, which the internal load balancer forwards to. The Recreate strategy frees
+      # the port before a new pod binds it.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
       automountServiceAccountToken: false
       # zot runs as an unprivileged user; fsGroup makes the volume writable for it.
       securityContext:
@@ -104,11 +110,11 @@ spec:
           command: [ "/node", "registry-gate" ]
           env:
             - name: GATE_TLS_LISTEN
-              value: ":5443"
+              value: {{ printf ":%s" (include "laboratory.registryGatePort" .) | quote }}
             - name: GATE_HEALTH_LISTEN
-              value: ":5002"
+              value: {{ if include "laboratory.registryHostNet" . }}{{ printf "127.0.0.1:%s" (include "laboratory.registryGateHealthPort" .) | quote }}{{ else }}":5002"{{ end }}
             - name: GATE_ZOT_ADDR
-              value: "127.0.0.1:5001"
+              value: {{ printf "127.0.0.1:%s" (include "laboratory.registryZotPort" .) | quote }}
             # Every pull goes through the cache: /v2/c/<tenant>/<registry>/<repo>/... is proved against the upstream registry with the tenant's
             # credentials (read from the namespace {{ include "laboratory.upstreamNamespace" . }}, a constant of the gate) and served from zot.
             - name: GATE_CACHE_ENABLED
@@ -192,16 +198,22 @@ spec:
             {{- end }}
           ports:
             - name: gate-health
-              containerPort: 5002
+              containerPort: {{ include "laboratory.registryGateHealthPort" . }}
             - name: registry-tls
-              containerPort: 5443
+              containerPort: {{ include "laboratory.registryGatePort" . }}
           readinessProbe:
             httpGet:
+              {{- if include "laboratory.registryHostNet" . }}
+              host: 127.0.0.1
+              {{- end }}
               path: /readyz
               port: gate-health
             periodSeconds: 10
           livenessProbe:
             httpGet:
+              {{- if include "laboratory.registryHostNet" . }}
+              host: 127.0.0.1
+              {{- end }}
               path: /healthz
               port: gate-health
             initialDelaySeconds: 5
