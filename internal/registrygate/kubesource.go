@@ -261,6 +261,12 @@ func trimPod(o any) (any, error) {
 	for _, c := range p.Spec.Containers {
 		out.Spec.Containers = append(out.Spec.Containers, corev1.Container{Name: c.Name, Image: c.Image})
 	}
+	// an image volume (the disk of a vm device) is pulled through the gate like a container image: the view must know it
+	for _, v := range p.Spec.Volumes {
+		if v.Image != nil && v.Image.Reference != "" {
+			out.Spec.Volumes = append(out.Spec.Volumes, corev1.Volume{Name: v.Name, VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: v.Image.Reference}}})
+		}
+	}
 	return out, nil
 }
 
@@ -279,6 +285,12 @@ func podInfo(p *corev1.Pod) PodInfo {
 	}
 	for _, c := range p.Spec.Containers {
 		info.Images = append(info.Images, c.Image)
+	}
+	// image volumes last: what a pod names for the schedule rule and for the grants is every image it pulls, volumes included
+	for _, v := range p.Spec.Volumes {
+		if v.Image != nil && v.Image.Reference != "" {
+			info.Images = append(info.Images, v.Image.Reference)
+		}
 	}
 	return info
 }
