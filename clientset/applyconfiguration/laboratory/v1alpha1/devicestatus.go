@@ -51,6 +51,9 @@ type DeviceStatusApplyConfiguration struct {
 	// CPUThrottle is how much the CPU limit holds the device back. The node-agent of the pod's node keeps it; absent means
 	// not throttled (or no data yet).
 	CPUThrottle *DeviceCPUThrottleApplyConfiguration `json:"cpuThrottle,omitempty"`
+	// Guest is what the launcher sees of the agents in a vm guest; absent for a device that is not a vm, and for a vm whose launcher has
+	// not said yet. The node-agent of the pod's node keeps it.
+	Guest *DeviceGuestStatusApplyConfiguration `json:"guest,omitempty"`
 	// Bootstrap is the observed bootstrap of the device; absent for a device without one. Written by the launcher side (not yet built).
 	Bootstrap *DeviceBootstrapStatusApplyConfiguration `json:"bootstrap,omitempty"`
 	// Conditions: Ready=False with a coded reason while the operator refuses to start the device, e.g.
@@ -175,6 +178,14 @@ func (b *DeviceStatusApplyConfiguration) WithScheduling(value *PodScheduleApplyC
 // If called multiple times, the CPUThrottle field is set to the value of the last call.
 func (b *DeviceStatusApplyConfiguration) WithCPUThrottle(value *DeviceCPUThrottleApplyConfiguration) *DeviceStatusApplyConfiguration {
 	b.CPUThrottle = value
+	return b
+}
+
+// WithGuest sets the Guest field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Guest field is set to the value of the last call.
+func (b *DeviceStatusApplyConfiguration) WithGuest(value *DeviceGuestStatusApplyConfiguration) *DeviceStatusApplyConfiguration {
+	b.Guest = value
 	return b
 }
 

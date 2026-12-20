@@ -1123,6 +1123,29 @@ spec:
                           format: int32
                           type: integer
                       type: object
+                    guest:
+                      description: Guest is which agents run in the vm guest (see
+                        DeviceStatus.Guest); absent for a device that is not a vm.
+                      properties:
+                        clipboardAgent:
+                          description: |-
+                            ClipboardAgent: the guest has the clipboard channel open (spice-vdagent, or the SPICE agent of the Windows guest tools runs), so
+                            the clipboard goes both ways between the browser and the guest. False: only text typed as key presses reaches the guest.
+                          type: boolean
+                        guestAgent:
+                          description: 'GuestAgent: our guest agent answers on its
+                            serial port (the bootstrap and the address setup need
+                            it).'
+                          type: boolean
+                        observedAt:
+                          description: ObservedAt is when the answer last changed.
+                          format: date-time
+                          type: string
+                      required:
+                      - clipboardAgent
+                      - guestAgent
+                      - observedAt
+                      type: object
                     name:
                       type: string
                     ready:

@@ -64,6 +64,9 @@ type vncText struct {
 	ClipHint   string            `json:"clipHint"`
 	ToGuest    string            `json:"toGuest"`
 	TypeKeys   string            `json:"typeKeys"`
+	AgentBoth  string            `json:"agentBoth"`
+	AgentNone  string            `json:"agentNone"`
+	AgentWait  string            `json:"agentWait"`
 	Close      string            `json:"close"`
 	ViewOnly   string            `json:"viewOnly"`
 	Reasons    map[string]string `json:"reasons"`
@@ -75,6 +78,9 @@ var vncUK = vncText{
 	CtrlAltDel: "Ctrl+Alt+Del", Fullscreen: "На весь екран", Clipboard: "Буфер обміну", ViewOnly: "Лише перегляд", Close: "Закрити",
 	ClipHint: "Текст, який гість копіює, зʼявляється тут і в буфері браузера. Щоб передати текст у гостя, вставте його сюди.",
 	ToGuest:  "Передати в буфер гостя", TypeKeys: "Надрукувати натисканнями клавіш",
+	AgentBoth: "Буфер обміну: в обидва боки",
+	AgentNone: "Агента буфера обміну в гості немає: працює лише друк натисканнями клавіш у гостя",
+	AgentWait: "Буфер обміну: перевіряємо…",
 	Reasons: map[string]string{
 		"exit":               "Екран гостя закрився: машину зупинено.",
 		"client":             "Зʼєднання закрито.",
@@ -99,6 +105,9 @@ var vncEN = vncText{
 	CtrlAltDel: "Ctrl+Alt+Del", Fullscreen: "Full screen", Clipboard: "Clipboard", ViewOnly: "View only", Close: "Close",
 	ClipHint: "Text the guest copies appears here and in the clipboard of the browser. To send text to the guest, paste it here.",
 	ToGuest:  "Send to the guest clipboard", TypeKeys: "Type as key presses",
+	AgentBoth: "Clipboard: both ways",
+	AgentNone: "No clipboard agent in the guest: only typing as key presses reaches it",
+	AgentWait: "Clipboard: checking…",
 	Reasons: map[string]string{
 		"exit":               "The screen of the guest closed: the machine has stopped.",
 		"client":             "The connection was closed.",
@@ -149,6 +158,7 @@ var vncTmpl = template.Must(template.New("vnc").Parse(`<!doctype html>
   </header>
   <div id="screen"></div>
   <aside id="panel" hidden>
+    <p id="agent" role="status">{{.T.AgentWait}}</p>
     <p>{{.T.ClipHint}}</p>
     <textarea id="cliptext" rows="6" spellcheck="false"></textarea>
     <div><button id="toguest" type="button">{{.T.ToGuest}}</button> <button id="typekeys" type="button">{{.T.TypeKeys}}</button> <button id="closepanel" type="button">{{.T.Close}}</button></div>

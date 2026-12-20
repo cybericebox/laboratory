@@ -39,6 +39,14 @@ type DeviceInfo struct {
 	Node    string
 	Command []string
 	User    string
+	// Guest is what the launcher saw of the agents in a vm guest (the screen page shows it); nil while it has not said.
+	Guest *GuestInfo
+}
+
+// GuestInfo is which agents run in a vm guest (Device.status.guest). The guest can fake both, so it is for the page to show, never a decision.
+type GuestInfo struct {
+	ClipboardAgent bool
+	GuestAgent     bool
 }
 
 // DeviceLookup finds the device with a console that a host names, in a group namespace: the device name and base code that

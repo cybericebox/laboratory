@@ -45,6 +45,8 @@ func (h *Handler) serveVNCHost(w http.ResponseWriter, r *http.Request, task stri
 		h.vncOpen(w, r, task)
 	case r.URL.Path == "/ws":
 		h.vncSocket(w, r, task)
+	case r.URL.Path == "/state":
+		h.vncState(w, r, task)
 	case r.URL.Path == "/":
 		h.expired(w, r)
 	default:
@@ -114,6 +116,45 @@ func (h *Handler) vncSocket(w http.ResponseWriter, r *http.Request, task string)
 		return
 	}
 	h.screenSocket(w, r, tg)
+}
+
+// vncState answers what the page shows about the guest: whether a clipboard agent runs in it. The page asks every few seconds with its session token
+// in the Authorization header (a fetch can set it, a WebSocket cannot), and the answer passes the checks of the socket. "unknown" is a launcher that has not said (yet).
+func (h *Handler) vncState(w http.ResponseWriter, r *http.Request, task string) {
+	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if r.Method != http.MethodGet || !ok || raw == "" {
+		h.expired(w, r)
+		return
+	}
+	if !h.throttlePreAuth(w, r) {
+		return
+	}
+	if !h.acquireVerify(w, r) {
+		return
+	}
+	claims, err := h.verifyGrant(raw, task, requestHost(r))
+	h.releaseVerify()
+	if err != nil {
+		h.expired(w, r)
+		return
+	}
+	device, code, _ := names.ParseAccessHost(task)
+	tg, ok := h.vncTarget(w, r, claims, device, code)
+	if !ok {
+		return
+	}
+	state := "unknown"
+	if g := tg.info.Guest; g != nil {
+		state = "absent"
+		if g.ClipboardAgent {
+			state = "connected"
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(struct {
+		Clipboard string `json:"clipboard"`
+	}{state})
 }
 
 // vncTarget runs the checks every screen request passes: the group exists and still belongs to the tenant of the session, then the device

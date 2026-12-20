@@ -155,7 +155,11 @@ func (a *AccessReader) VNCDevice(ctx context.Context, namespace, device, code st
 		if !d.DeletionTimestamp.IsZero() || lab.AccessOf(d.Spec.Access, lab.AccessVNC) == nil {
 			break
 		}
-		return DeviceInfo{Lab: d.Spec.LabRef, Device: d.Spec.Name, Node: d.Status.NodeName}, nil
+		info := DeviceInfo{Lab: d.Spec.LabRef, Device: d.Spec.Name, Node: d.Status.NodeName}
+		if g := d.Status.Guest; g != nil {
+			info.Guest = &GuestInfo{ClipboardAgent: g.ClipboardAgent, GuestAgent: g.GuestAgent}
+		}
+		return info, nil
 	}
 	return DeviceInfo{}, ErrNoConsole
 }
@@ -209,7 +213,7 @@ func CompactCacheObject(in any) (any, error) {
 		// Only what the console and the web route need: which device it is, its terminal settings, the node it runs on and its pod address.
 		d := &lab.Device{ObjectMeta: x.ObjectMeta}
 		d.Spec = lab.DeviceSpec{Name: x.Spec.Name, LabRef: x.Spec.LabRef, Code: x.Spec.Code, Access: x.Spec.Access}
-		d.Status = lab.DeviceStatus{NodeName: x.Status.NodeName, PodIP: x.Status.PodIP, Ready: x.Status.Ready}
+		d.Status = lab.DeviceStatus{NodeName: x.Status.NodeName, PodIP: x.Status.PodIP, Ready: x.Status.Ready, Guest: x.Status.Guest}
 		out = d
 	case *discoveryv1.EndpointSlice:
 		// The addresses and node names of the device access service, and nothing else.

@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"k8s.io/apimachinery/pkg/types"
 
 	lab "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/deviceaccess/wire"
+	"github.com/cybericebox/laboratory/internal/devices"
 	"github.com/cybericebox/laboratory/internal/grant"
 	"github.com/cybericebox/laboratory/internal/names"
 )
@@ -284,5 +286,67 @@ func TestNoVNCFilesAreThePinnedOnes(t *testing.T) {
 		if _, ok := want[must]; !ok {
 			t.Errorf("%s is not pinned", must)
 		}
+	}
+}
+
+func (f *termFixture) getVNCState(host, bearer string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", "http://"+host+"/state", nil)
+	req.Host = host
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestVNCStateTellsWhetherTheGuestHasAClipboardAgent(t *testing.T) {
+	f := newVNCFixture(t, nil)
+	host := vncHostFor("screen")
+	raw := vncGrant(t, f, host, grant.KindVNC)
+	want := func(state string) {
+		t.Helper()
+		rec := f.getVNCState(host, raw)
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `"clipboard":"`+state+`"`) {
+			t.Fatalf("want %s: %d %q %v", state, rec.Code, rec.Body.String(), rec.Header())
+		}
+	}
+	// the launcher has not said
+	want("unknown")
+	set := func(g *lab.DeviceGuestStatus) {
+		t.Helper()
+		var d lab.Device
+		if err := f.cluster.Get(context.Background(), types.NamespacedName{Namespace: termNS, Name: devices.Name("lab1", "screen")}, &d); err != nil {
+			t.Fatal(err)
+		}
+		d.Status.Guest = g
+		// the fake cluster of the fixture has no status subresource: a plain update keeps the status
+		if err := f.cluster.Update(context.Background(), &d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(&lab.DeviceGuestStatus{ClipboardAgent: false, GuestAgent: true})
+	want("absent")
+	set(&lab.DeviceGuestStatus{ClipboardAgent: true, GuestAgent: true})
+	want("connected")
+
+	// no token, a console grant, a grant of another host and a POST get no answer
+	if rec := f.getVNCState(host, ""); rec.Code == 200 {
+		t.Error("answered without a token")
+	}
+	if rec := f.getVNCState(host, vncGrant(t, f, host, grant.KindConsole)); rec.Code == 200 {
+		t.Error("answered a console grant")
+	}
+	other := vncHostFor("noscreen")
+	if rec := f.getVNCState(host, vncGrant(t, f, other, grant.KindVNC)); rec.Code == 200 {
+		t.Error("answered a grant of another host")
+	}
+	req := httptest.NewRequest("POST", "http://"+host+"/state", nil)
+	req.Host = host
+	req.Header.Set("Authorization", "Bearer "+raw)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code == 200 {
+		t.Error("answered a POST")
 	}
 }

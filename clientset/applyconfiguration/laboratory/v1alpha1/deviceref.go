@@ -30,6 +30,8 @@ type DeviceRefApplyConfiguration struct {
 	Failure *PodFailureApplyConfiguration `json:"failure,omitempty"`
 	// CPUThrottle is the device's CPU throttling (see DeviceStatus.CPUThrottle); absent means none.
 	CPUThrottle *DeviceCPUThrottleApplyConfiguration `json:"cpuThrottle,omitempty"`
+	// Guest is which agents run in the vm guest (see DeviceStatus.Guest); absent for a device that is not a vm.
+	Guest *DeviceGuestStatusApplyConfiguration `json:"guest,omitempty"`
 	// Bootstrap is the bootstrap state of the device (see DeviceStatus.Bootstrap); absent without a bootstrap.
 	Bootstrap *DeviceBootstrapStatusApplyConfiguration `json:"bootstrap,omitempty"`
 	// Stopped says the device is switched off (Spec.Stopped of its template): it has no pod and the lab does not wait for it.
@@ -79,6 +81,14 @@ func (b *DeviceRefApplyConfiguration) WithFailure(value *PodFailureApplyConfigur
 // If called multiple times, the CPUThrottle field is set to the value of the last call.
 func (b *DeviceRefApplyConfiguration) WithCPUThrottle(value *DeviceCPUThrottleApplyConfiguration) *DeviceRefApplyConfiguration {
 	b.CPUThrottle = value
+	return b
+}
+
+// WithGuest sets the Guest field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Guest field is set to the value of the last call.
+func (b *DeviceRefApplyConfiguration) WithGuest(value *DeviceGuestStatusApplyConfiguration) *DeviceRefApplyConfiguration {
+	b.Guest = value
 	return b
 }
 

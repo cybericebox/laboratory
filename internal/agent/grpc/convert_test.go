@@ -233,3 +233,20 @@ func TestLabToProtoCarriesCPUThrottle(t *testing.T) {
 		t.Fatalf("device without throttling: %+v", devices[1])
 	}
 }
+
+// The agents a vm guest runs reach the platform in the device status of the lab (contract 2.10); a device with no answer has none.
+func TestLabToProtoCarriesGuestAgents(t *testing.T) {
+	at := metav1.NewTime(time.UnixMilli(1_700_000_000_000))
+	lab := &laboratoryv1alpha1.Lab{Status: laboratoryv1alpha1.LabStatus{Devices: []laboratoryv1alpha1.DeviceRef{
+		{Name: "win", Guest: &laboratoryv1alpha1.DeviceGuestStatus{ClipboardAgent: true, GuestAgent: false, ObservedAt: at}},
+		{Name: "container"},
+	}}}
+	devices := labToProto(lab).GetStatus().GetDevices()
+	g := devices[0].GetGuest()
+	if g == nil || !g.GetClipboardAgent() || g.GetGuestAgent() || g.GetObservedUnixMs() != 1_700_000_000_000 {
+		t.Fatalf("vm device: %+v", g)
+	}
+	if devices[1].GetGuest() != nil {
+		t.Fatalf("device without an answer: %+v", devices[1].GetGuest())
+	}
+}
