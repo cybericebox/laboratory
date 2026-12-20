@@ -29,6 +29,10 @@ GUESTAGENT_DIR=<the /guestagent directory of the guest agent image> OUT=<empty d
 
 It is built from a Microsoft **evaluation** licence (180 days): push it only to a private registry, never make it public or copy it to a public registry. Build a new one at least every 3 months and delete the old versions.
 
+## Clipboard agent (the screen of a vm)
+
+The launcher gives every guest a virtio serial port `com.redhat.spice.0` on which QEMU shares the clipboard with the VNC viewer (see "The screen of a vm" in DEPLOY.md). The images carry the guest side: the Ubuntu image installs `spice-vdagent`; the Windows image installs `virtio-win-guest-tools.exe` (the virtio serial driver and the SPICE agent; the version and checksum are in `windows/sources.env`). A guest without an agent still works: the page has "type as key presses".
+
 ## What a guest gets from the launcher
 
 - Linux: a cloud-init NoCloud seed (host name, addresses by MAC, the variables of the device in `/etc/cybericebox/device.env`, the bootstrap files and
