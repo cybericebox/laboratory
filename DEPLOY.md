@@ -648,7 +648,7 @@ the request), never below the request. Both are clamped to `limits.device.maxCpu
 with only a request has limit = request. The pod is therefore Burstable, not Guaranteed (the VPN and gateway pods stay Guaranteed). Everything that
 plans counts the REQUEST: the scheduler, `SpecTotals`/`CheckSpec`, the group caps, the tenant quota and the reservation fit and budget; the CPU limit above
 the request is a burst that nothing reserves (a 15m/60m device consumes 15m). The resources are applied when a device is created; running devices are not
-changed. Each lab group namespace has one PodDisruptionBudget `lab-group` (`maxUnavailable: 0`, all pods of
+changed. Each lab group namespace has one PodDisruptionBudget `lab-group` (`minAvailable: 2147483647`, so no eviction is ever allowed; not `maxUnavailable: 0`, which makes the disruption controller ask for the scale of a Device and warn "does not implement the scale subresource" on every sync; all pods of
 the namespace), so node drains and the autoscaler do not evict running labs (see "Maintenance of a node" below).
 
 **Packing reserve (hidden).** `scheduler.packingReservePercent` (15, 0-49) is the part of every lab node that is kept
@@ -2120,6 +2120,8 @@ without `open`. The proxy and the VPN are public in `partial` and `open` (`close
 (`AGENT_ENDPOINT=laboratory-agent.laboratory-agent.svc:<agent.grpcPort>`, `AGENT_SERVER_NAME=<agent.domain>`) and the platform namespace has an egress rule
 to the agent pods on the agent port (infrastructure; cluster-layout A2/A3). Deploy that change together with this chart. Until it is deployed, install with
 `exposure: open` and the backend's address in `agent.networkPolicy.ingressFrom.fromCIDR`, so the backend keeps reaching the agent through the public listener.
+
+**A laboratory without the platform** (infrastructure's `PLATFORM_COUNT=0`; the platform and the Brain run elsewhere) has no pod that matches the default `fromEndpoints` (namespace `platform`, `app: backend`), so nothing in the cluster reaches the agent, and its callers are outside ones: it runs with `exposure: open`, and the platform or the Brain dials the public listener (`ctl.<domain>:<agent.grpcPort>`) from an address in `agent.networkPolicy.ingressFrom.fromCIDR`. A test client inside such a cluster has to look like the backend (a pod labelled `app: backend` in the namespace `platform`) or the list `agent.networkPolicy.ingressFrom.fromEndpoints` has to name it; the endpoint, the enrollment token and the allowlist of that site are described in `infrastructure/docs/agent-exposure.md` and `docs/test-cluster-google.md`.
 
 **Ingress of the lab-control pool.** The platform pool shares a tunnel with this pool, so its namespaces (the release namespace and the agent's) hold a default-deny ingress
 policy (`laboratory-default-deny-ingress`, every endpoint, one empty rule), and each component admits only its real callers:
