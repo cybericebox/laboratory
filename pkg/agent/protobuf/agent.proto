@@ -957,12 +957,12 @@ message LabDeviceStatus {
 	PodScheduling scheduling = 31;
 	// The bootstrap of the device (contract 1.5); absent for a device without one.
 	BootstrapStatus bootstrap = 32;
-	// Which agents run in the guest of a vm device (contract 2.10); absent for a device that is not a vm and until the launcher has said.
+	// Which agents run in the guest of a vm device (contract 3.6); absent for a device that is not a vm and until the launcher has said.
 	GuestAgentsStatus guest = 33;
 	// The device was switched off by StopDevices and keeps no pod (ready is false then; the lab does not wait for it).
 	bool stopped = 40;
 }
-// GuestAgentsStatus is what the launcher sees of the agents in a vm guest (contract 2.10). The guest owns both ends of the ports, so it is for
+// GuestAgentsStatus is what the launcher sees of the agents in a vm guest (contract 3.6). The guest owns both ends of the ports, so it is for
 // people to read, not a decision of the laboratory.
 message GuestAgentsStatus {
 	// The guest has the clipboard channel open (spice-vdagent, or the SPICE agent of the Windows guest tools): the clipboard goes both ways

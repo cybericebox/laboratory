@@ -5884,7 +5884,7 @@ type LabDeviceStatus struct {
 	Scheduling *PodScheduling `protobuf:"bytes,31,opt,name=scheduling,proto3" json:"scheduling,omitempty"`
 	// The bootstrap of the device (contract 1.5); absent for a device without one.
 	Bootstrap *BootstrapStatus `protobuf:"bytes,32,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`
-	// Which agents run in the guest of a vm device (contract 2.10); absent for a device that is not a vm and until the launcher has said.
+	// Which agents run in the guest of a vm device (contract 3.6); absent for a device that is not a vm and until the launcher has said.
 	Guest *GuestAgentsStatus `protobuf:"bytes,33,opt,name=guest,proto3" json:"guest,omitempty"`
 	// The device was switched off by StopDevices and keeps no pod (ready is false then; the lab does not wait for it).
 	Stopped       bool `protobuf:"varint,40,opt,name=stopped,proto3" json:"stopped,omitempty"`
@@ -6069,7 +6069,7 @@ func (x *LabDeviceStatus) GetStopped() bool {
 	return false
 }
 
-// GuestAgentsStatus is what the launcher sees of the agents in a vm guest (contract 2.10). The guest owns both ends of the ports, so it is for
+// GuestAgentsStatus is what the launcher sees of the agents in a vm guest (contract 3.6). The guest owns both ends of the ports, so it is for
 // people to read, not a decision of the laboratory.
 type GuestAgentsStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
