@@ -40,6 +40,58 @@ func TestPodInfoKeepsWhatTheGateReads(t *testing.T) {
 	}
 }
 
+// The disk of a vm device is an image volume, pulled through the gate like a container image. A view without volumes refused its pull
+// (IMAGE_REGISTRY_NOT_ALLOWED) as soon as the prepull's ImagePull was gone and the grant with it (a restart of the gate).
+func TestPodInfoKeepsImageVolumes(t *testing.T) {
+	const disk = "localhost:5035/c/brain/europe-west4-docker.pkg.dev/proj/repo/vm-disk-ubuntu@sha256:" + "aaff592c77beb3866fe5786b99d0e4552fca4d89c7e40f681dd0e2b3e9fa31dc"
+	p := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "lg-g1", Name: "vm1", UID: "u1"},
+		Spec: corev1.PodSpec{
+			NodeName:   "n1",
+			Containers: []corev1.Container{{Name: "vm", Image: "localhost:5035/c/brain/docker.io/cybericebox/laboratory-vm@sha256:" + "595e7011918458abf26c754913308d63ff8bb1af7a5ad55c2bf6e96c31a9932c"}},
+			Volumes: []corev1.Volume{
+				{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				{Name: "vm-disk", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: disk, PullPolicy: corev1.PullAlways}}},
+			},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodPending},
+	}
+	got, err := trimPod(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := podInfo(got.(*corev1.Pod))
+	if len(info.Images) != 2 || info.Images[1] != disk {
+		t.Fatalf("the image volume is an image of the pod: %v", info.Images)
+	}
+	tp := got.(*corev1.Pod)
+	if len(tp.Spec.Volumes) != 1 {
+		t.Fatalf("only image volumes are kept: %+v", tp.Spec.Volumes)
+	}
+}
+
+func TestScheduleRuleAcceptsAPodThatNamesTheImageAsAVolume(t *testing.T) {
+	const disk = "localhost:5035/c/brain/docker.io/acme/vm-disk@sha256:" + "aaff592c77beb3866fe5786b99d0e4552fca4d89c7e40f681dd0e2b3e9fa31dc"
+	sch := NewSchedule()
+	sch.Confirm()
+	sch.SetGroup("lg-g1", "brain")
+	c := &Cache{Schedule: sch}
+	o := objectRef{Tenant: "brain", Registry: "docker.io", Repo: "acme/vm-disk", Kind: kindManifests, Ref: "sha256:" + "aaff592c77beb3866fe5786b99d0e4552fca4d89c7e40f681dd0e2b3e9fa31dc"}
+	if _, ok := c.scheduleMatch("n1", "brain", o); ok {
+		t.Fatal("nothing names the image yet")
+	}
+	sch.SetPod(PodInfo{Namespace: "lg-g1", Name: "vm1", UID: "u1", Node: "n1", Phase: "Pending", Images: []string{disk}})
+	if _, ok := c.scheduleMatch("n1", "brain", o); !ok {
+		t.Fatal("a pod that names the image as a volume must match")
+	}
+	if _, ok := c.scheduleMatch("n2", "brain", o); ok {
+		t.Fatal("another node must not")
+	}
+	if !c.anyPodFor("n1", "brain", o) {
+		t.Fatal("the grant of the image lives while the pod does")
+	}
+}
+
 func TestNodeInfoKeepsAddressesOnly(t *testing.T) {
 	n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
 		{Type: corev1.NodeInternalIP, Address: "10.0.0.5"}, {Type: corev1.NodeHostName, Address: "n1"}, {Type: corev1.NodeExternalIP, Address: "bad"},

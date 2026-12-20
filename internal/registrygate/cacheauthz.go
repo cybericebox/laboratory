@@ -96,7 +96,7 @@ func (c *Cache) podOfTenant(p PodInfo, seg, tenant string) bool {
 	return groupTenant == tenant
 }
 
-// scheduleMatch is step 3 of 2.4.2 for a request of a node: some pod bound to the node has a container or init container whose image is
+// scheduleMatch is step 3 of 2.4.2 for a request of a node: some pod bound to the node has a container, an init container or an image volume (the disk of a vm device) whose image is
 // exactly this reference and belongs to the tenant of the segment, or an ImagePull lists the node, this reference and this tenant. It
 // returns the labs whose pods name the reference (their own credentials may be needed).
 func (c *Cache) scheduleMatch(node, tenant string, o objectRef) ([]LabRef, bool) {
