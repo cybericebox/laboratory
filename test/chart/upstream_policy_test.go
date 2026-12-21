@@ -110,18 +110,25 @@ func TestUpstreamWritersPolicyBoundsTheNames(t *testing.T) {
 	secret := func(name string) *corev1.Secret {
 		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "laboratory-upstream"}, StringData: map[string]string{"k": "v"}}
 	}
-	// wait until the policy is enforced
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		err := agent.Create(ctx, secret("tenant-probe"))
-		if apierrors.IsForbidden(err) {
-			break
+	// Wait until the policy is enforced for both writers. A Forbidden is not enough: the cluster-admin binding of an impersonated user is
+	// seen by the authorizer a moment after it is created, and until then every request of that user is refused by RBAC, which looked like
+	// the policy and let the cases below run before it was in force. The refusal must come from the admission policy.
+	deadline := time.Now().Add(60 * time.Second)
+	for _, probe := range []struct {
+		c    client.Client
+		name string
+	}{{agent, "tenant-probe"}, {operator, "lab-probe"}} {
+		for {
+			err := probe.c.Create(ctx, secret(probe.name))
+			if apierrors.IsForbidden(err) && strings.Contains(err.Error(), "ValidatingAdmissionPolicy") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the policy is not enforced for %s: %v", probe.name, err)
+			}
+			_ = admin.Delete(ctx, secret(probe.name))
+			time.Sleep(100 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the policy is not enforced: %v", err)
-		}
-		_ = admin.Delete(ctx, secret("tenant-probe"))
-		time.Sleep(100 * time.Millisecond)
 	}
 	create := func(c client.Client, name string) error { return c.Create(ctx, secret(name)) }
 	update := func(c client.Client, name string) error {
