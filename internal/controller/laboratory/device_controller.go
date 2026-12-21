@@ -9,6 +9,7 @@ import (
 	"net"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -91,6 +92,10 @@ type DeviceReconciler struct {
 	// NodeLossForceDeleteAfter is how long a snapshot-backed pod may stay Terminating on a NotReady
 	// or missing node before it is force-deleted; zero means 5m, negative never.
 	NodeLossForceDeleteAfter time.Duration
+	// StopCaptureTimeout is how long the state of a device that is switched off may take to save before its pod is deleted (zero means 90s).
+	StopCaptureTimeout time.Duration
+	// stopCaptureStarted holds when the capture before a stop began, by device and pod (in memory: a restart starts the clock again).
+	stopCaptureStarted sync.Map
 	// Now is the clock; nil means time.Now. A field so tests can move time.
 	Now func() time.Time
 	// Security is the hardening of the device pods (capabilities, user namespaces, ephemeral storage).
