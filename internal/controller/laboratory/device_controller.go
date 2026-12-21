@@ -327,16 +327,30 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 }
 
 // syncWorkload writes the replicas and, for a device on the cache, the images of the Deployment, in one update when either differs.
+//
+// The platform images (the netconfig image, the vm launcher) are repinned first: after an upgrade their tags are new and the digests of the
+// device are older than the tags, so a convergence made without the digests would move the Deployment to a reference by tag, which the
+// registry gate refuses (CIB_UNPINNED). While the lab has not pinned a new tag the images are left as they are and the device waits (the
+// replicas are still written).
 func (r *DeviceReconciler) syncWorkload(ctx context.Context, device *laboratoryv1alpha1.Device, dep *appsv1.Deployment, replicas int32) error {
-	changed := r.convergeDeviceImages(device, dep)
+	repinErr := r.repinPlatformImages(ctx, device)
+	if repinErr != nil && !reconcileutil.IsWaiting(repinErr) {
+		return repinErr
+	}
+	changed := false
+	if repinErr == nil {
+		changed = r.convergeDeviceImages(device, dep)
+	}
 	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != replicas {
 		dep.Spec.Replicas = ptrInt32(replicas)
 		changed = true
 	}
-	if !changed {
-		return nil
+	if changed {
+		if err := r.Update(ctx, dep); err != nil {
+			return err
+		}
 	}
-	return r.Update(ctx, dep)
+	return repinErr
 }
 
 // convergeDeviceImages brings the Deployment of a device made by an earlier version to what a new one is made with: the cache references with

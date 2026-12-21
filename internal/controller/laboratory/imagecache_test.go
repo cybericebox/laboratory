@@ -17,8 +17,11 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -618,5 +621,78 @@ func TestUpgradeRepinsThePlatformImages(t *testing.T) {
 	}
 	if err := dr.repinPlatformImages(ctx, dev); err != nil {
 		t.Fatalf("an unpinnable tag is not waited for: %v", err)
+	}
+}
+
+// The Deployment of a device that was made before an upgrade is converged to the new platform tags. The device's own digests are older
+// than the tags, so the convergence must take the digests from the lab first: a reference by tag is refused by the registry gate
+// (CIB_UNPINNED) and the pod of the live lab never starts again.
+func TestConvergeOfAnEarlierDeploymentPinsTheNewPlatformImage(t *testing.T) {
+	ctx := context.Background()
+	const oldTag, newTag = "ghcr.io/cybericebox/laboratory-node:v1", "ghcr.io/cybericebox/laboratory-node:v2"
+	lab := pinLab()
+	cached := true
+	lab.Status.ImageCache = &cached
+	lab.Status.ImageDigests = map[string]string{"nginx:1.25": digA, oldTag: digN, newTag: digN2}
+	s := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := laboratoryv1alpha1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(lab).WithStatusSubresource(&laboratoryv1alpha1.Lab{}).Build()
+
+	dev := bootstrapDevice()
+	dev.Name, dev.Namespace = "pin-web", "ns"
+	dev.Spec.LabRef, dev.Spec.Type, dev.Spec.Image = "pin", laboratoryv1alpha1.DeviceTypeContainer, "nginx:1.25"
+	dev.Spec.ImageMirror = "localhost:5035"
+	dev.Spec.ImageDigests = map[string]string{"nginx:1.25": digA, oldTag: digN}
+	dr := &DeviceReconciler{Client: c, NetConfigImage: oldTag, MirrorRegistries: imagecache.DefaultRegistries, Defaults: testDefaults}
+	if err := dr.Create(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	// the Deployment as the old version made it: the init containers pinned to the old digest
+	_, _, _, old := dr.workloadTemplate(dev)
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: workloadName(dev), Namespace: "ns"},
+		Spec: appsv1.DeploymentSpec{Replicas: ptrInt32(1), Template: corev1.PodTemplateSpec{Spec: old}}}
+	if err := dr.Create(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+
+	// after the upgrade the platform image has a new tag
+	dr.NetConfigImage = newTag
+	if err := dr.syncWorkload(ctx, dev, dep, 1); err != nil {
+		t.Fatal(err)
+	}
+	var got appsv1.Deployment
+	if err := dr.Get(ctx, client.ObjectKeyFromObject(dep), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range got.Spec.Template.Spec.InitContainers {
+		if strings.Contains(c.Image, "laboratory-node") && !strings.HasSuffix(c.Image, "@"+digN2) {
+			t.Errorf("init container %s is not pinned to the new platform image: %s", c.Name, c.Image)
+		}
+	}
+	if dev.Spec.ImageDigests[newTag] != digN2 {
+		t.Errorf("the device did not take the digest from its lab: %v", dev.Spec.ImageDigests)
+	}
+
+	// a lab that has not pinned the new tag yet: the Deployment keeps what it has, the device waits
+	delete(lab.Status.ImageDigests, newTag)
+	if err := dr.Status().Update(ctx, lab); err != nil {
+		t.Fatal(err)
+	}
+	dev.Spec.ImageDigests = map[string]string{"nginx:1.25": digA, oldTag: digN}
+	if err := dr.Get(ctx, client.ObjectKeyFromObject(dep), dep); err != nil {
+		t.Fatal(err)
+	}
+	dr.NetConfigImage = "ghcr.io/cybericebox/laboratory-node:v3"
+	before := dep.Spec.Template.Spec.DeepCopy()
+	if err := dr.syncWorkload(ctx, dev, dep, 1); !reconcileutil.IsWaiting(err) {
+		t.Fatalf("waits for the lab: %v", err)
+	}
+	if !equality.Semantic.DeepEqual(before.InitContainers, dep.Spec.Template.Spec.InitContainers) {
+		t.Error("a Deployment must not be moved to an unpinned tag while the lab pins")
 	}
 }
