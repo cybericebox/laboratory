@@ -710,7 +710,7 @@ pod's loopback and bridged by the port keeper. `vm.allowTCG` lets a guest run wi
 **Mutable labs (contract 3.5).** A lab that runs can be edited through the agent: `AddDevices` (devices, connections and console cables of a spec fragment, with
 their variables and bootstrap lists), `RemoveDevices` (the device with its connections and cables; the variables of the device are removed), `ReplaceDevices`
 (the same name from a new template: the old device is deleted and a fresh one is made from the base image, its snapshots are not kept), `StopDevices` and
-`StartDevices` (the pod goes, a device with state persistence takes its exit snapshot first and starts from it again; the lab is ready without a stopped device
+`StartDevices` (the pod goes, a device with state persistence is first captured with the required capture of a lab stop - container and vm alike, the pod is deleted when the capture is committed, within 90 s (`Device` operation `device-stop/<pod>`); a capture that fails or is not done in time is told by the event `StopCaptureFailed` and the device stops anyway, with only its exit snapshot - and starts from it again; the lab is ready without a stopped device
 and it holds no room in the reservation). The agent checks an edit as `CreateLabs` checks a lab (limits, images, profiles, console rules, the graph of the lab, the
 room left in the lab's reservation: `RESERVATION_FULL`) and only then writes `Lab.spec`; the operator does the work: it creates what is new, deletes what is gone,
 and makes a device again when its template changed (it records the hash of the template on the Device). Images of added devices are pinned like the first ones, and
