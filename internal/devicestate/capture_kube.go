@@ -15,6 +15,23 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// A device that is switched off by itself (StopDevices, spec.stopped) saves its state with the same required capture as a lab stop, before its pod is
+// deleted. Its operation is named DeviceStopOperationPrefix + pod name, its revision is DeviceStopRevision, and what makes it current is the device
+// being stopped, not the lab lifecycle.
+const (
+	DeviceStopOperationPrefix = "device-stop/"
+	DeviceStopRevision        = 1
+)
+
+// stopAuthorizes says the capture of operation op, revision rev is wanted now: the lab is being stopped by that operation, or the device is switched off
+// and op is the stop capture of one of its pods.
+func stopAuthorizes(l *api.Lab, d *api.Device, op string, rev int64) bool {
+	if l.Spec.Lifecycle != nil && l.Spec.Lifecycle.DesiredState == "Stopped" && l.Spec.Lifecycle.OperationID == op && l.Spec.Lifecycle.Revision == rev {
+		return true
+	}
+	return d.Spec.Stopped && strings.HasPrefix(op, DeviceStopOperationPrefix) && rev == DeviceStopRevision
+}
+
 func requestOf(r api.DeviceCaptureResult) api.DeviceCaptureRequest {
 	return api.DeviceCaptureRequest{OperationID: r.OperationID, LifecycleRevision: r.LifecycleRevision, PodUID: r.PodUID, PodResourceVersion: r.PodResourceVersion, Epoch: r.Epoch, Incarnation: r.Incarnation}
 }
@@ -56,7 +73,7 @@ func (k *KubeCluster) captureCurrent(ctx context.Context, p PodInfo, req api.Dev
 	if err := k.Reader.Get(ctx, types.NamespacedName{Namespace: d.Namespace, Name: d.Spec.LabRef}, &lab); err != nil {
 		return nil, err
 	}
-	if lab.Spec.Lifecycle == nil || lab.Spec.Lifecycle.DesiredState != "Stopped" || lab.Spec.Lifecycle.OperationID != req.OperationID || lab.Spec.Lifecycle.Revision != req.LifecycleRevision {
+	if !stopAuthorizes(&lab, &d, req.OperationID, req.LifecycleRevision) {
 		return nil, ErrStale
 	}
 	return &d, nil
@@ -259,7 +276,7 @@ func (k *KubeCluster) currentCaptureFailure(ctx context.Context, p PodInfo, resu
 			labOwned = owner.Name == l.Name && owner.UID == l.UID && l.UID != ""
 		}
 	}
-	if !owned || !labOwned || labOwners != 1 || !l.DeletionTimestamp.IsZero() || l.Spec.Lifecycle == nil || l.Spec.Lifecycle.DesiredState != "Stopped" || l.Spec.Lifecycle.OperationID != result.OperationID || l.Spec.Lifecycle.Revision != result.LifecycleRevision {
+	if !owned || !labOwned || labOwners != 1 || !l.DeletionTimestamp.IsZero() || !stopAuthorizes(&l, d, result.OperationID, result.LifecycleRevision) {
 		return nil, ErrStale
 	}
 	return d, nil

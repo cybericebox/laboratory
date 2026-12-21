@@ -132,3 +132,53 @@ func TestCaptureGuardDeletePreconditionsUseCurrentPod(t *testing.T) {
 		t.Fatalf("invalidated guard yielded deletion fence: %v", err)
 	}
 }
+
+// A device that is switched off by itself saves its state with the same capture as a lab stop, with no lab lifecycle behind it: the stop of the device is
+// what makes the request current.
+func TestCaptureOfADeviceStopNeedsTheDeviceToBeStopped(t *testing.T) {
+	d := stateDevice()
+	p := statePod("lab-web-3", "node-a", corev1.PodRunning)
+	p.UID = "pod-u"
+	d.Status.PodName = p.Name
+	req := api.DeviceCaptureRequest{OperationID: DeviceStopOperationPrefix + p.Name, LifecycleRevision: DeviceStopRevision, PodUID: "pod-u", PodResourceVersion: "1", Epoch: 2, Incarnation: 3, DeadlineSeconds: 30}
+	d.Spec.State.CaptureRequest = &req
+	d.Spec.Stopped = true
+	k, c := kubeRig(t, d, p)
+	ctx := context.Background()
+	if err := c.Create(ctx, &api.Lab{ObjectMeta: metav1.ObjectMeta{Name: "lab", Namespace: "ns"}}); err != nil {
+		t.Fatal(err)
+	}
+	pi := podInfo(p, d)
+	if err := k.SetCaptureGuard(ctx, pi, req, "boot-a"); err != nil {
+		t.Fatalf("a stopped device may be captured: %v", err)
+	}
+	result := captureResult(req, "boot-a")
+	result.Result = "Succeeded"
+	result.Quiesced = true
+	if err := k.RecordCapture(ctx, pi, result); err != nil {
+		t.Fatalf("the capture of a stopped device is recorded: %v", err)
+	}
+	// the device runs again: the request is stale
+	var cur api.Device
+	if err := c.Get(ctx, pi.Device, &cur); err != nil {
+		t.Fatal(err)
+	}
+	cur.Spec.Stopped = false
+	if err := c.Update(ctx, &cur); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.RecordCapture(ctx, pi, result); !errors.Is(err, ErrStale) {
+		t.Fatalf("a device that runs again must fence the capture: %v", err)
+	}
+	// and a stop capture that names no device stop is not made current by Stopped alone
+	cur.Spec.Stopped = true
+	cur.Spec.State.CaptureRequest = &api.DeviceCaptureRequest{OperationID: "other", LifecycleRevision: 1, PodUID: "pod-u", PodResourceVersion: "1", Epoch: 2, Incarnation: 3, DeadlineSeconds: 30}
+	if err := c.Update(ctx, &cur); err != nil {
+		t.Fatal(err)
+	}
+	other := req
+	other.OperationID = "other"
+	if err := k.SetCaptureGuard(ctx, pi, other, "boot-a"); !errors.Is(err, ErrStale) {
+		t.Fatalf("an operation that is not a device stop: %v", err)
+	}
+}

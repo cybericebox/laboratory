@@ -374,3 +374,28 @@ func TestRequiredCaptureDeferredPushIsFailure(t *testing.T) {
 		t.Fatalf("deferred push allowed stop: %+v %v", result, err)
 	}
 }
+
+// A registry that answers 500 during the capture of a stopping device fails the capture, and the container is thawed again: the device is stopped as it
+// was before, never kept frozen.
+func TestRequiredCaptureRegistryErrorIsFailureAndThaws(t *testing.T) {
+	r := newRig(t, time.Hour, 1<<20)
+	req := captureRequest(r)
+	req.OperationID, req.LifecycleRevision = DeviceStopOperationPrefix+r.pod.Pod, DeviceStopRevision
+	r.rt.setDiff(tarOf(map[string]string{"work": "saved"}))
+	tr := r.track(t)
+	if err := tr.snapshot(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	r.gate.refuse(&gateAnswer{status: http.StatusInternalServerError, code: "UNAVAILABLE", msg: "storage offline"})
+	r.rt.setDiff(tarOf(map[string]string{"work": "new data"}))
+	result, err := r.e.CaptureRequired(context.Background(), r.pod, req)
+	if err == nil || result.Result == "Succeeded" || result.Quiesced {
+		t.Fatalf("a registry error allowed the stop: %+v %v", result, err)
+	}
+	r.rt.mu.Lock()
+	held := r.rt.held
+	r.rt.mu.Unlock()
+	if held {
+		t.Fatal("the container is still frozen after the failed capture")
+	}
+}

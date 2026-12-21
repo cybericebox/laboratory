@@ -299,7 +299,7 @@ func (r *DeviceReconciler) reconcilePod(ctx context.Context, device *laboratoryv
 		return ctrl.Result{}, err
 	}
 	if suspended {
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, r.clearStopCapture(ctx, device)
 	}
 	if bootstrapFailed(device) {
 		return ctrl.Result{}, nil // the bootstrap used its attempts: no pod until the device is reset
@@ -396,6 +396,14 @@ func (r *DeviceReconciler) reconcileCurrentPod(ctx context.Context, device *labo
 	// A running or starting pod that no longer matches the wanted mode is
 	// recycled: its exit snapshot is taken, then it is recreated.
 	epoch := fmt.Sprint(st.Epoch)
+	if suspended {
+		// the state is saved before the pod goes (see captureBeforeStop)
+		if proceed, res, err := r.captureBeforeStop(ctx, device, cur); !proceed || err != nil {
+			return res, err
+		}
+	} else if err := r.clearStopCapture(ctx, device); err != nil {
+		return ctrl.Result{}, err
+	}
 	if suspended || cur.Annotations[names.AnnotationStateEpoch] != epoch ||
 		(cur.Annotations[names.AnnotationStateRescue] == valueTrue) != spec.Rescue {
 		if err := r.markStopped(ctx, device, now); err != nil {
