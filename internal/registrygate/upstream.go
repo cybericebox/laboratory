@@ -67,6 +67,10 @@ type Upstream struct {
 	// Now is the clock of the token cache (tests).
 	Now func() time.Time
 
+	// Note, when set, is told (at most once a minute per case) why a proof was not an allow: the answer of the registry, never a credential.
+	Note     func(msg string, kv ...any)
+	noteSeen onceEvery
+
 	mu     sync.Mutex
 	tokens map[string]token
 }
@@ -126,12 +130,15 @@ func (u *Upstream) Proof(ctx context.Context, reg Registry, o Object, c Creds, c
 	}
 	resp, err := u.do(ctx, http.MethodHead, reg, o, c, credKey)
 	if errors.Is(err, errTokenRefused) {
+		u.noteUpstream(reg, o, c.anonymous(), "the token endpoint refused the credentials", 0)
 		return Denied, nil, nil
 	}
 	if errors.Is(err, errBadRealm) {
+		u.noteUpstream(reg, o, c.anonymous(), "the challenge named a token realm the registry entry does not allow", 0)
 		return BadRealm, nil, err
 	}
 	if err != nil {
+		u.noteUpstream(reg, o, c.anonymous(), "the request failed before an answer (network, TLS or timeout)", 0)
 		return Unreachable, nil, err
 	}
 	redirected := false
@@ -152,6 +159,7 @@ func (u *Upstream) Proof(ctx context.Context, reg Registry, o Object, c Creds, c
 	case http.StatusOK:
 		return Allowed, resp.Header.Clone(), nil
 	case http.StatusUnauthorized, http.StatusForbidden:
+		u.noteUpstream(reg, o, c.anonymous(), "the HEAD of the object was refused", resp.StatusCode)
 		if redirected {
 			return Unreachable, nil, nil // the target never saw the credentials: its refusal is an outage of the transport, not a denial (classify)
 		}
@@ -159,6 +167,7 @@ func (u *Upstream) Proof(ctx context.Context, reg Registry, o Object, c Creds, c
 	case http.StatusNotFound:
 		return NotFound, nil, nil
 	}
+	u.noteUpstream(reg, o, c.anonymous(), "the HEAD answered something that proves nothing (a redirect, a 429 or a 5xx)", resp.StatusCode)
 	return Unreachable, nil, nil // 3xx included: inconclusive
 }
 

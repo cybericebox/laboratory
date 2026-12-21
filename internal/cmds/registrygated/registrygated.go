@@ -278,7 +278,10 @@ func buildCache(ctx context.Context, cfg Config, m *registrygate.Metrics, log lo
 			}
 		}
 	}()
-	c := registrygate.NewCache(regs, []byte(key), registrygate.NewUpstream(cfg.UpstreamTimeout), zot, store, m)
+	up := registrygate.NewUpstream(cfg.UpstreamTimeout)
+	up.Note = func(msg string, kv ...any) { log.Info(msg, kv...) }
+	c := registrygate.NewCache(regs, []byte(key), up, zot, store, m)
+	c.Journal = func(msg string, kv ...any) { log.Info(msg, kv...) }
 	c.Allowed = cfg.AllowedRegistries
 	c.DiskFull = disk.Full
 	c.Schedule, c.Creds, c.MaxStale = sch, secrets, cfg.APIStaleMax

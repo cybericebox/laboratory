@@ -67,6 +67,10 @@ type Cache struct {
 	// MaxStale: past this age of the cluster view a node request is answered 503 (GATE_API_STALE_MAX, default 15 minutes).
 	MaxStale time.Duration
 
+	// Journal, when set, is told why a request was refused (logRefusal): the reason, the node and the reference, once a minute per case.
+	Journal     func(msg string, kv ...any)
+	refusalSeen onceEvery
+
 	checks, reval, fills flight
 	pending              pendingSet
 
@@ -123,6 +127,7 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, p Principal) {
 	if !ok {
 		if oldForm(escaped) {
 			c.M.refusals.WithLabelValues("old_form").Inc()
+			c.logRefusal("old_form", nil, p.Node, "path", escaped)
 			refuse(w, http.StatusForbidden, "DENIED", reasonNotAllowed, false)
 			return
 		}
@@ -132,6 +137,7 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, p Principal) {
 	reg, ok := c.Registries.Get(o.Upstream())
 	if !ok || !c.registryAllowed(o.Upstream()) {
 		c.M.refusals.WithLabelValues("not_allowed").Inc()
+		c.logRefusal("not_allowed", &o, p.Node, "registry known", ok)
 		refuse(w, http.StatusForbidden, "DENIED", reasonNotAllowed, false)
 		return
 	}
@@ -142,6 +148,7 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, p Principal) {
 		c.serveNode(w, r, reg, o, p)
 	default:
 		c.M.refusals.WithLabelValues("principal").Inc()
+		c.logRefusal("principal", &o, p.Node, "kind", int(p.Kind))
 		refuse(w, http.StatusForbidden, "DENIED", reasonNotAllowed, false)
 	}
 }
@@ -183,6 +190,7 @@ func (c *Cache) serveNode(w http.ResponseWriter, r *http.Request, reg Registry, 
 	r.Header.Del("Authorization")
 	if c.Schedule == nil || !c.Schedule.Fresh(c.maxStale()) {
 		c.M.refusals.WithLabelValues("stale_view").Inc()
+		c.logRefusal("stale_view", &o, p.Node)
 		w.Header().Set("Retry-After", "30")
 		refuse(w, http.StatusServiceUnavailable, "UNAVAILABLE", reasonUnavailable, false)
 		return
@@ -192,6 +200,7 @@ func (c *Cache) serveNode(w http.ResponseWriter, r *http.Request, reg Registry, 
 		t, ok := c.Schedule.TenantOfSegment(o.Tenant)
 		if !ok {
 			c.M.refusals.WithLabelValues("unknown_segment").Inc()
+			c.logRefusal("unknown_segment", &o, p.Node)
 			refuse(w, http.StatusForbidden, "DENIED", reasonNotAllowed, false)
 			return
 		}
@@ -199,6 +208,7 @@ func (c *Cache) serveNode(w http.ResponseWriter, r *http.Request, reg Registry, 
 	}
 	if c.RequireDigest && o.Kind == kindManifests && o.isTag() {
 		c.M.refusals.WithLabelValues("unpinned").Inc()
+		c.logRefusal("unpinned", &o, p.Node)
 		refuse(w, http.StatusForbidden, "DENIED", "CIB_UNPINNED: the reference must be pinned by digest", false)
 		return
 	}
@@ -217,6 +227,7 @@ func (c *Cache) serveNode(w http.ResponseWriter, r *http.Request, reg Registry, 
 			return
 		}
 		c.M.refusals.WithLabelValues("no_pod").Inc()
+		c.logRefusal("no_pod", &o, p.Node, "what", "no pod or ImagePull of this node names this reference for this tenant")
 		refuse(w, http.StatusForbidden, "DENIED", reasonNotAllowed, false)
 		return
 	}
@@ -237,10 +248,12 @@ func (c *Cache) serveNode(w http.ResponseWriter, r *http.Request, reg Registry, 
 func (c *Cache) blobWithoutGrant(w http.ResponseWriter, o objectRef, p Principal, tenant string) {
 	if !c.anyPodFor(p.Node, tenant, o) { // nothing on the node names this repository (any more): no grant is honoured
 		c.M.refusals.WithLabelValues("no_pod").Inc()
+		c.logRefusal("no_pod", &o, p.Node, "what", "a blob of a repository that nothing on this node names")
 		refuse(w, http.StatusForbidden, "DENIED", reasonNotAllowed, false)
 		return
 	}
 	c.M.refusals.WithLabelValues("no_grant").Inc()
+	c.logRefusal("no_grant", &o, p.Node)
 	refuse(w, http.StatusNotFound, "BLOB_UNKNOWN", "ask for the manifest of the image first", false)
 }
 
@@ -308,26 +321,43 @@ func (c *Cache) serveChecked(w http.ResponseWriter, r *http.Request, reg Registr
 			break
 		}
 	}
+	node := ""
+	if p != nil {
+		node = p.Node
+	}
 	switch status {
 	case http.StatusOK:
 	case http.StatusServiceUnavailable:
 		c.M.refusals.WithLabelValues("unavailable").Inc()
+		c.logRefusal("unavailable", &o, node, "upstream", "could not be asked (an outage, a timeout, a 429 or a 5xx)")
 		refuse(w, status, "UNAVAILABLE", reasonUnavailable, false)
 		return
 	case http.StatusNotFound:
 		c.M.refusals.WithLabelValues("not_found").Inc()
+		c.logRefusal("not_found", &o, node, "upstream", "answered 404 for this reference")
 		refuse(w, status, "NAME_UNKNOWN", "the object is not in the upstream repository", false)
 		return
 	case statusUpstreamAuth:
 		c.M.refusals.WithLabelValues("upstream_auth").Inc()
+		c.logRefusal("upstream_auth", &o, node, "upstream", "named a token realm this registry entry does not allow")
 		refuse(w, http.StatusBadGateway, "CIB_UPSTREAM_AUTH", "the upstream registry asked for authentication at a place this registry may not use", false)
 		return
 	case http.StatusBadGateway:
 		c.M.refusals.WithLabelValues("bad_gateway").Inc()
+		c.logRefusal("bad_gateway", &o, node, "upstream", "gave no digest")
 		refuse(w, status, "UNAVAILABLE", "the upstream registry gave no digest", false)
 		return
 	default:
 		c.M.refusals.WithLabelValues("denied").Inc()
+		// anonymous: no credential of the tenant (or of the lab) names this registry, so the image was asked for without one; credentials:
+		// how many were tried. A refusal that the decision table gave without asking upstream again shows in decisions_total{action="refused"}.
+		anonymous := true
+		for _, cl := range who {
+			if cl.hash != "" {
+				anonymous = false
+			}
+		}
+		c.logRefusal("denied", &o, node, "upstream", "refused the credentials of this image (or a refusal recorded earlier was served)", "credentials", len(who), "anonymous", anonymous)
 		refuse(w, http.StatusForbidden, "DENIED", "the upstream registry refused the credentials of this image", false)
 		return
 	}
@@ -371,6 +401,7 @@ func (c *Cache) serveManifestAndGrant(w http.ResponseWriter, r *http.Request, re
 	if hw.busy {
 		hw.drop()
 		c.M.refusals.WithLabelValues("hold_busy").Inc()
+		c.logRefusal("hold_busy", &o, p.Node)
 		w.Header().Set("Retry-After", "5")
 		refuse(w, http.StatusServiceUnavailable, "UNAVAILABLE", reasonUnavailable, false)
 		return
@@ -378,6 +409,7 @@ func (c *Cache) serveManifestAndGrant(w http.ResponseWriter, r *http.Request, re
 	if hw.over {
 		hw.drop()
 		c.M.refusals.WithLabelValues("manifest_too_large").Inc()
+		c.logRefusal("manifest_too_large", &o, p.Node, "limit", c.manifestMax())
 		refuse(w, http.StatusForbidden, "CIB_MANIFEST_TOO_BIG", fmt.Sprintf("the manifest is larger than %d bytes (GATE_MANIFEST_MAX_BYTES)", c.manifestMax()), false)
 		return
 	}
@@ -392,6 +424,7 @@ func (c *Cache) serveManifestAndGrant(w http.ResponseWriter, r *http.Request, re
 				status, code = http.StatusForbidden, "CIB_MANIFEST_TOO_BIG"
 			}
 			c.M.refusals.WithLabelValues("grant_refused").Inc()
+			c.logRefusal("grant_refused", &o, p.Node, "error", err.Error())
 			refuse(w, status, code, "the pull cannot be authorised: "+err.Error(), false)
 			return
 		}
