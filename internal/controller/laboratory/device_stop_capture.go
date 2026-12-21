@@ -46,7 +46,7 @@ func isStopCapture(req *laboratoryv1alpha1.DeviceCaptureRequest) bool {
 // captureBeforeStop runs the capture of the state of a device that is being switched off. It returns true when the pod may be deleted now (the
 // state is saved and held, or the capture failed, timed out, or does not apply); false with a result to wait for it.
 func (r *DeviceReconciler) captureBeforeStop(ctx context.Context, device *laboratoryv1alpha1.Device, cur *corev1.Pod) (bool, ctrl.Result, error) {
-	if !device.Spec.Stopped || !deviceStateEnabled(device) || device.Status.State == nil || cur.DeletionTimestamp != nil || isTerminal(cur) || cur.Status.Phase != corev1.PodRunning {
+	if !stopCaptureApplies(device, cur) {
 		return true, ctrl.Result{}, nil
 	}
 	var fresh laboratoryv1alpha1.Device
@@ -71,19 +71,7 @@ func (r *DeviceReconciler) captureBeforeStop(ctx context.Context, device *labora
 	}
 	key := string(fresh.UID) + "/" + op
 	if req == nil || req.OperationID != op || req.PodUID != string(pod.UID) || req.Epoch != fresh.Status.State.Epoch || req.Incarnation != fresh.Status.State.Incarnation {
-		base := fresh.DeepCopy()
-		fresh.Spec.State.CaptureRequest = &laboratoryv1alpha1.DeviceCaptureRequest{
-			OperationID: op, LifecycleRevision: devicestate.DeviceStopRevision, PodUID: string(pod.UID), PodResourceVersion: pod.ResourceVersion,
-			Epoch: fresh.Status.State.Epoch, Incarnation: fresh.Status.State.Incarnation, DeadlineSeconds: int32(r.stopCaptureTimeout() / time.Second),
-		}
-		if err := r.Patch(ctx, &fresh, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-			if errors.IsConflict(err) {
-				return false, ctrl.Result{RequeueAfter: stopCaptureRetry}, nil
-			}
-			return false, ctrl.Result{}, err
-		}
-		r.stopCaptureStarted.Store(key, r.now())
-		return false, ctrl.Result{RequeueAfter: stopCaptureRetry}, nil
+		return false, ctrl.Result{RequeueAfter: stopCaptureRetry}, r.askStopCapture(ctx, &fresh, &pod, op, key)
 	}
 	started := r.now()
 	if v, ok := r.stopCaptureStarted.Load(key); ok {
@@ -115,15 +103,42 @@ func (r *DeviceReconciler) captureBeforeStop(ctx context.Context, device *labora
 		}
 		return false, ctrl.Result{RequeueAfter: stopCaptureRetry}, nil
 	}
-	if !devicestate.CaptureCommittedGuardMatches(&pod, req, result) {
+	return r.deleteCapturedPod(ctx, &pod, req, result, key)
+}
+
+// stopCaptureApplies says the pod is the running pod of a device that is switched off and keeps its state.
+func stopCaptureApplies(device *laboratoryv1alpha1.Device, cur *corev1.Pod) bool {
+	return device.Spec.Stopped && deviceStateEnabled(device) && device.Status.State != nil && cur.DeletionTimestamp == nil && !isTerminal(cur) && cur.Status.Phase == corev1.PodRunning
+}
+
+// askStopCapture writes the request of the capture of pod before the stop of the device.
+func (r *DeviceReconciler) askStopCapture(ctx context.Context, fresh *laboratoryv1alpha1.Device, pod *corev1.Pod, op, key string) error {
+	base := fresh.DeepCopy()
+	fresh.Spec.State.CaptureRequest = &laboratoryv1alpha1.DeviceCaptureRequest{
+		OperationID: op, LifecycleRevision: devicestate.DeviceStopRevision, PodUID: string(pod.UID), PodResourceVersion: pod.ResourceVersion,
+		Epoch: fresh.Status.State.Epoch, Incarnation: fresh.Status.State.Incarnation, DeadlineSeconds: int32(r.stopCaptureTimeout() / time.Second),
+	}
+	if err := r.Patch(ctx, fresh, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		if errors.IsConflict(err) {
+			return nil
+		}
+		return err
+	}
+	r.stopCaptureStarted.Store(key, r.now())
+	return nil
+}
+
+// deleteCapturedPod deletes the pod whose capture is committed, on the exact pod it was made for.
+func (r *DeviceReconciler) deleteCapturedPod(ctx context.Context, pod *corev1.Pod, req *laboratoryv1alpha1.DeviceCaptureRequest, result *laboratoryv1alpha1.DeviceCaptureResult, key string) (bool, ctrl.Result, error) {
+	if !devicestate.CaptureCommittedGuardMatches(pod, req, result) {
 		return false, ctrl.Result{RequeueAfter: stopCaptureRetry}, nil
 	}
-	pre, err := devicestate.CaptureCommittedDeletePreconditions(&pod, req, result)
+	pre, err := devicestate.CaptureCommittedDeletePreconditions(pod, req, result)
 	if err != nil {
 		return false, ctrl.Result{RequeueAfter: stopCaptureRetry}, nil
 	}
 	r.stopCaptureStarted.Delete(key)
-	if err := r.Delete(ctx, &pod, client.Preconditions(*pre)); err != nil && !errors.IsNotFound(err) {
+	if err := r.Delete(ctx, pod, client.Preconditions(*pre)); err != nil && !errors.IsNotFound(err) {
 		if errors.IsConflict(err) {
 			return false, ctrl.Result{RequeueAfter: stopCaptureRetry}, nil
 		}
