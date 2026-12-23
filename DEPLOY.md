@@ -2422,7 +2422,7 @@ namespace from the group name must read `status.namespace` instead.
 ### The lab that is starting
 
 A request to a lab whose service cannot be reached yet (the connection is refused because the pod is not Ready, there is no route, the
-connect times out) is not answered with an error. A browser gets a small page «Лабораторія запускається…» (in the browser language,
+connect times out) is not answered with an error. A browser gets a small page «Лабораторія запускається…» (in the language the visitor chose on the platform, the `cib_lang` cookie, else in the browser language,
 Ukrainian by default) with the platform crest pulsing as the loader, `503` and `Retry-After: 4`; the page asks again by itself every
 4 seconds (`<meta http-equiv="refresh">`, no script) and the lab opens as soon as it answers. Only a `GET` or `HEAD` is repeated; any
 other client gets `503 lab is starting` as plain text. A lab that does not exist, was turned off or is refused to the client keeps the

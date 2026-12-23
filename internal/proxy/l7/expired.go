@@ -73,11 +73,23 @@ func wantsHTML(r *http.Request) bool {
 	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
 }
 
-// pickCard chooses the first language of Accept-Language: Ukrainian by default,
-// English when the browser asks for it first.
-func pickCard(acceptLanguage string, p page) cardText {
+// languageCookie is the interface language the visitor chose on the platform (uk or en). It reaches the lab hosts when they
+// are under the platform's domain; anything else is ignored.
+const languageCookie = "cib_lang"
+
+// pickCard chooses the language of a lab page: the visitor's choice on the platform, else the first language of
+// Accept-Language (Ukrainian by default, English when the browser asks for it first).
+func pickCard(r *http.Request, p page) cardText {
 	cardUK, cardEN := p.uk, p.en
-	for _, part := range strings.Split(acceptLanguage, ",") {
+	if c, err := r.Cookie(languageCookie); err == nil {
+		switch c.Value {
+		case "uk":
+			return cardUK
+		case "en":
+			return cardEN
+		}
+	}
+	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
 		tag := strings.ToLower(strings.TrimSpace(strings.SplitN(part, ";", 2)[0]))
 		switch {
 		case strings.HasPrefix(tag, "uk"):
@@ -106,7 +118,7 @@ func fail(w http.ResponseWriter, r *http.Request, status int, p page, plain stri
 		http.Error(w, plain, status)
 		return
 	}
-	card := pickCard(r.Header.Get("Accept-Language"), p)
+	card := pickCard(r, p)
 	body := fmt.Sprintf(`<!doctype html>
 <html lang="%s">
 <head>
