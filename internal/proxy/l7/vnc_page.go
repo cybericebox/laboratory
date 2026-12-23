@@ -126,8 +126,8 @@ var vncEN = vncText{
 	},
 }
 
-func pickVNCText(acceptLanguage string) vncText {
-	card := pickCard(acceptLanguage, page{uk: cardText{lang: "uk"}, en: cardText{lang: "en"}})
+func pickVNCText(r *http.Request) vncText {
+	card := pickCard(r, page{uk: cardText{lang: "uk"}, en: cardText{lang: "en"}})
 	if card.lang == "en" {
 		return vncEN
 	}
@@ -175,7 +175,7 @@ var vncTmpl = template.Must(template.New("vnc").Parse(`<!doctype html>
 // serveVNCPage answers with the screen page. token is the session token the page opens its WebSocket with; it is in a JSON data block that
 // the bundled script reads (nothing is executed inline, so the script-src of the page stays 'self').
 func serveVNCPage(w http.ResponseWriter, r *http.Request, tg terminalTarget, token string) {
-	t := pickVNCText(r.Header.Get("Accept-Language"))
+	t := pickVNCText(r)
 	raw, _ := json.Marshal(t)
 	sess, _ := json.Marshal(struct {
 		Token string `json:"token"`
