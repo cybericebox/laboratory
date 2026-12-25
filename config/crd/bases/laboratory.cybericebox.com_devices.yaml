@@ -80,9 +80,9 @@ spec:
                       - https
                       type: string
                     user:
-                      description: User the terminal session runs as; empty means
-                        the user of the image (root if the image names none). Terminal
-                        only.
+                      description: |-
+                        User the terminal session runs as; empty means the user of the image (root if the image names none), also on a device whose
+                        container starts as root to drop to that user (a bootstrap, a service command, console or serial ports). Terminal only.
                       maxLength: 128
                       type: string
                   required:

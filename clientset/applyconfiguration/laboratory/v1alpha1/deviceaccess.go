@@ -34,7 +34,8 @@ type DeviceAccessApplyConfiguration struct {
 	Protocol *string `json:"protocol,omitempty"`
 	// Command starts the terminal session; empty means /bin/sh. Terminal only.
 	Command []string `json:"command,omitempty"`
-	// User the terminal session runs as; empty means the user of the image (root if the image names none). Terminal only.
+	// User the terminal session runs as; empty means the user of the image (root if the image names none), also on a device whose
+	// container starts as root to drop to that user (a bootstrap, a service command, console or serial ports). Terminal only.
 	User *string `json:"user,omitempty"`
 }
 

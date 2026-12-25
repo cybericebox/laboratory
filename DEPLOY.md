@@ -1186,6 +1186,10 @@ the console label exists, and then takes the single *running* container of the s
 an app container: the CRI copies the labels of the image onto it, and the image of a device is written by a participant. It accepts no container id,
 pod name or program path from a caller. The terminal command and user come from the lab (the proxy passes what the Device says, the service validates
 them: the program must be an absolute path outside `/proc` and `/sys`, at most 32 arguments of at most 4096 bytes, the user a name or a number of a plain pattern); they are not secret and not a free choice of the participant.
+**Without a user the console is the user of the image**, on every device (contract 3.8). A container that starts through the launcher (a bootstrap, a
+service command, console or serial ports) runs as root and drops to `service.user`, so for such a device the service takes that user from the launcher's
+own command line in the process block of the container; an image without `USER` is root, as in the image. A named user, `root` included, is used as named.
+Console lines (`consolePorts`) are not the console: their program runs as before (`/bin/login` as root by default).
 
 **The exec.** The process of a console is a copy of the process block of the device container (user, capabilities, `no_new_privs`, environment base,
 working directory, rlimits; seccomp and AppArmor are the container's, applied by the runtime), as the CRI plugin does for `kubectl exec`; only the

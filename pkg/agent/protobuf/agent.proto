@@ -995,6 +995,8 @@ message LabConnectionStatus {
 // the host of its console, https://<device>-<code>t.<endpoints.labs_domain>. Every access host is one label <device>-<code><kind>; the
 // last character is the kind of access (w web, t console, v vnc, r rdp), which is the lab's private encoding: a caller never parses the host, it
 // takes the link and its kind from this entry (protocol + url). url is empty until the device has its code; no link is built by the caller.
+// A terminal access without a user in spec_json opens as the user of the image (contract 3.8), also on a device whose container starts as
+// root and drops to devices[].service.user; a named user, root included, is used as named.
 // protocol "vnc" (contract 2.9) is the screen of a vm device, the same way: port 0, url https://<device>-<code>v.<endpoints.labs_domain>. The page
 // of that host takes a grant of kind "vnc" (not "console") posted to its /_auth, signed for exactly that host like the console grant.
 message LabAccessEntry {
