@@ -3479,9 +3479,16 @@ ceiling of 64 devices per lab; the chart's `limits.lab.maxDevices`, 32 by defaul
 
 | Network                | Default         | Usage                                                                                   |
 |------------------------|-----------------|-----------------------------------------------------------------------------------------|
-| `labBaseNetwork`       | `10.128.0.0/9`  | The one address space of the lab networks; advertised as AllowedIPs to WireGuard clients |
+| `labBaseNetwork`       | `10.128.0.0/9`  | The one address space of the lab networks (the standard range); reported in `GetFeatures.lab_base_network` |
 | Client subnet          | `10.128.0.0/23` | The first block of `labBaseNetwork` (`vpn.clientPrefixLength`, 22 to 24, default 23); VPN gateway at .1, clients at 10.128.0.2-10.128.1.254 (509) |
 | Subnet of a gateway    | `10.128.N.0/24` | N >= 2 with a /23 client subnet (>= 1 for a /24, >= 4 for a /22): the first free number of the group's pool, for a VPN entry or an Internet exit |
+
+`10.128.0.0/9` is the **standard range**. A lab author who writes literal addresses into a lab uses the other private ranges (`10.0.0.0/9`,
+`172.16.0.0/12`, `192.168.0.0/16`), so they never meet the networks the laboratory gives out. Whoever sets another `operator.labBaseNetwork`
+must adapt their documentation and lab modules. The management agent reports the range in use (contract 3.7,
+`GetFeatures.lab_base_network`, a CIDR), so a platform can warn an author whose addresses overlap it; an agent older than the field leaves it
+empty. A WireGuard client does not get the range as `AllowedIPs`: its config lists only the `/24` of the gateways its rules admit (see "VPN access
+is per client and per connector").
 
 `vpn.clientPrefixLength` applies to the groups created after the change. A group keeps the client subnet it was made with (the size of its
 `vpn-clients` pool says which: 254 is a /24, 510 a /23, 1022 a /22) and the lab networks it already has: a group made as a /24 keeps client

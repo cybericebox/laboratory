@@ -296,7 +296,7 @@ func TestRemainingTunablesFollowValues(t *testing.T) {
 // GetFeatures reports the cluster values the operator uses: the agent gets the same ones from the same keys.
 func TestAgentGetsTheFeatureValues(t *testing.T) {
 	out, err := helmTemplate(t, append(agentSet, "--set", "devices.statePersistence.debounce=9s", "--set", "devices.statePersistence.writeQuota=1Gi",
-		"--set", "scheduler.maxPods=7", "-s", "templates/agent/deployment.yaml")...)
+		"--set", "scheduler.maxPods=7", "--set", "operator.labBaseNetwork=10.64.0.0/10", "-s", "templates/agent/deployment.yaml")...)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -304,7 +304,7 @@ func TestAgentGetsTheFeatureValues(t *testing.T) {
 		"name: STATE_MAX_FILE_SIZE\n              value: \"256Mi\"", "name: STATE_EXCLUDE_PATHS\n              value: \"/tmp,/var/tmp,/run\"",
 		"name: SCHEDULER_MAX_PODS\n              value: \"7\"", "name: SCHEDULER_ENABLED\n              value: \"true\"",
 		"name: GRANT_MAX_TTL\n              value: \"8h\"", "name: TERMINAL_GRANT_MAX_TTL\n              value: \"8h\"",
-		"name: BASE_DOMAIN", "name: PUBLIC_VPN_ENDPOINT"} {
+		"name: BASE_DOMAIN", "name: PUBLIC_VPN_ENDPOINT", "name: LAB_BASE_NETWORK\n              value: \"10.64.0.0/10\""} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

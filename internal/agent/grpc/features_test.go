@@ -208,6 +208,22 @@ func TestFeaturesReportTheContractVersion(t *testing.T) {
 	}
 }
 
+// GetFeatures tells the range the lab networks take, and nothing when the agent was not told one.
+func TestFeaturesReportTheLabBaseNetwork(t *testing.T) {
+	for _, want := range []string{"10.64.0.0/10", ""} {
+		f := testFeatures
+		f.LabBaseNetwork = want
+		h := featuresHandler(t, f, newTenantTenant("a", true, nil))
+		got, err := h.GetFeatures(asClient("a"), &protobuf.Empty{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.GetLabBaseNetwork() != want {
+			t.Fatalf("lab_base_network = %q, want %q", got.GetLabBaseNetwork(), want)
+		}
+	}
+}
+
 // GetFeatures tells the group limits of this agent (the chart's groupLimits): a client reads them, it does not know them.
 func TestFeaturesReportTheGroupLimits(t *testing.T) {
 	f := testFeatures

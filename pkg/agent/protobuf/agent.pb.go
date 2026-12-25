@@ -8158,8 +8158,13 @@ type FeaturesResponse struct {
 	// Console ports and console cables (contract 3.1; chart consoleCables.enabled). Absent = an agent older than the field: no ports, no
 	// cables. When enabled is false a lab with a console or serial port or a console cable is refused (reason CONSOLE_CABLES_UNAVAILABLE).
 	ConsoleCables *ConsoleCablesFeature `protobuf:"bytes,25,opt,name=console_cables,json=consoleCables,proto3" json:"console_cables,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The one address range the laboratory takes for its own networks (chart operator.labBaseNetwork, contract 3.7): the VPN client subnets
+	// and the /24 of every lab gateway come from it. An IPv4 CIDR, "10.128.0.0/9" (the standard range) unless the chart sets another. An
+	// address written into a lab that falls in it can collide with these networks, so a platform warns the author. Empty = an agent older
+	// than the field: the range is not reported.
+	LabBaseNetwork string `protobuf:"bytes,26,opt,name=lab_base_network,json=labBaseNetwork,proto3" json:"lab_base_network,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *FeaturesResponse) Reset() {
@@ -8358,6 +8363,13 @@ func (x *FeaturesResponse) GetConsoleCables() *ConsoleCablesFeature {
 		return x.ConsoleCables
 	}
 	return nil
+}
+
+func (x *FeaturesResponse) GetLabBaseNetwork() string {
+	if x != nil {
+		return x.LabBaseNetwork
+	}
+	return ""
 }
 
 // ConsoleCablesFeature: whether a lab may declare console ports, serial ports and console cables, and their limits. A spec whose ports or
@@ -15291,7 +15303,7 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x0escale_up_known\x18\x03 \x01(\bR\fscaleUpKnown\x127\n" +
 	"\x18available_after_scale_up\x18\x04 \x01(\bR\x15availableAfterScaleUp\x126\n" +
 	"\x17overhead_cpu_millicores\x18\x05 \x01(\x03R\x15overheadCpuMillicores\x122\n" +
-	"\x15overhead_memory_bytes\x18\x06 \x01(\x03R\x13overheadMemoryBytes\"\x98\v\n" +
+	"\x15overhead_memory_bytes\x18\x06 \x01(\x03R\x13overheadMemoryBytes\"\xc2\v\n" +
 	"\x10FeaturesResponse\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12P\n" +
 	"\x11state_persistence\x18\x02 \x01(\v2#.labmanager.StatePersistenceFeatureR\x10statePersistence\x12>\n" +
@@ -15319,7 +15331,8 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\bactivity\x18\x16 \x01(\v2\x1b.labmanager.ActivityFeatureR\bactivity\x127\n" +
 	"\binternet\x18\x17 \x01(\v2\x1b.labmanager.InternetFeatureR\binternet\x12S\n" +
 	"\x12allowed_registries\x18\x18 \x01(\v2$.labmanager.AllowedRegistriesFeatureR\x11allowedRegistries\x12G\n" +
-	"\x0econsole_cables\x18\x19 \x01(\v2 .labmanager.ConsoleCablesFeatureR\rconsoleCablesJ\x04\b\x12\x10\x13R\bterminal\"\xad\x01\n" +
+	"\x0econsole_cables\x18\x19 \x01(\v2 .labmanager.ConsoleCablesFeatureR\rconsoleCables\x12(\n" +
+	"\x10lab_base_network\x18\x1a \x01(\tR\x0elabBaseNetworkJ\x04\b\x12\x10\x13R\bterminal\"\xad\x01\n" +
 	"\x14ConsoleCablesFeature\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12+\n" +
 	"\x12max_cables_per_lab\x18\x02 \x01(\x05R\x0fmaxCablesPerLab\x12/\n" +

@@ -64,6 +64,8 @@ type Features struct {
 	// LabsDomain and VPNEndpoint are the public hosts of lab endpoints and of WireGuard.
 	LabsDomain  string
 	VPNEndpoint string
+	// LabBaseNetwork is the address range the lab networks take (chart operator.labBaseNetwork, the operator's value). Empty: not reported.
+	LabBaseNetwork string
 	// ProxyGrantMaxTTL and TerminalGrantMaxTTL are the longest exp - iat of an access grant the L7 proxy and device-access
 	// accept. GetFeatures reports the smaller one (grantMaxTTL); zero means "not configured" and is skipped.
 	ProxyGrantMaxTTL    time.Duration
@@ -175,6 +177,7 @@ func (h *Handler) tenantFeatures(ctx context.Context) (*protobuf.FeaturesRespons
 			base = &protobuf.FeaturesResponse{
 				Tenant:            name,
 				ContractVersion:   client.ContractVersion,
+				LabBaseNetwork:    f.LabBaseNetwork,
 				GroupLimits:       &protobuf.GroupLimitsFeature{MaxUsers: int32(f.GroupLimits.MaxUsers), MaxLabs: int32(f.GroupLimits.MaxLabs), DefaultUsers: int32(f.GroupLimits.DefaultUsers), DefaultLabs: int32(f.GroupLimits.DefaultLabs)},
 				Lifecycle:         cloneLifecycleFeature(f.Lifecycle),
 				Checks:            h.checksFeature(),

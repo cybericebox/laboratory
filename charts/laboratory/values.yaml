@@ -64,8 +64,12 @@ operator:
 
   # The one address space of the lab networks. Its first block (vpn.clientPrefixLength, a /23 = 10.128.0.0/23 by default) is the VPN clients;
   # every /24 after it goes to a gateway of a lab, VPN entry or Internet exit alike, first free number (a gateway takes 10.128.N.0/24, N >= 2
-  # with a /23 client subnet). The base must start on a boundary of the client prefix. The WireGuard clients get the whole
-  # network as AllowedIPs. A /8 to /18 network; the pool of a group is as big as the network (a /9 holds 32767 gateway networks).
+  # with a /23 client subnet). The base must start on a boundary of the client prefix. A WireGuard client gets as AllowedIPs
+  # only the /24 of the gateways its rules admit. A /8 to /18 network; the pool of a group is as big as the network (a /9 holds
+  # 32767 gateway networks).
+  # 10.128.0.0/9 is the standard range: lab authors write their own addresses from the other private ranges (10.0.0.0/9,
+  # 172.16.0.0/12, 192.168.0.0/16). Whoever changes it must adapt their documentation and lab modules. The management agent
+  # reports it (GetFeatures.lab_base_network).
   labBaseNetwork: "10.128.0.0/9"
 
   # The most gateways one lab may have, VPN entries and Internet exits together.

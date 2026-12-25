@@ -1300,6 +1300,11 @@ message FeaturesResponse {
   // Console ports and console cables (contract 3.1; chart consoleCables.enabled). Absent = an agent older than the field: no ports, no
   // cables. When enabled is false a lab with a console or serial port or a console cable is refused (reason CONSOLE_CABLES_UNAVAILABLE).
   ConsoleCablesFeature console_cables = 25;
+  // The one address range the laboratory takes for its own networks (chart operator.labBaseNetwork, contract 3.7): the VPN client subnets
+  // and the /24 of every lab gateway come from it. An IPv4 CIDR, "10.128.0.0/9" (the standard range) unless the chart sets another. An
+  // address written into a lab that falls in it can collide with these networks, so a platform warns the author. Empty = an agent older
+  // than the field: the range is not reported.
+  string lab_base_network = 26;
 }
 
 // ConsoleCablesFeature: whether a lab may declare console ports, serial ports and console cables, and their limits. A spec whose ports or

@@ -41,7 +41,8 @@ type LabGroupClientReconciler struct {
 	Recorder record.EventRecorder
 	// Reader reads straight from the API server (nil: through Client).
 	Reader client.Reader
-	// LabBaseNetwork is the whole lab address space, advertised to WireGuard clients as their AllowedIPs (e.g. "10.128.0.0/9").
+	// LabBaseNetwork is the whole lab address space (e.g. "10.128.0.0/9"); its first block is the VPN client subnet. It is not the AllowedIPs
+	// of a client: the client config lists only the /24 of the gateways its rules admit.
 	LabBaseNetwork string
 	// ClientPrefixLength is the client prefix length of a group that has no vpn-clients pool yet (0 = 23); a group that has one keeps its own.
 	ClientPrefixLength int
