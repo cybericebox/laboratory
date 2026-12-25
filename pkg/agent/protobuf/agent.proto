@@ -907,12 +907,15 @@ message PodScheduling {
 }
 
 // PodFailure explains a pod that did not start: ImagePull | CrashLoop | Unschedulable |
-// StartupTimeout | PodNotCreated | DoesNotFit.
+// StartupTimeout | PodNotCreated | DoesNotFit | DependencyFailed (contract 3.8: a device of its startAfter did not start, so this
+// one is not started until the whole lab is started again).
 message PodFailure {
   string reason = 1;
   string message = 2;       // the last error the node reported
   int32 restart_count = 3;
   int64 at_unix_ms = 4;
+  // DependencyFailed only: the name of the device that did not start.
+  string dependency = 5;
 }
 
 // LabGroupPod is the scheduling state of a pod the LabGroup runs itself ("vpn", "gateway").
@@ -961,6 +964,9 @@ message LabDeviceStatus {
 	GuestAgentsStatus guest = 33;
 	// The device was switched off by StopDevices and keeps no pod (ready is false then; the lab does not wait for it).
 	bool stopped = 40;
+	// The devices of startAfter this device is still waiting for before its application starts (contract 3.8); empty once it was let go.
+	// The device is not ready meanwhile.
+	repeated string waiting_for = 41;
 }
 // GuestAgentsStatus is what the launcher sees of the agents in a vm guest (contract 3.6). The guest owns both ends of the ports, so it is for
 // people to read, not a decision of the laboratory.
@@ -1307,6 +1313,21 @@ message FeaturesResponse {
   // address written into a lab that falls in it can collide with these networks, so a platform warns the author. Empty = an agent older
   // than the field: the range is not reported.
   string lab_base_network = 26;
+  // The start order of the devices of a lab (contract 3.8): Lab.spec devices[].startAfter. Absent or enabled false: never send
+  // startAfter, an older laboratory drops the field without a word and starts every device at once.
+  StartOrderFeature start_order = 27;
+}
+
+// StartOrderFeature: a device with startAfter (in LabVariant.spec_json: "devices":[{"name":"web","startAfter":["db"]}]) starts only when all
+// the devices it names are ready: ready as LabDeviceStatus.ready says it (its web port answers, /run/ready exists or its bootstrap succeeded;
+// a container device without such a condition and a microvm: running; a vm: its machine runs, the guest may still be booting). The order
+// holds at the start of the whole lab only (the first start, and a start after a stop of the whole lab): a restart, reset or crash of one
+// device waits for nothing and touches no other. Both ends are devices that run a pod (container, microvm, vm), never a switch, hub or
+// gateway. A wrong list (an unknown name, the device itself, a name twice, more than max_dependencies names, a switch or hub, a cycle) is
+// refused with InvalidArgument and the ErrorInfo reason START_ORDER_INVALID.
+message StartOrderFeature {
+  bool enabled = 1;
+  int32 max_dependencies = 2; // the most names one startAfter may have
 }
 
 // ConsoleCablesFeature: whether a lab may declare console ports, serial ports and console cables, and their limits. A spec whose ports or

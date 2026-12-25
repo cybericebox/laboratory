@@ -96,7 +96,7 @@ ENTRYPOINT ["/manager"]
 
 FROM ${DISTROLESS} AS agent
 # The API contract of pkg/agent/client.ContractVersion; a test keeps the two equal.
-LABEL com.cybericebox.laboratory.api-contract="3.7"
+LABEL com.cybericebox.laboratory.api-contract="3.8"
 COPY --from=build-agent /out/agent /agent
 USER 65532:65532
 ENTRYPOINT ["/agent"]
