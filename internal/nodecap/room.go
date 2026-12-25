@@ -157,14 +157,22 @@ func IsLabPod(p *corev1.Pod) bool {
 	return c == names.ComponentVPN || c == names.ComponentGateway
 }
 
+// IsPlaceholderPod reports whether the pod is a reservation placeholder: a pause pod the operator keeps on a lab node to hold the
+// room of a Reservation (so a node autoscaler adds the node before the window opens). Its room belongs to the reservation, not to
+// the platform: it is no foreign load on the node (FreeForLabs does not count it), the scheduler counts it as the room its
+// reservation holds there.
+func IsPlaceholderPod(p *corev1.Pod) bool {
+	return p.Labels[names.LabelPlaceholder] != ""
+}
+
 // FreeForLabs is the room labs can take on every schedulable node, in the order of nodes: the allocatable less the platform
-// reserve (the absolute Node part, then Percent of what is left) and the requests of the pods that are not lab pods (finished
-// pods hold nothing), less the packing reserve, which is taken per node from what is left. The operator and the agent both use it, so they report the same room.
+// reserve (the absolute Node part, then Percent of what is left) and the requests of the pods that are not lab pods or placeholders
+// (finished pods hold nothing; a placeholder holds the room of a reservation, which is room for labs), less the packing reserve, which is taken per node from what is left. The operator and the agent both use it, so they report the same room.
 func FreeForLabs(nodes []corev1.Node, pods []corev1.Pod, selector map[string]string, tolerations []corev1.Toleration, reserve Reserve, packing PackingReserve) []NodeFree {
 	requested := map[string]Amount{}
 	for i := range pods {
 		p := &pods[i]
-		if p.Spec.NodeName == "" || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || IsLabPod(p) {
+		if p.Spec.NodeName == "" || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || IsLabPod(p) || IsPlaceholderPod(p) {
 			continue
 		}
 		r, sum := PodRequests(p), requested[p.Spec.NodeName]
