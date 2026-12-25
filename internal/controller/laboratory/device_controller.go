@@ -276,6 +276,11 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 		return ctrl.Result{}, refuseErr
 	}
 	if errors.IsNotFound(err) {
+		// A device that is switched off and has no workload gets none: it is recorded as queued, so that switched on it waits for the
+		// scheduler instead of counting as running.
+		if device.Spec.Stopped {
+			return ctrl.Result{}, r.initScheduling(ctx, device, false)
+		}
 		if !suspended {
 			if ok, gateErr := r.mayCreateWorkload(ctx, device); gateErr != nil || !ok {
 				return ctrl.Result{}, gateErr // the scheduler's dispatch triggers the next reconcile
@@ -302,7 +307,7 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 		if err := r.reader().Get(ctx, client.ObjectKey{Name: device.Spec.LabRef, Namespace: device.Namespace}, &parent); err != nil {
 			return ctrl.Result{}, err
 		}
-		if parent.Spec.Lifecycle != nil && parent.Spec.Lifecycle.DesiredState == lifecycleStateRunning {
+		if r.queuedByScheduler(device) || parent.Spec.Lifecycle != nil && parent.Spec.Lifecycle.DesiredState == lifecycleStateRunning {
 			if ok, gateErr := r.mayCreateWorkload(ctx, device); gateErr != nil || !ok {
 				return ctrl.Result{RequeueAfter: 2 * time.Second}, gateErr
 			}

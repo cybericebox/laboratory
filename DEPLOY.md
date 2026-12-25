@@ -714,7 +714,8 @@ their variables and bootstrap lists), `RemoveDevices` (the device with its conne
 `StartDevices` (the pod goes, a device with state persistence is first captured with the required capture of a lab stop - container and vm alike, the pod is deleted when the capture is committed, within 90 s (`Device` operation `device-stop/<pod>`); a capture that fails or is not done in time is told by the event `StopCaptureFailed` and the device stops anyway, with only its exit snapshot - and starts from it again; the lab is ready without a stopped device
 and it holds no room in the reservation). The agent checks an edit as `CreateLabs` checks a lab (limits, images, profiles, console rules, the graph of the lab, the
 room left in the lab's reservation: `RESERVATION_FULL`) and only then writes `Lab.spec`; the operator does the work: it creates what is new, deletes what is gone,
-and makes a device again when its template changed (it records the hash of the template on the Device). Images of added devices are pinned like the first ones, and
+and makes a device again when its template changed (it records the hash of the template on the Device). A switched-off device is not sent by the scheduler: it holds no start slot and no room, does not fail for having no pod, and a deploy
+group that waits for its group does not wait for it. One that was never Ready goes through the queue when it is switched on. Images of added devices are pinned like the first ones, and
 the digests a lab already has stay. A stopped, retired or deleted lab is not edited. A device cannot be removed while a check of the lab is about it. Registry
 credentials of a lab are not changed by an edit: a new private image must be pullable with the credentials of the lab or of its tenant.
 
