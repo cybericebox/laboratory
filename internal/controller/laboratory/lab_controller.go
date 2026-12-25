@@ -956,7 +956,7 @@ func (r *LabReconciler) updateStatus(ctx context.Context, lab *laboratoryv1alpha
 	var connRefs []laboratoryv1alpha1.ConnectionRef
 	for _, c := range connList.Items {
 		connRefs = append(connRefs, laboratoryv1alpha1.ConnectionRef{Name: c.Name, Ready: c.Status.Ready})
-		if !c.Status.Ready {
+		if !c.Status.Ready && !cabledToSwitchedOff(lab, c.Spec.Endpoints) {
 			allReady = false
 		}
 	}

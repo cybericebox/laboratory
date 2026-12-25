@@ -416,6 +416,12 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 		if cur == nil {
 			continue // not initialised by the device reconciler yet
 		}
+		if d.Spec.Stopped {
+			if err := s.requeueSwitchedOff(ctx, d, cur, now); err != nil {
+				logger.Error(err, "record pod state", "device", client.ObjectKeyFromObject(d))
+			}
+			continue
+		}
 		if handled, err := s.observeStartOrder(ctx, snap, d, now); handled {
 			if err != nil {
 				logger.Error(err, "record pod state", "device", client.ObjectKeyFromObject(d))
@@ -522,6 +528,16 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 			}
 		}
 	}
+}
+
+// requeueSwitchedOff takes back the sending of a device that was switched off before it ever was ready: switched on again it goes
+// through the queue like any other, and it never fails for having no pod. One that ran keeps its record.
+func (s *Scheduler) requeueSwitchedOff(ctx context.Context, d *laboratoryv1alpha1.Device, cur *laboratoryv1alpha1.PodSchedule, now time.Time) error {
+	if cur.State != laboratoryv1alpha1.PodStarting && cur.State != laboratoryv1alpha1.PodFailed {
+		return nil
+	}
+	stamp := metav1.NewTime(now)
+	return s.setDevice(ctx, d, &laboratoryv1alpha1.PodSchedule{State: laboratoryv1alpha1.PodQueued, QueuedAt: &stamp})
 }
 
 // startupFrom is when the startup timeout of a sent pod starts: when its newest pod got a node, or the dispatch if that was
@@ -735,6 +751,10 @@ func (s *Scheduler) devicePod(snap *clusterView, lab *laboratoryv1alpha1.Lab, t 
 		p.need = p.need.add(amount{cpu: oh.CPU, mem: oh.Memory})
 	}
 	p.missing = snap.devices[key] == nil
+	// A switched-off device is no member of its gang: it is not sent, holds no slot and no room, and nobody waits for it.
+	if t.Stopped || !p.missing && snap.devices[key].Spec.Stopped {
+		return nil
+	}
 	if d := snap.devices[key]; d != nil {
 		p.ref, p.held = d, held(d)
 		if sc := d.Status.Scheduling; sc != nil {
