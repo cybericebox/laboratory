@@ -5682,15 +5682,16 @@ func (x *PodScheduling) GetRetryAfterUnixMs() int64 {
 }
 
 // PodFailure explains a pod that did not start: ImagePull | CrashLoop | Unschedulable |
-// StartupTimeout | PodNotCreated | DoesNotFit | DependencyFailed (contract 3.8: a device of its startAfter did not start, so this
-// one is not started until the whole lab is started again).
+// StartupTimeout | PodNotCreated | DoesNotFit | DependencyFailed (contract 3.8: a device it starts after did not start, so this one
+// is not started; it is taken back, and the device goes on, if that one becomes ready after all).
 type PodFailure struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Reason       string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
 	Message      string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"` // the last error the node reported
 	RestartCount int32                  `protobuf:"varint,3,opt,name=restart_count,json=restartCount,proto3" json:"restart_count,omitempty"`
 	AtUnixMs     int64                  `protobuf:"varint,4,opt,name=at_unix_ms,json=atUnixMs,proto3" json:"at_unix_ms,omitempty"`
-	// DependencyFailed only: the name of the device that did not start.
+	// DependencyFailed only: the name of the device that did not start, the first cause of a chain: in a -> b -> c (b after a, c after b)
+	// with a failed a, both b and c name a (waiting_for of c names b).
 	Dependency    string `protobuf:"bytes,5,opt,name=dependency,proto3" json:"dependency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

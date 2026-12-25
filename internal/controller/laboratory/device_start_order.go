@@ -46,8 +46,7 @@ func (r *DeviceReconciler) withStartWait(device *laboratoryv1alpha1.Device, spec
 	}}, spec.InitContainers...)
 }
 
-// dependencyFailed says the scheduler gave up on the device because one of its dependencies did not start: it is never released in
-// this start of the lab.
+// dependencyFailed says the device is not started because a dependency did not start. The scheduler takes it back if that one comes up.
 func dependencyFailed(device *laboratoryv1alpha1.Device) bool {
 	s := device.Status.Scheduling
 	return s != nil && s.State == laboratoryv1alpha1.PodFailed && s.Failure != nil && s.Failure.Reason == laboratoryv1alpha1.FailureDependency
@@ -80,9 +79,6 @@ func (r *DeviceReconciler) reconcileStartOrder(ctx context.Context, device *labo
 	pods := list.Items
 	if startReleased(device) {
 		return r.markReleased(ctx, pods)
-	}
-	if dependencyFailed(device) {
-		return r.setStartOrder(ctx, device, &laboratoryv1alpha1.DeviceStartOrder{})
 	}
 	next := &laboratoryv1alpha1.DeviceStartOrder{}
 	for _, name := range device.Spec.StartAfter {

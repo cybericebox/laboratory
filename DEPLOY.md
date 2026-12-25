@@ -2521,10 +2521,11 @@ devices:
 
 - **Only at the start of the whole lab** (the first start, and a start after a stop of the whole lab). A restart, reset or crash of one device waits for
   nothing and touches no other device.
-- **A dependency that does not start** (`ImagePull`, `CrashLoop`, `StartupTimeout`, ...) fails its dependents at once, with the reason
-  `DependencyFailed` and the message `did not start because <device> did not start`; they are not started, also when the dependency comes up later,
-  until the whole lab is started again. The verdict is the scheduler's: with `scheduler.enabled=false` no device is ever declared failed, and the
-  dependents simply keep waiting.
+- **A dependency that does not start** (`ImagePull`, `CrashLoop`, `StartupTimeout`, ...) fails its dependents as soon as the scheduler declares it
+  failed, without waiting for their own timeout, with the reason `DependencyFailed` and the message `did not start because <device> did not start`.
+  The name is the first cause of a chain: in `a` → `b` → `c` with a failed `a`, both `b` and `c` name `a`. A failed device may still become ready
+  (an image pulled at a later try): then the verdict is taken back and the dependents start. The verdict is the scheduler's: with
+  `scheduler.enabled=false` no device is ever declared failed, and the dependents simply keep waiting.
 - **The rules**: at most 8 names; only container, microvm and vm devices on both sides (never a switch, hub or gateway); no unknown name, no device
   itself, no cycle. The management agent refuses a wrong list (`START_ORDER_INVALID`), the operator refuses a lab made by hand the same way.
 - **What is reported**: `LabDeviceStatus.waiting_for`, and `scheduling.failure` with `dependency`. `GetFeatures.start_order` says the laboratory does

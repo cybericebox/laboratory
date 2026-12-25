@@ -907,14 +907,15 @@ message PodScheduling {
 }
 
 // PodFailure explains a pod that did not start: ImagePull | CrashLoop | Unschedulable |
-// StartupTimeout | PodNotCreated | DoesNotFit | DependencyFailed (contract 3.8: a device of its startAfter did not start, so this
-// one is not started until the whole lab is started again).
+// StartupTimeout | PodNotCreated | DoesNotFit | DependencyFailed (contract 3.8: a device it starts after did not start, so this one
+// is not started; it is taken back, and the device goes on, if that one becomes ready after all).
 message PodFailure {
   string reason = 1;
   string message = 2;       // the last error the node reported
   int32 restart_count = 3;
   int64 at_unix_ms = 4;
-  // DependencyFailed only: the name of the device that did not start.
+  // DependencyFailed only: the name of the device that did not start, the first cause of a chain: in a -> b -> c (b after a, c after b)
+  // with a failed a, both b and c name a (waiting_for of c names b).
   string dependency = 5;
 }
 

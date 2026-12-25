@@ -416,8 +416,8 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 		if cur == nil {
 			continue // not initialised by the device reconciler yet
 		}
-		if dep := failedDependency(snap, d, s.Defaults); dep != "" {
-			if err := s.failDependent(ctx, d, cur, dep, now); err != nil {
+		if handled, err := s.observeStartOrder(ctx, snap, d, now); handled {
+			if err != nil {
 				logger.Error(err, "record pod state", "device", client.ObjectKeyFromObject(d))
 			}
 			continue

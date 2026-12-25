@@ -18,16 +18,20 @@ func held(d *laboratoryv1alpha1.Device) bool {
 // holdsSlot says a sent pod counts against the window: not while it waits for a node, nor while it waits for other devices.
 func holdsSlot(p *schedPod, waiting map[*schedPod]bool) bool { return !waiting[p] && !p.held }
 
-// failedDependency is the first device of startAfter that did not start: failed by the scheduler, or refused for its memory and so
-// never sent. Empty for a released device, one that already has the verdict, and while every dependency may still come up.
+// failedDependency is the cause that keeps a device with startAfter from starting: the first device of the chain that did not start,
+// failed by the scheduler or refused for its memory and so never sent. Empty for a released device and while every dependency may
+// still come up. A failed device may still become ready, so the cause is read again on every pass.
 func failedDependency(snap *clusterView, d *laboratoryv1alpha1.Device, defaults DeviceDefaults) string {
-	if startReleased(d) || dependencyFailed(d) {
+	if startReleased(d) {
 		return ""
 	}
 	for _, name := range d.Spec.StartAfter {
 		dep := snap.devices[devicePodKey(d.Namespace, d.Spec.LabRef, name)]
 		if dep == nil || dep.Status.Ready {
 			continue
+		}
+		if dependencyFailed(dep) {
+			return dep.Status.Scheduling.Failure.Dependency
 		}
 		s := dep.Status.Scheduling
 		if s != nil && s.State == laboratoryv1alpha1.PodFailed ||
@@ -38,19 +42,38 @@ func failedDependency(snap *clusterView, d *laboratoryv1alpha1.Device, defaults 
 	return ""
 }
 
-// failDependent records that the device is not started because a dependency did not start. It stands until the lab is started again,
-// and a chain follows it one scheduling pass at a time.
-func (s *Scheduler) failDependent(ctx context.Context, d *laboratoryv1alpha1.Device, cur *laboratoryv1alpha1.PodSchedule, dep string, now time.Time) error {
-	stamp := metav1.NewTime(now)
-	ps := cur.DeepCopy()
-	ps.State, ps.Withdrawals = laboratoryv1alpha1.PodFailed, 0
-	ps.Failure = &laboratoryv1alpha1.PodFailure{Reason: laboratoryv1alpha1.FailureDependency, Dependency: dep,
-		Message: fmt.Sprintf("did not start because %s did not start", dep), At: &stamp}
-	if err := s.setDevice(ctx, d, ps); err != nil {
-		return err
+// observeStartOrder records that a device is not started because a dependency did not start, and takes that back when the dependency
+// came up after all: a device that was sent goes on waiting in its pod, one that was not sent is queued again. handled says the pass
+// has nothing else to decide about the device. A chain follows its cause one scheduling pass at a time.
+func (s *Scheduler) observeStartOrder(ctx context.Context, snap *clusterView, d *laboratoryv1alpha1.Device, now time.Time) (handled bool, err error) {
+	cur := d.Status.Scheduling
+	waits := cur.State == laboratoryv1alpha1.PodQueued || cur.State == laboratoryv1alpha1.PodStarting
+	if len(d.Spec.StartAfter) == 0 || !waits && !dependencyFailed(d) {
+		return false, nil
 	}
-	if s.Recorder != nil {
+	cause := failedDependency(snap, d, s.Defaults)
+	ps := cur.DeepCopy()
+	switch {
+	case cause != "" && dependencyFailed(d) && cur.Failure.Dependency == cause:
+		return true, nil
+	case cause != "":
+		stamp := metav1.NewTime(now)
+		ps.State, ps.Withdrawals = laboratoryv1alpha1.PodFailed, 0
+		ps.Failure = &laboratoryv1alpha1.PodFailure{Reason: laboratoryv1alpha1.FailureDependency, Dependency: cause,
+			Message: fmt.Sprintf("did not start because %s did not start", cause), At: &stamp}
+	case dependencyFailed(d):
+		ps.State, ps.Failure = laboratoryv1alpha1.PodQueued, nil
+		if cur.DispatchedAt != nil {
+			ps.State = laboratoryv1alpha1.PodStarting
+		}
+	default:
+		return false, nil
+	}
+	if err := s.setDevice(ctx, d, ps); err != nil {
+		return true, err
+	}
+	if cause != "" && s.Recorder != nil {
 		s.Recorder.Eventf(d, "Warning", "PodStartFailed", "%s: %s", ps.Failure.Reason, ps.Failure.Message)
 	}
-	return nil
+	return true, nil
 }

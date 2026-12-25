@@ -152,7 +152,7 @@ func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res
 		return ctrl.Result{}, err
 	}
 	// nothing else tells a waiting device that a dependency became ready
-	if !startReleased(&device) && !dependencyFailed(&device) {
+	if !startReleased(&device) {
 		defer func() {
 			if res.RequeueAfter == 0 || res.RequeueAfter > startOrderRecheck {
 				res.RequeueAfter = startOrderRecheck

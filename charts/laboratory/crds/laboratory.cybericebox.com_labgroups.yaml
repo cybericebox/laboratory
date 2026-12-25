@@ -324,8 +324,8 @@ spec:
                           format: date-time
                           type: string
                         dependency:
-                          description: Dependency is the device that did not start
-                            (reason DependencyFailed only).
+                          description: Dependency is the device that did not start,
+                            the first cause of a chain (reason DependencyFailed only).
                           type: string
                         message:
                           description: Message is the last error the node reported

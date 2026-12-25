@@ -59,32 +59,36 @@ func TestSchedulerHeldPodTakesNoSlotAndNoTimeout(t *testing.T) {
 	f.wantStates("a/app=F a/db=D")
 }
 
-// A dependency that does not start fails its dependents, the whole chain, with the reason; they stay so when it comes up later.
+// A dependency that does not start fails its dependents, the whole chain, with the first cause; when it comes up after all they are
+// taken back and go on: a sent one waits in its pod, one that was not sent is queued again.
 func TestSchedulerFailsTheDependentsOfAFailedDevice(t *testing.T) {
-	f := newSchedFixture(t, schedCfg())
+	cfg := schedCfg()
+	cfg.MaxPods = 2
+	f := newSchedFixture(t, cfg)
 	f.addLab("a", "", nil, "app", "db", "web")
 	f.startAfter("a", "app", "db")
 	f.startAfter("a", "web", "app")
 	f.tick()
+	f.wantStates("a/app=S a/db=S a/web=Q")
 	f.startOrder("a", "app", &laboratoryv1alpha1.DeviceStartOrder{WaitingFor: []string{"db"}, Held: true})
-	f.startOrder("a", "web", &laboratoryv1alpha1.DeviceStartOrder{WaitingFor: []string{"app"}, Held: true})
 	f.now = f.now.Add(6 * time.Minute)
 	for range 3 {
 		f.tick()
 	}
 	f.wantStates("a/app=F a/db=F a/web=F")
-	for dev, dep := range map[string]string{"app": "db", "web": "app"} {
+	for _, dev := range []string{"app", "web"} {
 		got := f.device("a", dev).Status.Scheduling.Failure
-		want := "did not start because " + dep + " did not start"
-		if got == nil || got.Reason != laboratoryv1alpha1.FailureDependency || got.Dependency != dep || got.Message != want {
+		if got == nil || got.Reason != laboratoryv1alpha1.FailureDependency || got.Dependency != "db" || got.Message != "did not start because db did not start" {
 			t.Fatalf("%s: failure = %+v", dev, got)
 		}
 	}
 	f.ready("a", "db")
-	f.tick()
-	f.wantStates("a/app=F a/db=D a/web=F")
-	if !dependencyFailed(f.device("a", "app")) {
-		t.Fatal("the verdict was dropped")
+	for range 3 {
+		f.tick()
+	}
+	f.wantStates("a/app=S a/db=D a/web=S")
+	if got := f.device("a", "app").Status.Scheduling.Failure; got != nil {
+		t.Fatalf("the verdict stayed: %+v", got)
 	}
 }
 

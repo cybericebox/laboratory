@@ -32,7 +32,7 @@ type PodFailureApplyConfiguration struct {
 	Message      *string  `json:"message,omitempty"`
 	RestartCount *int32   `json:"restartCount,omitempty"`
 	At           *v1.Time `json:"at,omitempty"`
-	// Dependency is the device that did not start (reason DependencyFailed only).
+	// Dependency is the device that did not start, the first cause of a chain (reason DependencyFailed only).
 	Dependency *string `json:"dependency,omitempty"`
 }
 
