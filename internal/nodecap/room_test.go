@@ -133,3 +133,19 @@ func TestPackingReserveApply(t *testing.T) {
 		}
 	}
 }
+
+// A placeholder holds the room of a reservation, which is room for labs: FreeForLabs does not take it off as a foreign load, a
+// pod of the platform still comes off.
+func TestFreeForLabsIgnoresPlaceholders(t *testing.T) {
+	nodes := []corev1.Node{roomNode("a", "4", "8Gi", true)}
+	ph := roomPod("a", "1", "2Gi", corev1.PodRunning)
+	ph.Labels = map[string]string{"laboratory.cybericebox.com/placeholder": "r1"}
+	sys := roomPod("a", "500m", "1Gi", corev1.PodRunning)
+	if !IsPlaceholderPod(&ph) || IsPlaceholderPod(&sys) || IsLabPod(&ph) {
+		t.Fatal("a placeholder is a placeholder and no lab pod")
+	}
+	got := FreeForLabs(nodes, []corev1.Pod{ph, sys}, nil, nil, Reserve{}, PackingReserve{})
+	if len(got) != 1 || got[0].CPU != 3500 || got[0].Memory != 7<<30 {
+		t.Fatalf("free = %+v, want only the platform pod off", got)
+	}
+}
