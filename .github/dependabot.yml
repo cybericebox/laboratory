@@ -14,6 +14,11 @@ updates:
       time: "07:00"
       timezone: Europe/Kyiv
     open-pull-requests-limit: 5
+    # controller-runtime follows one k8s.io minor. Until a release of it supports the next one, that minor does not compile, so it is not
+    # proposed; remove this when controller-runtime 0.26 is out and move both together.
+    ignore:
+      - dependency-name: k8s.io/*
+        update-types: ["version-update:semver-minor"]
     groups:
       gomod-patch:
         applies-to: version-updates
