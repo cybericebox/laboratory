@@ -6,11 +6,48 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 )
+
+// A connection to a switched-off device cannot be wired: its switch is ready without it, and waits for it again once it is on.
+func TestSwitchDoesNotWaitForASwitchedOffDevice(t *testing.T) {
+	ctx := context.Background()
+	f := newSchedFixture(t, schedCfg())
+	ends := []laboratoryv1alpha1.EndpointSpec{{Device: "pc", Interface: "eth0"}, {Device: "sw", Interface: "p1"}}
+	lab := &laboratoryv1alpha1.Lab{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "ns-a"}, Spec: laboratoryv1alpha1.LabSpec{
+		Devices: []laboratoryv1alpha1.DeviceTemplate{{Name: "pc", Type: laboratoryv1alpha1.DeviceTypeContainer, Stopped: true},
+			{Name: "sw", Type: laboratoryv1alpha1.DeviceTypeUnmanagedSwitch}},
+		Connections: []laboratoryv1alpha1.ConnectionTemplate{{Endpoints: ends}},
+	}}
+	f.createPlain(lab)
+	f.createPlain(&laboratoryv1alpha1.Connection{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns-a"},
+		Spec: laboratoryv1alpha1.ConnectionSpec{LabRef: "a", Endpoints: ends}})
+	vni := uint(7)
+	sw := &laboratoryv1alpha1.Device{Spec: laboratoryv1alpha1.DeviceSpec{LabRef: "a", Name: "sw"}, Status: laboratoryv1alpha1.DeviceStatus{VNI: &vni}}
+	sw.Namespace = "ns-a"
+	r := &DeviceReconciler{Client: f.c}
+	ready := func() bool {
+		got, err := r.switchReady(ctx, sw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if !ready() || !cabledToSwitchedOff(lab, ends) {
+		t.Fatal("the switch waits for a switched-off device")
+	}
+	lab.Spec.Devices[0].Stopped = false
+	if err := f.c.Update(ctx, lab); err != nil {
+		t.Fatal(err)
+	}
+	if ready() || cabledToSwitchedOff(lab, ends) {
+		t.Fatal("switched on, the switch does not wait for its connection")
+	}
+}
 
 // switchDevice switches a device of the fixture off or on, as the lab controller writes it: on the lab and on the Device.
 func (f *schedFixture) switchDevice(lab, dev string, off bool) {

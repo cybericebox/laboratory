@@ -221,11 +221,27 @@ func (r *DeviceReconciler) switchReady(ctx context.Context, device *laboratoryv1
 			continue
 		}
 		found = true
-		if !c.Status.Ready {
+		if !c.Status.Ready && !cabledToSwitchedOff(&lab, c.Spec.Endpoints) {
 			return false, nil
 		}
 	}
 	return found, nil
+}
+
+// cabledToSwitchedOff says an end of the connection is a switched-off device of the lab: it has no pod, so the connection cannot be
+// wired, and neither its switch nor the lab waits for it.
+func cabledToSwitchedOff(lab *laboratoryv1alpha1.Lab, ends []laboratoryv1alpha1.EndpointSpec) bool {
+	for _, d := range lab.Spec.Devices {
+		if !d.Stopped {
+			continue
+		}
+		for _, e := range ends {
+			if e.Device == d.Name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // labCablesDevice reports whether any connection of the lab spec has the named device as an endpoint.
@@ -300,17 +316,9 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 	if r.withdrawnByScheduler(device) {
 		return ctrl.Result{}, r.deleteWithdrawnWorkload(ctx, device, &dep)
 	}
-	// Stop retains a zero-replica Deployment. Its existence cannot bypass the
-	// new Start queue: only a dispatched current scheduling record may resume it.
-	if !suspended && dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 && device.Spec.LabRef != "" {
-		var parent laboratoryv1alpha1.Lab
-		if err := r.reader().Get(ctx, client.ObjectKey{Name: device.Spec.LabRef, Namespace: device.Namespace}, &parent); err != nil {
-			return ctrl.Result{}, err
-		}
-		if r.queuedByScheduler(device) || parent.Spec.Lifecycle != nil && parent.Spec.Lifecycle.DesiredState == lifecycleStateRunning {
-			if ok, gateErr := r.mayCreateWorkload(ctx, device); gateErr != nil || !ok {
-				return ctrl.Result{RequeueAfter: 2 * time.Second}, gateErr
-			}
+	if !suspended && dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 {
+		if ok, gateErr := r.mayResumeWorkload(ctx, device); gateErr != nil || !ok {
+			return ctrl.Result{RequeueAfter: 2 * time.Second}, gateErr
 		}
 	}
 	// A workload that already runs needs no dispatch.
@@ -341,6 +349,22 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 	return ctrl.Result{}, nil
+}
+
+// mayResumeWorkload says a retained zero-replica Deployment may be scaled up. Stop retains it: its existence cannot bypass the new
+// Start queue, and a device queued again (switched on after it was switched off before it ever ran) waits for its turn as well.
+func (r *DeviceReconciler) mayResumeWorkload(ctx context.Context, device *laboratoryv1alpha1.Device) (bool, error) {
+	if device.Spec.LabRef == "" {
+		return true, nil
+	}
+	var parent laboratoryv1alpha1.Lab
+	if err := r.reader().Get(ctx, client.ObjectKey{Name: device.Spec.LabRef, Namespace: device.Namespace}, &parent); err != nil {
+		return false, err
+	}
+	if !r.queuedByScheduler(device) && (parent.Spec.Lifecycle == nil || parent.Spec.Lifecycle.DesiredState != lifecycleStateRunning) {
+		return true, nil
+	}
+	return r.mayCreateWorkload(ctx, device)
 }
 
 // syncWorkload writes the replicas and, for a device on the cache, the images of the Deployment, in one update when either differs.
