@@ -622,6 +622,16 @@ spec:
                           maxLength: 4096
                           type: string
                       type: object
+                    startAfter:
+                      description: |-
+                        StartAfter names devices of the same lab that must be ready before this one starts, at the start of the whole lab only (contract 3.8).
+                        Both ends are container-type devices; no cycles (checked by the management agent and the operator).
+                      items:
+                        maxLength: 35
+                        type: string
+                      maxItems: 8
+                      type: array
+                      x-kubernetes-list-type: set
                     stopped:
                       description: |-
                         Stopped keeps the device switched off: its pod is gone and nothing is scheduled for it, and a device with state persistence takes
@@ -1121,6 +1131,10 @@ spec:
                         at:
                           format: date-time
                           type: string
+                        dependency:
+                          description: Dependency is the device that did not start
+                            (reason DependencyFailed only).
+                          type: string
                         message:
                           description: Message is the last error the node reported
                             (for example the image pull error).
@@ -1186,6 +1200,12 @@ spec:
                         of its template): it has no pod and the lab does not wait
                         for it.'
                       type: boolean
+                    waitingFor:
+                      description: WaitingFor are the devices this one still waits
+                        for before its application starts (startAfter).
+                      items:
+                        type: string
+                      type: array
                   required:
                   - name
                   type: object

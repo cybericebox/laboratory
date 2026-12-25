@@ -19,6 +19,7 @@ import (
 	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/nodecap"
 	"github.com/cybericebox/laboratory/internal/profiles"
+	"github.com/cybericebox/laboratory/internal/startorder"
 	"github.com/cybericebox/laboratory/internal/switches"
 	"github.com/cybericebox/laboratory/internal/tenant"
 	"github.com/cybericebox/laboratory/internal/vpn"
@@ -178,6 +179,7 @@ func (h *Handler) tenantFeatures(ctx context.Context) (*protobuf.FeaturesRespons
 				Tenant:            name,
 				ContractVersion:   client.ContractVersion,
 				LabBaseNetwork:    f.LabBaseNetwork,
+				StartOrder:        &protobuf.StartOrderFeature{Enabled: true, MaxDependencies: startorder.MaxDependencies},
 				GroupLimits:       &protobuf.GroupLimitsFeature{MaxUsers: int32(f.GroupLimits.MaxUsers), MaxLabs: int32(f.GroupLimits.MaxLabs), DefaultUsers: int32(f.GroupLimits.DefaultUsers), DefaultLabs: int32(f.GroupLimits.DefaultLabs)},
 				Lifecycle:         cloneLifecycleFeature(f.Lifecycle),
 				Checks:            h.checksFeature(),

@@ -2504,6 +2504,35 @@ How it works:
 - The scheduler's start timeout (`scheduler.startupTimeout`, 5m) counts to Ready: an application that needs longer than that to open its port, or never creates `/run/ready`, is declared failed after it, and shown Started if it becomes Ready later.
 - `/run` is not part of the state snapshots (`excludePaths`), so a device restored from a snapshot has no `/run/ready` until the application creates it again.
 
+### Start order: a device after other devices (contract 3.8)
+
+`devices[].startAfter` names devices of the same lab: the device's application starts only when **all of them are Ready**, as above (a device without a
+condition of readiness: running; a microVM too; a vm: its machine runs, the guest may still be booting).
+
+```yaml
+devices:
+  - { name: db, type: container, image: postgres:17, waitReadyFile: true }
+  - { name: web, type: container, image: my/web:1, startAfter: [db] }
+```
+
+- **Only at the start of the whole lab** (the first start, and a start after a stop of the whole lab). A restart, reset or crash of one device waits for
+  nothing and touches no other device.
+- **A dependency that does not start** (`ImagePull`, `CrashLoop`, `StartupTimeout`, ...) fails its dependents at once, with the reason
+  `DependencyFailed` and the message `did not start because <device> did not start`; they are not started, also when the dependency comes up later,
+  until the whole lab is started again. The verdict is the scheduler's: with `scheduler.enabled=false` no device is ever declared failed, and the
+  dependents simply keep waiting.
+- **The rules**: at most 8 names; only container, microvm and vm devices on both sides (never a switch, hub or gateway); no unknown name, no device
+  itself, no cycle. The management agent refuses a wrong list (`START_ORDER_INVALID`), the operator refuses a lab made by hand the same way.
+- **What is reported**: `LabDeviceStatus.waiting_for`, and `scheduling.failure` with `dependency`. `GetFeatures.start_order` says the laboratory does
+  it; an older one drops the field and starts everything at once.
+- **How it is done**: the pod of a waiting device is made, placed and counted like any other, so admission, placement and reservations are as without
+  the order; it holds its CPU and memory while it waits, but no scheduler slot, and its startup timeout counts from the moment it is let go. Its first
+  init container (`cib-start-wait`) waits for the annotation `laboratory.cybericebox.com/start-released`, which the operator sets and the downward API
+  brings into the pod.
+- **Proven by unit tests only; a real cluster has to show**: how fast the kubelet brings the annotation into a running init container (seconds are
+  expected), that the admission policy lets the operator set it, the same under the microVM and vm profiles, and that a device with a `dhcp-preset`
+  interface gets its address after the wait.
+
 ### Device bootstrap and the service command
 
 A container or micro-VM device may carry a **bootstrap list** (files to place and an optional script, Secret `<device>-bootstrap`, written by the agent) and a **service command** (`spec.service`, from the image configuration; the author may override the command). The Secret is never read by the operator; it only references it. Full VMs are not covered.

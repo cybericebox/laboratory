@@ -226,6 +226,10 @@ networking and no layer-2 wiring.
 ready file inside the device. A lab is Ready when all its devices are; until then the proxy shows a "starting" page.
 A device that does not become Ready within the start timeout (5 minutes by default) is declared failed, with a reason.
 
+**Start order** (optional). A device may name devices it starts after (`startAfter`): it starts once all of them are
+Ready, at the start of the whole lab only. If one of them does not start, the device is not started and says why.
+Devices without it start together.
+
 **Checks** (optional, `checks.enabled`). The checker watches the labs of its node and looks inside devices through a
 small probe. The expected values stay in the checker; the probe only reports facts.
 

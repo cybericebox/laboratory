@@ -1,0 +1,145 @@
+package laboratory
+
+import (
+	"context"
+	"reflect"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
+	"github.com/cybericebox/laboratory/internal/devices"
+	"github.com/cybericebox/laboratory/internal/names"
+	"github.com/cybericebox/laboratory/internal/probe"
+)
+
+// The start order of a device (spec.startAfter). Its pod is made, placed and counted like any other, so admission, placement and
+// reservations know nothing about the order; a first init container then waits until the operator, having seen every dependency ready,
+// sets an annotation on the pod. A released device stays released until the whole lab is started again: its restarts wait for nothing.
+
+// startOrderRecheck is how often a device that still waits is looked at again.
+const startOrderRecheck = 2 * time.Second
+
+// withStartWait adds the init container that holds the pod, first of all.
+func (r *DeviceReconciler) withStartWait(device *laboratoryv1alpha1.Device, spec *corev1.PodSpec) {
+	if len(device.Spec.StartAfter) == 0 || r.NetConfigImage == "" {
+		return
+	}
+	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: names.StartWaitVolume, VolumeSource: corev1.VolumeSource{
+		DownwardAPI: &corev1.DownwardAPIVolumeSource{Items: []corev1.DownwardAPIVolumeFile{{
+			Path:     "released",
+			FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.annotations['" + names.AnnotationStartReleased + "']"},
+		}}},
+	}})
+	small := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("20m"), corev1.ResourceMemory: resource.MustParse("32Mi")}
+	spec.InitContainers = append([]corev1.Container{{
+		Name:            names.StartWaitInitContainer,
+		Image:           r.deviceImage(device, r.NetConfigImage),
+		ImagePullPolicy: corev1.PullIfNotPresent,
+		Command:         []string{names.ProbeImageBinary, probe.CommandWaitFile, names.StartWaitFile},
+		VolumeMounts:    []corev1.VolumeMount{{Name: names.StartWaitVolume, MountPath: names.StartWaitDir, ReadOnly: true}},
+		Resources:       corev1.ResourceRequirements{Requests: small, Limits: small},
+		SecurityContext: &corev1.SecurityContext{Capabilities: capsOf(), AllowPrivilegeEscalation: ptrBool(false), ReadOnlyRootFilesystem: ptrBool(true)},
+	}}, spec.InitContainers...)
+}
+
+// dependencyFailed says the scheduler gave up on the device because one of its dependencies did not start: it is never released in
+// this start of the lab.
+func dependencyFailed(device *laboratoryv1alpha1.Device) bool {
+	s := device.Status.Scheduling
+	return s != nil && s.State == laboratoryv1alpha1.PodFailed && s.Failure != nil && s.Failure.Reason == laboratoryv1alpha1.FailureDependency
+}
+
+// startReleased says the device waits for nothing.
+func startReleased(device *laboratoryv1alpha1.Device) bool {
+	return len(device.Spec.StartAfter) == 0 || device.Status.StartOrder != nil && device.Status.StartOrder.ReleasedAt != nil
+}
+
+// reconcileStartOrder releases a device whose dependencies are ready and keeps its pods marked as released.
+func (r *DeviceReconciler) reconcileStartOrder(ctx context.Context, device *laboratoryv1alpha1.Device) error {
+	if len(device.Spec.StartAfter) == 0 {
+		return nil
+	}
+	// A gang the scheduler withdrew, and a group that is suspended, start over: the order holds again.
+	suspended, err := r.deviceSuspended(ctx, device)
+	if err != nil {
+		return err
+	}
+	if r.withdrawnByScheduler(device) || suspended && !device.Spec.Stopped {
+		return r.setStartOrder(ctx, device, nil)
+	}
+	// the pods of a Deployment are not owned by the Device, so they are found by their labels
+	var list corev1.PodList
+	if err := r.List(ctx, &list, client.InNamespace(device.Namespace),
+		client.MatchingLabels{names.LabelLab: device.Spec.LabRef, names.LabelDevice: device.Spec.Name}); err != nil {
+		return err
+	}
+	pods := list.Items
+	if startReleased(device) {
+		return r.markReleased(ctx, pods)
+	}
+	if dependencyFailed(device) {
+		return r.setStartOrder(ctx, device, &laboratoryv1alpha1.DeviceStartOrder{})
+	}
+	next := &laboratoryv1alpha1.DeviceStartOrder{}
+	for _, name := range device.Spec.StartAfter {
+		// read straight from the API server: a cached Ready of before a stop of the lab must not release the device
+		d, err := devices.Get(ctx, r.reader(), device.Namespace, device.Spec.LabRef, name)
+		if client.IgnoreNotFound(err) != nil {
+			return err
+		}
+		if err != nil || !d.Status.Ready {
+			next.WaitingFor = append(next.WaitingFor, name)
+		}
+	}
+	live := 0
+	for i := range pods {
+		if pods[i].DeletionTimestamp != nil {
+			continue
+		}
+		live++
+		for _, s := range pods[i].Status.InitContainerStatuses {
+			next.Held = next.Held || s.Name == names.StartWaitInitContainer && s.State.Running != nil
+		}
+	}
+	// Released only with a pod to tell: the pod exists once the lab was started, so no dependency is left over from before.
+	if len(next.WaitingFor) == 0 && live > 0 {
+		now := metav1.NewTime(r.now())
+		next.ReleasedAt, next.Held = &now, false
+		if err := r.setStartOrder(ctx, device, next); err != nil {
+			return err
+		}
+		return r.markReleased(ctx, pods)
+	}
+	return r.setStartOrder(ctx, device, next)
+}
+
+func (r *DeviceReconciler) setStartOrder(ctx context.Context, device *laboratoryv1alpha1.Device, next *laboratoryv1alpha1.DeviceStartOrder) error {
+	if reflect.DeepEqual(device.Status.StartOrder, next) {
+		return nil
+	}
+	orig := device.DeepCopy()
+	device.Status.StartOrder = next
+	return r.Status().Patch(ctx, device, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{}))
+}
+
+func (r *DeviceReconciler) markReleased(ctx context.Context, pods []corev1.Pod) error {
+	for i := range pods {
+		p := &pods[i]
+		if p.DeletionTimestamp != nil || p.Annotations[names.AnnotationStartReleased] == valueTrue {
+			continue
+		}
+		orig := p.DeepCopy()
+		if p.Annotations == nil {
+			p.Annotations = map[string]string{}
+		}
+		p.Annotations[names.AnnotationStartReleased] = valueTrue
+		if err := r.Patch(ctx, p, client.MergeFrom(orig)); client.IgnoreNotFound(err) != nil {
+			return err
+		}
+	}
+	return nil
+}

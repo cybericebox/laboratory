@@ -694,6 +694,7 @@ func TestLifecycleRetainedDeploymentStartWaitsForPreparationAndDispatch(t *testi
 			now := metav1.Now()
 			d.Status.Scheduling = &lab.PodSchedule{State: lab.PodStarted, StartedAt: &now, DispatchedAt: &now}
 			d.Status.RuntimeInventory = []lab.OwnedRuntimeIdentity{lifecycleNativeReport(l, d, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: "pod-a"}, Spec: corev1.PodSpec{NodeName: "node"}}).Identity}
+			d.Status.StartOrder = &lab.DeviceStartOrder{ReleasedAt: &now}
 			if err := c.Status().Update(ctx, d); err != nil {
 				t.Fatal(err)
 			}
@@ -743,6 +744,9 @@ func TestLifecycleRetainedDeploymentStartWaitsForPreparationAndDispatch(t *testi
 			}
 			if d.Status.Scheduling.State != lab.PodQueued {
 				t.Fatal("start did not queue current device")
+			}
+			if d.Status.StartOrder != nil {
+				t.Fatal("the start of the whole lab kept the release of the start before")
 			}
 			deviceReconcile()
 			assertReplicas(dep, 0)

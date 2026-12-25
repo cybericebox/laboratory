@@ -21,6 +21,7 @@ import (
 	"github.com/cybericebox/laboratory/internal/imagepolicy"
 	"github.com/cybericebox/laboratory/internal/labchecks"
 	"github.com/cybericebox/laboratory/internal/names"
+	"github.com/cybericebox/laboratory/internal/startorder"
 	"github.com/cybericebox/laboratory/pkg/agent/client"
 	"github.com/cybericebox/laboratory/pkg/agent/protobuf"
 )
@@ -261,6 +262,9 @@ func (h *Handler) admitVariant(v *labVariant, policy imagepolicy.Policy) error {
 	if err := consolespec.Validate(&v.spec); err != nil {
 		return consoleCableRefusal(fmt.Sprintf("variant %q: ", v.id), err)
 	}
+	if err := startorder.Validate(&v.spec); err != nil {
+		return startOrderRefusal(fmt.Sprintf("variant %q: ", v.id), err)
+	}
 	return nil
 }
 
@@ -269,6 +273,16 @@ func (h *Handler) admitVariant(v *labVariant, policy imagepolicy.Policy) error {
 func consoleCableRefusal(prefix string, err error) error {
 	st := status.New(codes.InvalidArgument, prefix+err.Error())
 	if withInfo, derr := st.WithDetails(&errdetails.ErrorInfo{Reason: client.ReasonConsoleCableInvalid, Domain: client.ErrorDomain}); derr == nil {
+		st = withInfo
+	}
+	return st.Err()
+}
+
+// startOrderRefusal is the gRPC status of a spec whose startAfter breaks a rule: InvalidArgument with the ErrorInfo reason
+// START_ORDER_INVALID.
+func startOrderRefusal(prefix string, err error) error {
+	st := status.New(codes.InvalidArgument, prefix+err.Error())
+	if withInfo, derr := st.WithDetails(&errdetails.ErrorInfo{Reason: client.ReasonStartOrderInvalid, Domain: client.ErrorDomain}); derr == nil {
 		st = withInfo
 	}
 	return st.Err()

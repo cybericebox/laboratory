@@ -94,6 +94,10 @@ type DeviceSpec struct {
 	// taken its exit snapshot.
 	// +optional
 	Stopped bool `json:"stopped,omitempty"`
+	// StartAfter is the startAfter of the device template: the devices this one waits for at the start of the lab.
+	// +listType=set
+	// +optional
+	StartAfter []string `json:"startAfter,omitempty"`
 	// Env values are NOT carried on the CR — they live only in a per-device
 	// Secret (<device>-env) the agent writes, referenced by the pod via envFrom.
 }
@@ -220,6 +224,19 @@ type DeviceStateStatus struct {
 	Rescue bool `json:"rescue,omitempty"`
 }
 
+// DeviceStartOrder is the state of the start order of one device. It is cleared when the whole lab is started again.
+type DeviceStartOrder struct {
+	// WaitingFor are the devices of startAfter that are not ready yet.
+	// +optional
+	WaitingFor []string `json:"waitingFor,omitempty"`
+	// Held says the pod of the device is up and waits to be let go: it takes no scheduler slot and no startup timeout runs.
+	// +optional
+	Held bool `json:"held,omitempty"`
+	// ReleasedAt is when every dependency was ready and the device was let go. From then on a restart of the device waits for nothing.
+	// +optional
+	ReleasedAt *metav1.Time `json:"releasedAt,omitempty"`
+}
+
 // DeviceStatus defines the observed state of Device.
 type DeviceStatus struct {
 	// RuntimeInventory is controller-owned and retained through API Pod deletion.
@@ -246,6 +263,9 @@ type DeviceStatus struct {
 	// Scheduling is the pod's place on its way from the scheduler queue to Ready.
 	// +optional
 	Scheduling *PodSchedule `json:"scheduling,omitempty"`
+	// StartOrder is where a device with startAfter stands in this start of its lab; absent for a device without one.
+	// +optional
+	StartOrder *DeviceStartOrder `json:"startOrder,omitempty"`
 	// CPUThrottle is how much the CPU limit holds the device back. The node-agent of the pod's node keeps it; absent means
 	// not throttled (or no data yet).
 	// +optional

@@ -190,6 +190,13 @@ type DeviceTemplate struct {
 	// management agent sets it (StopDevices, StartDevices); it does not recreate the device.
 	// +optional
 	Stopped bool `json:"stopped,omitempty"`
+	// StartAfter names devices of the same lab that must be ready before this one starts, at the start of the whole lab only (contract 3.8).
+	// Both ends are container-type devices; no cycles (checked by the management agent and the operator).
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MaxLength=35
+	// +optional
+	StartAfter []string `json:"startAfter,omitempty"`
 	// Revision identifies the incarnation of the device template: a change of any other field, or of the revision, makes the operator
 	// replace the device (delete it and create it again from the new template). The management agent raises it when it replaces a
 	// device whose template did not change (new files in the bootstrap list). Stopped does not count.
@@ -307,6 +314,9 @@ type DeviceRef struct {
 	// Stopped says the device is switched off (Spec.Stopped of its template): it has no pod and the lab does not wait for it.
 	// +optional
 	Stopped bool `json:"stopped,omitempty"`
+	// WaitingFor are the devices this one still waits for before its application starts (startAfter).
+	// +optional
+	WaitingFor []string `json:"waitingFor,omitempty"`
 }
 
 // DeviceStateInfo is the organizer-facing view of a device's snapshots.

@@ -94,9 +94,10 @@ func labProjection(l *laboratoryv1alpha1.Lab, includeSpec bool, sizing ...limits
 	for i := range st.Devices {
 		status.Devices = append(status.Devices, &protobuf.LabDeviceStatus{
 			Name: st.Devices[i].Name, Ready: st.Devices[i].Ready,
-			Snapshot:  snapshotStatusToProto(st.Devices[i].State),
-			Bootstrap: bootstrapStatusToProto(st.Devices[i].Bootstrap),
-			Stopped:   st.Devices[i].Stopped,
+			Snapshot:   snapshotStatusToProto(st.Devices[i].State),
+			Bootstrap:  bootstrapStatusToProto(st.Devices[i].Bootstrap),
+			Stopped:    st.Devices[i].Stopped,
+			WaitingFor: st.Devices[i].WaitingFor,
 		})
 		if gs := st.Devices[i].Guest; gs != nil {
 			status.Devices[len(status.Devices)-1].Guest = &protobuf.GuestAgentsStatus{ClipboardAgent: gs.ClipboardAgent, GuestAgent: gs.GuestAgent, ObservedUnixMs: gs.ObservedAt.UnixMilli()}
@@ -210,7 +211,7 @@ func podScheduleToProto(p *laboratoryv1alpha1.PodSchedule) *protobuf.PodScheduli
 		out.State = protobuf.PodState_POD_STATE_FAILED
 	}
 	if f := p.Failure; f != nil {
-		out.Failure = &protobuf.PodFailure{Reason: f.Reason, Message: f.Message, RestartCount: f.RestartCount, AtUnixMs: ms(f.At)}
+		out.Failure = &protobuf.PodFailure{Reason: f.Reason, Message: f.Message, RestartCount: f.RestartCount, AtUnixMs: ms(f.At), Dependency: f.Dependency}
 	}
 	return out
 }

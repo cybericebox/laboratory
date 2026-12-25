@@ -298,6 +298,7 @@ func (r *LabReconciler) reconcileLifecycleStart(ctx context.Context, l *lab.Lab)
 				d.Status.Ready = false
 				now := metav1.Now()
 				d.Status.Scheduling = &lab.PodSchedule{State: lab.PodQueued, QueuedAt: &now}
+				d.Status.StartOrder = nil // the whole lab starts again: the start order holds again
 			}
 			if !reflect.DeepEqual(orig.Status, d.Status) {
 				if err := r.Status().Patch(ctx, d, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{})); err != nil {

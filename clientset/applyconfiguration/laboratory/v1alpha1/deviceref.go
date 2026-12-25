@@ -36,6 +36,8 @@ type DeviceRefApplyConfiguration struct {
 	Bootstrap *DeviceBootstrapStatusApplyConfiguration `json:"bootstrap,omitempty"`
 	// Stopped says the device is switched off (Spec.Stopped of its template): it has no pod and the lab does not wait for it.
 	Stopped *bool `json:"stopped,omitempty"`
+	// WaitingFor are the devices this one still waits for before its application starts (startAfter).
+	WaitingFor []string `json:"waitingFor,omitempty"`
 }
 
 // DeviceRefApplyConfiguration constructs a declarative configuration of the DeviceRef type for use with
@@ -105,5 +107,15 @@ func (b *DeviceRefApplyConfiguration) WithBootstrap(value *DeviceBootstrapStatus
 // If called multiple times, the Stopped field is set to the value of the last call.
 func (b *DeviceRefApplyConfiguration) WithStopped(value bool) *DeviceRefApplyConfiguration {
 	b.Stopped = &value
+	return b
+}
+
+// WithWaitingFor adds the given value to the WaitingFor field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the WaitingFor field.
+func (b *DeviceRefApplyConfiguration) WithWaitingFor(values ...string) *DeviceRefApplyConfiguration {
+	for i := range values {
+		b.WaitingFor = append(b.WaitingFor, values[i])
+	}
 	return b
 }

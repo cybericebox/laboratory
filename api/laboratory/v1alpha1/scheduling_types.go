@@ -37,6 +37,8 @@ const (
 	// missing ServiceAccount or secret, an admission webhook, or the workload itself is missing or scaled to zero).
 	FailurePodNotCreated = "PodNotCreated"
 	FailureDoesNotFit    = "DoesNotFit"
+	// FailureDependency: a device of startAfter did not start, so this one is not started (PodFailure.Dependency names it).
+	FailureDependency = "DependencyFailed"
 	// FailureTenantQuota: the pods of a deploy group together never fit the quota of their tenant.
 	FailureTenantQuota     = "TenantQuotaNeverFits"
 	WaitInFlightLimit      = "InFlightLimit"
@@ -98,6 +100,8 @@ type PodFailure struct {
 	Message      string       `json:"message,omitempty"`
 	RestartCount int32        `json:"restartCount,omitempty"`
 	At           *metav1.Time `json:"at,omitempty"`
+	// Dependency is the device that did not start (reason DependencyFailed only).
+	Dependency string `json:"dependency,omitempty"`
 }
 
 // NamedPodSchedule is the PodSchedule of a LabGroup pod ("vpn" or "gateway").

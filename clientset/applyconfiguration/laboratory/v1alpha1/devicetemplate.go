@@ -74,6 +74,9 @@ type DeviceTemplateApplyConfiguration struct {
 	// its exit snapshot first and starts from it again when this is false (the same as a suspended group does for every device). The
 	// management agent sets it (StopDevices, StartDevices); it does not recreate the device.
 	Stopped *bool `json:"stopped,omitempty"`
+	// StartAfter names devices of the same lab that must be ready before this one starts, at the start of the whole lab only (contract 3.8).
+	// Both ends are container-type devices; no cycles (checked by the management agent and the operator).
+	StartAfter []string `json:"startAfter,omitempty"`
 	// Revision identifies the incarnation of the device template: a change of any other field, or of the revision, makes the operator
 	// replace the device (delete it and create it again from the new template). The management agent raises it when it replaces a
 	// device whose template did not change (new files in the bootstrap list). Stopped does not count.
@@ -239,6 +242,16 @@ func (b *DeviceTemplateApplyConfiguration) WithBootstrap(value *DeviceBootstrapS
 // If called multiple times, the Stopped field is set to the value of the last call.
 func (b *DeviceTemplateApplyConfiguration) WithStopped(value bool) *DeviceTemplateApplyConfiguration {
 	b.Stopped = &value
+	return b
+}
+
+// WithStartAfter adds the given value to the StartAfter field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the StartAfter field.
+func (b *DeviceTemplateApplyConfiguration) WithStartAfter(values ...string) *DeviceTemplateApplyConfiguration {
+	for i := range values {
+		b.StartAfter = append(b.StartAfter, values[i])
+	}
 	return b
 }
 

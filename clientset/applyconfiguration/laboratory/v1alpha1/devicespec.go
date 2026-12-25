@@ -80,6 +80,8 @@ type DeviceSpecApplyConfiguration struct {
 	// Stopped is the Stopped of the device template, kept up to date by the Lab: the device has no pod, and one with state persistence has
 	// taken its exit snapshot.
 	Stopped *bool `json:"stopped,omitempty"`
+	// StartAfter is the startAfter of the device template: the devices this one waits for at the start of the lab.
+	StartAfter []string `json:"startAfter,omitempty"`
 }
 
 // DeviceSpecApplyConfiguration constructs a declarative configuration of the DeviceSpec type for use with
@@ -271,5 +273,15 @@ func (b *DeviceSpecApplyConfiguration) WithBootstrap(value *DeviceBootstrapSpecA
 // If called multiple times, the Stopped field is set to the value of the last call.
 func (b *DeviceSpecApplyConfiguration) WithStopped(value bool) *DeviceSpecApplyConfiguration {
 	b.Stopped = &value
+	return b
+}
+
+// WithStartAfter adds the given value to the StartAfter field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the StartAfter field.
+func (b *DeviceSpecApplyConfiguration) WithStartAfter(values ...string) *DeviceSpecApplyConfiguration {
+	for i := range values {
+		b.StartAfter = append(b.StartAfter, values[i])
+	}
 	return b
 }
