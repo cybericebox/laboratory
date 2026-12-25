@@ -1155,8 +1155,7 @@ A node whose device access service does not answer fails its checks with a reaso
 `terminal.enabled: true` (default `false`) switches on the browser console of devices. The management agent reports it in the features
 (`features.terminal.enabled`), so the backend can refuse or hide a console of a lab, and the chart renders the **device access service**: a
 DaemonSet of its own, `laboratory-device-access`, on the lab nodes. With the option off nothing of it is rendered and the proxy has no console
-setting and no extra right. The decisions are in `docs/specs/2026-11-12-device-access-and-checks.md` (sections 1, 3 and 5) in the platform repository.
-
+setting and no extra right.
 The same service also carries the lab checker's way to the devices (see "Lab checks"): with `checks.enabled` it is rendered even if `terminal.enabled` is off, then with no
 network ingress at all (the checker uses a unix socket), no proxy secret and no proxy Role.
 
@@ -2163,9 +2162,7 @@ origins of the platform's pages, from its domain), `pools.lab.tolerations` and `
 Every key we own is under our domain `cybericebox.com`; the retired `cybericebox.io/*` is not ours and nothing here reads or tolerates it.
 The chart and the code use `cybericebox.com/lab` (node label and the taint `=true:NoSchedule`), `cybericebox.com/edge`,
 `cybericebox.com/node-group` (the budget of the autoscaled nodes) and the startup taint `cybericebox.com/node-starting`. The laboratory's
-own keys stay: `laboratory.cybericebox.com/*` (node-agent-ready, lab-uid, device-uid) and the resource `cybericebox.com/tun`. The full table
-is in `docs/specs/LABEL-KEYS.md` of the platform repository.
-
+own keys stay: `laboratory.cybericebox.com/*` (node-agent-ready, lab-uid, device-uid) and the resource `cybericebox.com/tun`.
 This is a clean switch, with no old-key compatibility, done while no labs run: infra moves the node labels, the taints and the autoscaler's
 `--startup-taint` to the new keys in the same pass, right before the laboratory upgrade, and the lab pool's taint (`pools.lab.tolerations`) uses `cybericebox.com/lab`. A lab node still labelled or tainted with the old keys takes no labs.
 
@@ -2272,8 +2269,7 @@ entry.
 
 ### What a lab can reach through its internet gateway
 
-A lab with an Internet gateway leaves through the gateway pod of its group, and **only through services inside that pod** (design:
-`docs/specs/LAB-INTERNET-EGRESS.md` of the platform repository):
+A lab with an Internet gateway leaves through the gateway pod of its group, and **only through services inside that pod**:
 
 - The lab's TCP 80 and 443 end in a transparent **web proxy** (the name comes from the TLS server name or the HTTP `Host`, the address the
   lab chose is never used, no TLS termination). It refuses a bare IP, no name, Encrypted ClientHello, a name without a public address, and a
