@@ -40,6 +40,7 @@ import (
 	"github.com/cybericebox/laboratory/internal/keylock"
 	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/reconcileutil"
+	"github.com/cybericebox/laboratory/internal/startorder"
 	labstatus "github.com/cybericebox/laboratory/internal/status"
 	"github.com/cybericebox/laboratory/internal/switches"
 	poolpkg "github.com/cybericebox/laboratory/pkg/api/pool"
@@ -393,6 +394,9 @@ func (r *LabReconciler) validateGraph(lab *laboratoryv1alpha1.Lab) error {
 	if conflicts := lab.Spec.InternetConflicts(); len(conflicts) > 0 {
 		return &internetDeniedError{conflicts: conflicts}
 	}
+	if err := startorder.Validate(&lab.Spec); err != nil {
+		return err
+	}
 	// Console ports and console cables: the rules the CRD cannot express (the agent refuses the same spec earlier).
 	if err := consolespec.Validate(&lab.Spec); err != nil {
 		return err
@@ -508,6 +512,9 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 		if found, err := devices.Get(ctx, r.Client, lab.Namespace, lab.Name, tmpl.Name); err == nil {
 			existing = *found
 			deviceName = existing.Name
+			if err := r.keepReleased(ctx, lab, tmpl, &existing); err != nil {
+				return err
+			}
 			// The user labels of the lab follow it onto its devices.
 			if err := r.syncExistingDevice(ctx, tmpl, &existing, wantLabels); err != nil {
 				return err
@@ -578,6 +585,7 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 				Service:        tmpl.Service,
 				Bootstrap:      tmpl.Bootstrap,
 				Stopped:        tmpl.Stopped,
+				StartAfter:     tmpl.StartAfter,
 				State:          r.deviceStateSpec(ten, tmpl),
 				ImageMirror:    r.deviceMirror(lab, tmpl.Type),
 				ImageDigests:   r.deviceDigests(lab, tmpl),
@@ -587,7 +595,7 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 		if err := controllerutil.SetOwnerReference(lab, d, r.Scheme); err != nil {
 			return err
 		}
-		if err := r.Create(ctx, d); err != nil {
+		if err := r.createDevice(ctx, lab, tmpl, d); err != nil {
 			return err
 		}
 
@@ -884,7 +892,11 @@ func (r *LabReconciler) updateStatus(ctx context.Context, lab *laboratoryv1alpha
 		if sc := d.Status.Scheduling; sc != nil && sc.State == laboratoryv1alpha1.PodFailed {
 			failure = sc.Failure
 		}
-		refs = append(refs, laboratoryv1alpha1.DeviceRef{Name: d.Spec.Name, Ready: d.Status.Ready, State: deviceStateInfo(&d), Failure: failure, CPUThrottle: d.Status.CPUThrottle, Guest: d.Status.Guest, Bootstrap: d.Status.Bootstrap, Stopped: d.Spec.Stopped})
+		var waiting []string
+		if o := d.Status.StartOrder; o != nil {
+			waiting = o.WaitingFor
+		}
+		refs = append(refs, laboratoryv1alpha1.DeviceRef{Name: d.Spec.Name, WaitingFor: waiting, Ready: d.Status.Ready, State: deviceStateInfo(&d), Failure: failure, CPUThrottle: d.Status.CPUThrottle, Guest: d.Status.Guest, Bootstrap: d.Status.Bootstrap, Stopped: d.Spec.Stopped})
 		ready := d.Status.Ready
 		if d.Spec.Stopped {
 			// switched off on purpose: nothing to wait for, no pod to count
@@ -944,7 +956,7 @@ func (r *LabReconciler) updateStatus(ctx context.Context, lab *laboratoryv1alpha
 	var connRefs []laboratoryv1alpha1.ConnectionRef
 	for _, c := range connList.Items {
 		connRefs = append(connRefs, laboratoryv1alpha1.ConnectionRef{Name: c.Name, Ready: c.Status.Ready})
-		if !c.Status.Ready {
+		if !c.Status.Ready && !cabledToSwitchedOff(lab, c.Spec.Endpoints) {
 			allReady = false
 		}
 	}

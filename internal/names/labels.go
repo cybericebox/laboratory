@@ -119,6 +119,9 @@ const (
 	// AnnotationDeployAfter lists, comma separated, the deploy groups that must be
 	// complete (every pod Ready or failed) before the group of this object starts.
 	AnnotationDeployAfter = LabelPrefix + "deploy-after"
+	// AnnotationStartReleased on the pod of a device with startAfter lets its application start: the operator sets it, the pod reads it
+	// through the downward API.
+	AnnotationStartReleased = LabelPrefix + "start-released"
 
 	// AnnotationDeployPriority is an explicit dispatch priority of a Lab or LabGroup (an integer, 0 when absent or not a
 	// number): within the same deploy group (or among independent objects) a higher one is dispatched first, whatever the
@@ -208,7 +211,12 @@ const (
 const (
 	// ProbeInitContainer installs the probe; ProbeVolume is the emptyDir it writes to.
 	ProbeInitContainer = "cib-probe"
-	ProbeVolume        = "cib-probe"
+	// StartWaitInitContainer holds the pod of a device with startAfter until it is released; StartWaitVolume carries the release to it.
+	StartWaitInitContainer = "cib-start-wait"
+	StartWaitVolume        = "cib-start"
+	StartWaitDir           = "/etc/cib-start"
+	StartWaitFile          = StartWaitDir + "/released"
+	ProbeVolume            = "cib-probe"
 	// ProbeDir is where the device container sees the probe; ProbeBinary is the program in it.
 	ProbeDir    = "/.cib/probe"
 	ProbeBinary = ProbeDir + "/probe"

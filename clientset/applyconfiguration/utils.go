@@ -109,6 +109,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &applyconfigurationlaboratoryv1alpha1.DeviceServiceApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceSpec"):
 		return &applyconfigurationlaboratoryv1alpha1.DeviceSpecApplyConfiguration{}
+	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceStartOrder"):
+		return &applyconfigurationlaboratoryv1alpha1.DeviceStartOrderApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceStateInfo"):
 		return &applyconfigurationlaboratoryv1alpha1.DeviceStateInfoApplyConfiguration{}
 	case laboratoryv1alpha1.SchemeGroupVersion.WithKind("DeviceStateSpec"):

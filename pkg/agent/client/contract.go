@@ -15,7 +15,7 @@ import "fmt"
 // com.cybericebox.laboratory.api-contract.
 const (
 	ContractMajor = 3
-	ContractMinor = 6
+	ContractMinor = 8
 )
 
 // ContractVersion is the contract of this build of the SDK.

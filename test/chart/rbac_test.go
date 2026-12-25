@@ -91,8 +91,7 @@ func TestOperatorClusterRoleIsLeastPrivilege(t *testing.T) {
 	}
 }
 
-// The LabGroupClient controller recomputes the WireGuard AllowedIPs of a client from the group's access policy, so it watches
-// LabGroupAccessPolicy cluster-wide, read-only.
+// The operator reads the access policy of a group when it retires it: LabGroupAccessPolicy cluster-wide, read-only.
 func TestOperatorReadsAccessPolicies(t *testing.T) {
 	out, err := helmTemplate(t, "-s", "templates/operator/clusterrole.yaml")
 	if err != nil {

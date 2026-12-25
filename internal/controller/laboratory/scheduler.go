@@ -416,6 +416,18 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 		if cur == nil {
 			continue // not initialised by the device reconciler yet
 		}
+		if d.Spec.Stopped {
+			if err := s.requeueSwitchedOff(ctx, d, cur, now); err != nil {
+				logger.Error(err, "record pod state", "device", client.ObjectKeyFromObject(d))
+			}
+			continue
+		}
+		if handled, err := s.observeStartOrder(ctx, snap, d, now); handled {
+			if err != nil {
+				logger.Error(err, "record pod state", "device", client.ObjectKeyFromObject(d))
+			}
+			continue
+		}
 		if cur.State != laboratoryv1alpha1.PodStarting && (cur.State != laboratoryv1alpha1.PodFailed || !d.Status.Ready) {
 			continue
 		}
@@ -433,11 +445,18 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 			if waitsForNode(pods, cfg.Maximum.Set(), cur.OnBudget) {
 				break // the gang commit decides at the node timeout
 			}
+			if held(d) {
+				break // its pod waits for its dependencies: no startup timeout runs
+			}
 			var extra int32
 			if d.Status.State != nil && d.Status.State.Incarnation > 1 {
 				extra = d.Status.State.Incarnation - 1
 			}
 			dispatched := startupFrom(now, cur.DispatchedAt, pods)
+			// a device with a start order starts when it is released, not when its pod was made
+			if o := d.Status.StartOrder; o != nil && o.ReleasedAt != nil && o.ReleasedAt.After(dispatched) {
+				dispatched = o.ReleasedAt.Time
+			}
 			if failed, f := startupVerdict(now, dispatched, pods, workload, extra, cfg.StartupTimeout, cfg.RestartThreshold); failed {
 				ps.State = laboratoryv1alpha1.PodFailed
 				// the gang got its nodes (or failed otherwise): it is no longer withdrawn in a row
@@ -509,6 +528,16 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 			}
 		}
 	}
+}
+
+// requeueSwitchedOff takes back the sending of a device that was switched off before it ever was ready: switched on again it goes
+// through the queue like any other, and it never fails for having no pod. One that ran keeps its record.
+func (s *Scheduler) requeueSwitchedOff(ctx context.Context, d *laboratoryv1alpha1.Device, cur *laboratoryv1alpha1.PodSchedule, now time.Time) error {
+	if cur.State != laboratoryv1alpha1.PodStarting && cur.State != laboratoryv1alpha1.PodFailed {
+		return nil
+	}
+	stamp := metav1.NewTime(now)
+	return s.setDevice(ctx, d, &laboratoryv1alpha1.PodSchedule{State: laboratoryv1alpha1.PodQueued, QueuedAt: &stamp})
 }
 
 // startupFrom is when the startup timeout of a sent pod starts: when its newest pod got a node, or the dispatch if that was
@@ -722,8 +751,12 @@ func (s *Scheduler) devicePod(snap *clusterView, lab *laboratoryv1alpha1.Lab, t 
 		p.need = p.need.add(amount{cpu: oh.CPU, mem: oh.Memory})
 	}
 	p.missing = snap.devices[key] == nil
+	// A switched-off device is no member of its gang: it is not sent, holds no slot and no room, and nobody waits for it.
+	if t.Stopped || !p.missing && snap.devices[key].Spec.Stopped {
+		return nil
+	}
 	if d := snap.devices[key]; d != nil {
-		p.ref = d
+		p.ref, p.held = d, held(d)
 		if sc := d.Status.Scheduling; sc != nil {
 			p.state = sc.State
 			p.recordTimes(sc)
@@ -784,7 +817,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 			switch {
 			case p.state != laboratoryv1alpha1.PodStarting:
 				delete(s.recent, p.key)
-			case !waiting[p]:
+			case holdsSlot(p, waiting):
 				// a pod that waits for a node that may come pulls and runs nothing yet: it holds no slot, so a large gang goes
 				// out whole and the autoscaler sees all of its demand at once (the budget still bounds it)
 				flight++

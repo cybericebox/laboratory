@@ -249,6 +249,8 @@ GROUP_VPN_GATEWAYS_PER_LAB: {{ .Values.groupLimits.vpnGatewaysPerLab | quote }}
 GROUP_INTERNET_GATEWAYS_PER_LAB: {{ .Values.groupLimits.internetGatewaysPerLab | quote }}
 VPN_FIREWALL: {{ .Values.vpn.firewall | quote }}
 MAX_LAB_GATEWAYS: {{ .Values.operator.maxLabGateways | quote }}
+{{- /* The address range of the lab networks: the operator takes it, the agent reports it. */}}
+LAB_BASE_NETWORK: {{ .Values.operator.labBaseNetwork | quote }}
 {{- /* The feature switches of the laboratory: what the operator and the agent refuse when it is off (see "Feature switches" in DEPLOY.md). */}}
 VPN_ENABLED: {{ .Values.vpn.enabled | quote }}
 INTERNET_ENABLED: {{ .Values.inetGateway.enabled | quote }}

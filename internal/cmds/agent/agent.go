@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -26,6 +27,7 @@ import (
 	"github.com/cybericebox/laboratory/internal/imagepolicy"
 	"github.com/cybericebox/laboratory/internal/limits"
 	"github.com/cybericebox/laboratory/internal/nodecap"
+	"github.com/cybericebox/laboratory/internal/operator"
 	"github.com/cybericebox/laboratory/internal/profiles"
 	"github.com/cybericebox/laboratory/pkg/agent/protobuf"
 )
@@ -222,6 +224,16 @@ func features(cfg *config.Config) (f grpcserver.Features, err error) {
 	if f.Profiles, err = cfg.Profiles.Policy(); err != nil {
 		return f, err
 	}
+	// the same rule as the operator's, in canonical form: the range it really takes
+	labBase, err := operator.ResolveLabBaseNetwork(cfg.LabBaseNetwork)
+	if err != nil {
+		return f, err
+	}
+	prefix, err := netip.ParsePrefix(labBase)
+	if err != nil {
+		return f, err
+	}
+	f.LabBaseNetwork = prefix.Masked().String()
 	f.DeviceDefaults = limits.DeviceDefaults{CPU: cfg.Limits.DeviceDefaultCPU, Memory: cfg.Limits.DeviceDefaultMemory, MaxCPU: cfg.Limits.DeviceMaxCPU, MaxMemory: cfg.Limits.DeviceMaxMemory}
 	cfg.Profiles.ApplyTo(&f.DeviceDefaults)
 	if f.GroupPods.Sizing, err = cfg.GroupSizing.Parse(); err != nil {

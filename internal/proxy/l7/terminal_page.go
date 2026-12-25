@@ -100,9 +100,9 @@ var terminalEN = terminalText{
 	},
 }
 
-// pickTerminalText follows the language policy of the lab pages: the first language of Accept-Language, Ukrainian by default.
-func pickTerminalText(acceptLanguage string) terminalText {
-	card := pickCard(acceptLanguage, page{uk: cardText{lang: "uk"}, en: cardText{lang: "en"}})
+// pickTerminalText follows the language policy of the lab pages (pickCard).
+func pickTerminalText(r *http.Request) terminalText {
+	card := pickCard(r, page{uk: cardText{lang: "uk"}, en: cardText{lang: "en"}})
 	if card.lang == "en" {
 		return terminalEN
 	}
@@ -142,7 +142,7 @@ var terminalTmpl = template.Must(template.New("terminal").Parse(`<!doctype html>
 // serveTerminalPage answers with the console page. token is the console session token the page opens its WebSocket with; it is in a
 // JSON data block that the bundled script reads (nothing is executed inline, so the script-src of the page stays 'self').
 func serveTerminalPage(w http.ResponseWriter, r *http.Request, tg terminalTarget, token string) {
-	t := pickTerminalText(r.Header.Get("Accept-Language"))
+	t := pickTerminalText(r)
 	raw, _ := json.Marshal(t)
 	sess, _ := json.Marshal(struct {
 		Token string `json:"token"`

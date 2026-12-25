@@ -201,11 +201,10 @@ func TestConsoleProgramLeftoversStayAndAreReaped(t *testing.T) {
 	}}
 	_, cancel := runKeeper(t, spec, nil)
 	eventually(t, "the long console program", func() bool { live, _ := processes(t, "3002"); return live == 1 })
-	time.Sleep(4500 * time.Millisecond) // two runs of console0 at least (0.5 s each, respawn after 1 s, then 2 s)
-	live, zombies := processes(t, "3001")
-	if live < 2 || zombies != 0 {
-		t.Fatalf("after two logouts: %d left running (want at least 2), %d zombies", live, zombies)
-	}
+	// Two runs of console0 at least (0.5 s each, respawn after 1 s, then 2 s). A program that has just ended is a zombie for a
+	// moment until the keeper reaps it, so the state is waited for, not read once.
+	time.Sleep(2 * time.Second)
+	eventually(t, "two leftovers running and no zombies", func() bool { live, zombies := processes(t, "3001"); return live >= 2 && zombies == 0 })
 	killMarked(t, "3001") // the daemons end: the keeper reaps them
 	eventually(t, "the leftovers to be reaped", func() bool { live, zombies := processes(t, "3001"); return live == 0 && zombies == 0 })
 	cancel()

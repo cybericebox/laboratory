@@ -76,6 +76,8 @@ type schedPod struct {
 	profile string
 	// tenant owns the pod (its object's tenant label).
 	tenant string
+	// held says the pod is up and waits for the devices it starts after: it takes its room and no slot.
+	held bool
 	// missing says the pod is a device pod whose Device does not exist (yet): the lab reconciler has not made it.
 	missing bool
 	// queuedAt is when the pod last entered the queue (its scheduling record; a resumed lab is queued again); zero: unknown.
@@ -481,7 +483,7 @@ func planSchedule(objs []*schedObject, slots int, unlimited bool, env schedEnv) 
 	limit := slots
 	for _, o := range objs {
 		for _, p := range o.pods {
-			if p.state == laboratoryv1alpha1.PodStarting {
+			if p.state == laboratoryv1alpha1.PodStarting && !p.held {
 				limit++
 			}
 		}

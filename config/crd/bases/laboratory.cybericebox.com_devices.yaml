@@ -80,9 +80,9 @@ spec:
                       - https
                       type: string
                     user:
-                      description: User the terminal session runs as; empty means
-                        the user of the image (root if the image names none). Terminal
-                        only.
+                      description: |-
+                        User the terminal session runs as; empty means the user of the image (root if the image names none), also on a device whose
+                        container starts as root to drop to that user (a bootstrap, a service command, console or serial ports). Terminal only.
                       maxLength: 128
                       type: string
                   required:
@@ -463,6 +463,13 @@ spec:
                     maxLength: 4096
                     type: string
                 type: object
+              startAfter:
+                description: 'StartAfter is the startAfter of the device template:
+                  the devices this one waits for at the start of the lab.'
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               state:
                 description: |-
                   State is the optional state-persistence policy and operator controls of
@@ -1267,6 +1274,10 @@ spec:
                       at:
                         format: date-time
                         type: string
+                      dependency:
+                        description: Dependency is the device that did not start,
+                          the first cause of a chain (reason DependencyFailed only).
+                        type: string
                       message:
                         description: Message is the last error the node reported (for
                           example the image pull error).
@@ -1316,6 +1327,28 @@ spec:
                       clears when the pod becomes Ready or fails.
                     format: int32
                     type: integer
+                type: object
+              startOrder:
+                description: StartOrder is where a device with startAfter stands in
+                  this start of its lab; absent for a device without one.
+                properties:
+                  held:
+                    description: 'Held says the pod of the device is up and waits
+                      to be let go: it takes no scheduler slot and no startup timeout
+                      runs.'
+                    type: boolean
+                  releasedAt:
+                    description: ReleasedAt is when every dependency was ready and
+                      the device was let go. From then on a restart of the device
+                      waits for nothing.
+                    format: date-time
+                    type: string
+                  waitingFor:
+                    description: WaitingFor are the devices of startAfter that are
+                      not ready yet.
+                    items:
+                      type: string
+                    type: array
                 type: object
               state:
                 description: State is the snapshot state of a device with spec.state.enabled.

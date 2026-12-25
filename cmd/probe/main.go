@@ -1,6 +1,7 @@
 // probe is the readiness probe of a device pod (see package internal/probe). Two commands:
 //
 //	probe install DIR                            copy this program to DIR/probe (the init container)
+//	probe wait-file FILE                         wait until FILE holds "true" (a device with startAfter)
 //	probe ready [-file F] [-port N -scheme S]    exit 0 when the container is ready (the kubelet's exec probe)
 //	probe check-exec JSON | check-file JSON      one observation of a lab check, answered as JSON (internal/probe)
 //	probe ports [-spec F] [-owner U:G]           the port keeper of a device with ports (internal/portkeeper)
@@ -12,6 +13,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/cybericebox/laboratory/internal/portkeeper"
 	"github.com/cybericebox/laboratory/internal/probe"
@@ -34,6 +38,16 @@ func main() {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "probe install:", err)
+			os.Exit(1)
+		}
+	case probe.CommandWaitFile:
+		if len(os.Args) != 3 {
+			fmt.Fprintln(os.Stderr, "usage: probe wait-file FILE")
+			os.Exit(2)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := probe.WaitFile(ctx, os.Args[2], time.Second); err != nil {
 			os.Exit(1)
 		}
 	case "launch":

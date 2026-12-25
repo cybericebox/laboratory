@@ -113,7 +113,7 @@ type DeviceReconciler struct {
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete;patch
 // +kubebuilder:rbac:groups=laboratory.cybericebox.com,resources=connections,verbs=get;list;watch
 
-func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
 	var device laboratoryv1alpha1.Device
 	if err := r.Get(ctx, req.NamespacedName, &device); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -146,6 +146,18 @@ func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	if err := r.syncPodLabels(ctx, &device); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcileStartOrder(ctx, &device); err != nil {
+		return ctrl.Result{}, err
+	}
+	// events move a waiting device; this is for one that was lost
+	if !startReleased(&device) {
+		defer func() {
+			if res.RequeueAfter == 0 {
+				res.RequeueAfter = startOrderFallback
+			}
+		}()
 	}
 
 	if deviceStateEnabled(&device) {
@@ -209,11 +221,27 @@ func (r *DeviceReconciler) switchReady(ctx context.Context, device *laboratoryv1
 			continue
 		}
 		found = true
-		if !c.Status.Ready {
+		if !c.Status.Ready && !cabledToSwitchedOff(&lab, c.Spec.Endpoints) {
 			return false, nil
 		}
 	}
 	return found, nil
+}
+
+// cabledToSwitchedOff says an end of the connection is a switched-off device of the lab: it has no pod, so the connection cannot be
+// wired, and neither its switch nor the lab waits for it.
+func cabledToSwitchedOff(lab *laboratoryv1alpha1.Lab, ends []laboratoryv1alpha1.EndpointSpec) bool {
+	for _, d := range lab.Spec.Devices {
+		if !d.Stopped {
+			continue
+		}
+		for _, e := range ends {
+			if e.Device == d.Name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // labCablesDevice reports whether any connection of the lab spec has the named device as an endpoint.
@@ -264,6 +292,11 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 		return ctrl.Result{}, refuseErr
 	}
 	if errors.IsNotFound(err) {
+		// A device that is switched off and has no workload gets none: it is recorded as queued, so that switched on it waits for the
+		// scheduler instead of counting as running.
+		if device.Spec.Stopped {
+			return ctrl.Result{}, r.initScheduling(ctx, device, false)
+		}
 		if !suspended {
 			if ok, gateErr := r.mayCreateWorkload(ctx, device); gateErr != nil || !ok {
 				return ctrl.Result{}, gateErr // the scheduler's dispatch triggers the next reconcile
@@ -283,17 +316,9 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 	if r.withdrawnByScheduler(device) {
 		return ctrl.Result{}, r.deleteWithdrawnWorkload(ctx, device, &dep)
 	}
-	// Stop retains a zero-replica Deployment. Its existence cannot bypass the
-	// new Start queue: only a dispatched current scheduling record may resume it.
-	if !suspended && dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 && device.Spec.LabRef != "" {
-		var parent laboratoryv1alpha1.Lab
-		if err := r.reader().Get(ctx, client.ObjectKey{Name: device.Spec.LabRef, Namespace: device.Namespace}, &parent); err != nil {
-			return ctrl.Result{}, err
-		}
-		if parent.Spec.Lifecycle != nil && parent.Spec.Lifecycle.DesiredState == lifecycleStateRunning {
-			if ok, gateErr := r.mayCreateWorkload(ctx, device); gateErr != nil || !ok {
-				return ctrl.Result{RequeueAfter: 2 * time.Second}, gateErr
-			}
+	if !suspended && dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 {
+		if ok, gateErr := r.mayResumeWorkload(ctx, device); gateErr != nil || !ok {
+			return ctrl.Result{RequeueAfter: 2 * time.Second}, gateErr
 		}
 	}
 	// A workload that already runs needs no dispatch.
@@ -324,6 +349,22 @@ func (r *DeviceReconciler) reconcileWorkload(ctx context.Context, device *labora
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 	return ctrl.Result{}, nil
+}
+
+// mayResumeWorkload says a retained zero-replica Deployment may be scaled up. Stop retains it: its existence cannot bypass the new
+// Start queue, and a device queued again (switched on after it was switched off before it ever ran) waits for its turn as well.
+func (r *DeviceReconciler) mayResumeWorkload(ctx context.Context, device *laboratoryv1alpha1.Device) (bool, error) {
+	if device.Spec.LabRef == "" {
+		return true, nil
+	}
+	var parent laboratoryv1alpha1.Lab
+	if err := r.reader().Get(ctx, client.ObjectKey{Name: device.Spec.LabRef, Namespace: device.Namespace}, &parent); err != nil {
+		return false, err
+	}
+	if !r.queuedByScheduler(device) && (parent.Spec.Lifecycle == nil || parent.Spec.Lifecycle.DesiredState != lifecycleStateRunning) {
+		return true, nil
+	}
+	return r.mayCreateWorkload(ctx, device)
 }
 
 // syncWorkload writes the replicas and, for a device on the cache, the images of the Deployment, in one update when either differs.
@@ -611,6 +652,7 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 		r.withReadiness(device, &podSpec, mode == launchRun)
 		r.withLauncher(device, &podSpec, annotations, mode, plan)
 	}
+	r.withStartWait(device, &podSpec)
 	// The participant is root in the device: it gets no service account token, the runtime's seccomp profile, and
 	// optionally its own user namespace.
 	hardenPod(&podSpec, false, r.TerminationGraceSeconds)
@@ -935,6 +977,9 @@ func (r *DeviceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&laboratoryv1alpha1.Device{}).
 		Watches(&laboratoryv1alpha1.Lab{}, handler.EnqueueRequestsFromMapFunc(r.devicesForLab)).
+		// A device with startAfter: its dependencies coming up, and its own pod that waits.
+		Watches(&laboratoryv1alpha1.Device{}, handler.EnqueueRequestsFromMapFunc(r.devicesAfterDependency), builder.WithPredicates(dependencyMoved())).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(devicesForStartWaitPod)).
 		Owns(&appsv1.Deployment{}).
 		// Devices with state persistence run as bare Pods owned by the Device.
 		Owns(&corev1.Pod{}).

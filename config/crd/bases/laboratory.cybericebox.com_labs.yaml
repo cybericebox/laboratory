@@ -212,9 +212,9 @@ spec:
                             - https
                             type: string
                           user:
-                            description: User the terminal session runs as; empty
-                              means the user of the image (root if the image names
-                              none). Terminal only.
+                            description: |-
+                              User the terminal session runs as; empty means the user of the image (root if the image names none), also on a device whose
+                              container starts as root to drop to that user (a bootstrap, a service command, console or serial ports). Terminal only.
                             maxLength: 128
                             type: string
                         required:
@@ -622,6 +622,16 @@ spec:
                           maxLength: 4096
                           type: string
                       type: object
+                    startAfter:
+                      description: |-
+                        StartAfter names devices of the same lab that must be ready before this one starts, at the start of the whole lab only (contract 3.8).
+                        Both ends are container-type devices; no cycles (checked by the management agent and the operator).
+                      items:
+                        maxLength: 35
+                        type: string
+                      maxItems: 8
+                      type: array
+                      x-kubernetes-list-type: set
                     stopped:
                       description: |-
                         Stopped keeps the device switched off: its pod is gone and nothing is scheduled for it, and a device with state persistence takes
@@ -1121,6 +1131,10 @@ spec:
                         at:
                           format: date-time
                           type: string
+                        dependency:
+                          description: Dependency is the device that did not start,
+                            the first cause of a chain (reason DependencyFailed only).
+                          type: string
                         message:
                           description: Message is the last error the node reported
                             (for example the image pull error).
@@ -1186,6 +1200,12 @@ spec:
                         of its template): it has no pod and the lab does not wait
                         for it.'
                       type: boolean
+                    waitingFor:
+                      description: WaitingFor are the devices this one still waits
+                        for before its application starts (startAfter).
+                      items:
+                        type: string
+                      type: array
                   required:
                   - name
                   type: object
@@ -1978,6 +1998,13 @@ spec:
                   - identity
                   - runtimeState
                   type: object
+                type: array
+              startReleased:
+                description: |-
+                  StartReleased are the devices with startAfter that were already let go and are being replaced: the new Device is released at once,
+                  for the start order holds at the start of the whole lab only. Cleared when the lab is started again.
+                items:
+                  type: string
                 type: array
             type: object
         type: object

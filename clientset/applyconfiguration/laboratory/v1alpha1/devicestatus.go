@@ -48,6 +48,8 @@ type DeviceStatusApplyConfiguration struct {
 	State *DeviceStateStatusApplyConfiguration `json:"state,omitempty"`
 	// Scheduling is the pod's place on its way from the scheduler queue to Ready.
 	Scheduling *PodScheduleApplyConfiguration `json:"scheduling,omitempty"`
+	// StartOrder is where a device with startAfter stands in this start of its lab; absent for a device without one.
+	StartOrder *DeviceStartOrderApplyConfiguration `json:"startOrder,omitempty"`
 	// CPUThrottle is how much the CPU limit holds the device back. The node-agent of the pod's node keeps it; absent means
 	// not throttled (or no data yet).
 	CPUThrottle *DeviceCPUThrottleApplyConfiguration `json:"cpuThrottle,omitempty"`
@@ -170,6 +172,14 @@ func (b *DeviceStatusApplyConfiguration) WithState(value *DeviceStateStatusApply
 // If called multiple times, the Scheduling field is set to the value of the last call.
 func (b *DeviceStatusApplyConfiguration) WithScheduling(value *PodScheduleApplyConfiguration) *DeviceStatusApplyConfiguration {
 	b.Scheduling = value
+	return b
+}
+
+// WithStartOrder sets the StartOrder field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the StartOrder field is set to the value of the last call.
+func (b *DeviceStatusApplyConfiguration) WithStartOrder(value *DeviceStartOrderApplyConfiguration) *DeviceStatusApplyConfiguration {
+	b.StartOrder = value
 	return b
 }
 

@@ -49,6 +49,8 @@ func TestNetnsVPNPodIsATransparentGateway(t *testing.T) {
 		nstest.Run(t, p.ns, "ip", "route", "add", "10.8.0.0/24", "via", "10.8.0.1")
 		nstest.Run(t, p.ns, "ip", "route", "add", "10.8.100.0/24", "via", "10.8.0.1")
 		nstest.Run(t, p.ns, "ip", "route", "add", "10.244.0.0/24", "via", "10.8.0.1")
+		// the whole lab range goes into the tunnel, as the client config routes it: the pod alone decides what is reached
+		nstest.Run(t, p.ns, "ip", "route", "add", "10.8.0.0/16", "via", "10.8.0.1")
 	}
 	nstest.Run(t, "lab", "ip", "route", "add", "10.8.0.0/24", "via", "10.8.100.1")
 	nstest.Run(t, "lab", "ip", "route", "add", "10.244.0.0/24", "via", "10.8.100.1")
@@ -303,6 +305,11 @@ func TestNetnsVPNPodIsATransparentGateway(t *testing.T) {
 		}
 		if nstest.Reach(t, "pb", "tcp", "10.8.100.2:7300", tcpLab) {
 			t.Errorf("a participant without access reached the lab")
+		}
+		// the same range is routed to the lab the participant is not admitted to, and to the pod's address there
+		other := nstest.Listen(t, "lab2", "tcp", "0.0.0.0:7600")
+		if nstest.Reach(t, "pa", "tcp", "10.8.101.2:7600", other) || nstest.Ping(t, "pa", "10.8.101.2") || nstest.Ping(t, "pa", "10.8.101.1") {
+			t.Errorf("a participant reached a lab it is not admitted to")
 		}
 	})
 

@@ -311,9 +311,11 @@ kubectl -n "$NS" wait labgroupclient alice --for=condition=Ready --timeout=60s
 kubectl -n "$NS" get labgroupclient alice -o jsonpath='{.status.config}'
 ```
 
-The `[Peer]` section of that config lists in `AllowedIPs` only the subnets the access rules of the group let this client reach (see "Let a client reach a lab"
-below). With no rule for the client there is no `AllowedIPs` line, and `wg-quick` then installs no route into the tunnel: the tunnel comes up and nothing goes
-through it. This is not a fault of the config: the group denies everything until a rule allows it.
+The `[Peer]` section of that config has `AllowedIPs = <operator.labBaseNetwork>`, the whole lab range (`10.128.0.0/9` unless the chart
+sets another). The config depends only on the client, its key, the endpoint and the range, so it does not change when a lab starts or an access rule
+changes: it is taken once. What the client really reaches is decided by the VPN pod. With no rule for the client the tunnel comes up and nothing goes
+through it to any lab; this is not a fault of the config: the group denies everything until a rule allows it. Two tunnels of two groups cannot be up on
+one machine at the same time: both route the same range.
 
 ### Let a client reach a lab
 
@@ -355,13 +357,12 @@ spec:
 
 ```bash
 kubectl apply -f lab-vpn.yaml
-# the config of alice follows the policy and the gateways: take it again after the lab is Ready
+# the config of alice does not change with the rule: it already routes the whole lab range
 kubectl -n "$NS" get labgroupclient alice -o jsonpath='{.status.config}'
 ```
 
-The `[Peer]` section of the new config has `AllowedIPs = <the /24 of gw>` (the subnet of the gateway, a `/24` taken from `labBaseNetwork`), so
-`wg-quick` routes it into the tunnel. A client does not need to know the lab networks in advance: they are in the config it downloads, and a changed rule
-reaches its next download. An application that sends the policy through the agent API uses `SetLabGroupAccess` instead of this object.
+The config of alice stays as it is: the gateway's `/24` is inside the range it already routes, and the VPN pod now lets the packets through. An
+application that sends the policy through the agent API uses `SetLabGroupAccess` instead of this object.
 
 ### Create a Lab
 
@@ -713,7 +714,8 @@ their variables and bootstrap lists), `RemoveDevices` (the device with its conne
 `StartDevices` (the pod goes, a device with state persistence is first captured with the required capture of a lab stop - container and vm alike, the pod is deleted when the capture is committed, within 90 s (`Device` operation `device-stop/<pod>`); a capture that fails or is not done in time is told by the event `StopCaptureFailed` and the device stops anyway, with only its exit snapshot - and starts from it again; the lab is ready without a stopped device
 and it holds no room in the reservation). The agent checks an edit as `CreateLabs` checks a lab (limits, images, profiles, console rules, the graph of the lab, the
 room left in the lab's reservation: `RESERVATION_FULL`) and only then writes `Lab.spec`; the operator does the work: it creates what is new, deletes what is gone,
-and makes a device again when its template changed (it records the hash of the template on the Device). Images of added devices are pinned like the first ones, and
+and makes a device again when its template changed (it records the hash of the template on the Device). A switched-off device is not sent by the scheduler: it holds no start slot and no room, does not fail for having no pod, and a deploy
+group that waits for its group does not wait for it. One that was never Ready goes through the queue when it is switched on. Its connections cannot be wired meanwhile; neither their switches nor the lab wait for them. Images of added devices are pinned like the first ones, and
 the digests a lab already has stay. A stopped, retired or deleted lab is not edited. A device cannot be removed while a check of the lab is about it. Registry
 credentials of a lab are not changed by an edit: a new private image must be pullable with the credentials of the lab or of its tenant.
 
@@ -1153,8 +1155,7 @@ A node whose device access service does not answer fails its checks with a reaso
 `terminal.enabled: true` (default `false`) switches on the browser console of devices. The management agent reports it in the features
 (`features.terminal.enabled`), so the backend can refuse or hide a console of a lab, and the chart renders the **device access service**: a
 DaemonSet of its own, `laboratory-device-access`, on the lab nodes. With the option off nothing of it is rendered and the proxy has no console
-setting and no extra right. The decisions are in `docs/specs/2026-11-12-device-access-and-checks.md` (sections 1, 3 and 5) in the platform repository.
-
+setting and no extra right.
 The same service also carries the lab checker's way to the devices (see "Lab checks"): with `checks.enabled` it is rendered even if `terminal.enabled` is off, then with no
 network ingress at all (the checker uses a unix socket), no proxy secret and no proxy Role.
 
@@ -1185,6 +1186,10 @@ the console label exists, and then takes the single *running* container of the s
 an app container: the CRI copies the labels of the image onto it, and the image of a device is written by a participant. It accepts no container id,
 pod name or program path from a caller. The terminal command and user come from the lab (the proxy passes what the Device says, the service validates
 them: the program must be an absolute path outside `/proc` and `/sys`, at most 32 arguments of at most 4096 bytes, the user a name or a number of a plain pattern); they are not secret and not a free choice of the participant.
+**Without a user the console is the user of the image**, on every device (contract 3.8). A container that starts through the launcher (a bootstrap, a
+service command, console or serial ports) runs as root and drops to `service.user`, so for such a device the service takes that user from the launcher's
+own command line in the process block of the container; an image without `USER` is root, as in the image. A named user, `root` included, is used as named.
+Console lines (`consolePorts`) are not the console: their program runs as before (`/bin/login` as root by default).
 
 **The exec.** The process of a console is a copy of the process block of the device container (user, capabilities, `no_new_privs`, environment base,
 working directory, rlimits; seccomp and AppArmor are the container's, applied by the runtime), as the CRI plugin does for `kubectl exec`; only the
@@ -2157,9 +2162,7 @@ origins of the platform's pages, from its domain), `pools.lab.tolerations` and `
 Every key we own is under our domain `cybericebox.com`; the retired `cybericebox.io/*` is not ours and nothing here reads or tolerates it.
 The chart and the code use `cybericebox.com/lab` (node label and the taint `=true:NoSchedule`), `cybericebox.com/edge`,
 `cybericebox.com/node-group` (the budget of the autoscaled nodes) and the startup taint `cybericebox.com/node-starting`. The laboratory's
-own keys stay: `laboratory.cybericebox.com/*` (node-agent-ready, lab-uid, device-uid) and the resource `cybericebox.com/tun`. The full table
-is in `docs/specs/LABEL-KEYS.md` of the platform repository.
-
+own keys stay: `laboratory.cybericebox.com/*` (node-agent-ready, lab-uid, device-uid) and the resource `cybericebox.com/tun`.
 This is a clean switch, with no old-key compatibility, done while no labs run: infra moves the node labels, the taints and the autoscaler's
 `--startup-taint` to the new keys in the same pass, right before the laboratory upgrade, and the lab pool's taint (`pools.lab.tolerations`) uses `cybericebox.com/lab`. A lab node still labelled or tainted with the old keys takes no labs.
 
@@ -2248,7 +2251,7 @@ The routes of the EDA interface (`eda`) do not stay in the pod's main table: cni
 
 **VPN access is per client and per connector (contract 2.4).** A VPN gateway of a lab is a flat segment: its own /24 and nothing behind it (a switch or an in-lab router does not extend it; deeper networks are reached by pivoting from a device on the segment). A client reaches a connector only when an allow rule of the group's `LabGroupAccessPolicy` names the laboratory AND the gateway: `LabGroupAccessRule{action, clientNames, labNames, gatewayNames, include}` (proto `LabGroupAccessRule.gateway_names = 4`, `include = 5`). There is no access to a whole laboratory: `gatewayNames` empty on an allow rule grants no VPN reach (the browser access of the laboratory, which the L7 proxy decides per laboratory, is unchanged). `include` narrows the reach inside one connector to a list of subnets of its /24, `AccessInclude{host, prefix}` (`host` 0..255 is the last octet of the first address of the subnet, `prefix` 24..32, `host` must be a multiple of the subnet size; `{0,24}` is the whole segment, `{10,32}` one device). The entries are relative because the /24 is allocated by the operator. No ranges, no excludes; several entries and several allow rules are a union, an allow without `include` opens the whole /24, an invalid entry is refused (agent `INVALID_ARGUMENT`, CRD validation) and, if one still reaches the VPN pod, dropped rather than widened. `include` needs an allow rule with `gatewayNames`. Deny wins over allow, per connector: a deny rule with empty `labNames`/`gatewayNames` means every laboratory/every VPN gateway. Default direction is unchanged: the lab answers the client only (replies), unless the gateway has `reverseConnections`.
 
-The WireGuard config of a client (`LabGroupClient.status.config`) lists in `AllowedIPs` exactly the subnets its rules let it reach (the union over connectors), not the whole `labBaseNetwork`; a client no rule admits gets a config without `AllowedIPs`. The config follows the policy and the labs' gateways (`LabGroupAccessPolicy`, `Lab.spec/status.gateways`), so a changed rule reaches the client's profile on its next download; the VPN server itself enforces the same rules whatever the client routes. The VPN pod's own address (the probe address of the group) is not in `AllowedIPs`.
+The WireGuard config of a client (`LabGroupClient.status.config`) has the whole `labBaseNetwork` as `AllowedIPs`, admitted or not, so a rule change or a new lab never changes the config. The routes of the client are not part of the access control: the VPN pod enforces the rules whatever the client routes (only the admitted pairs are forwarded, participants never reach each other, and of the pod itself only the status page and ping of the group's gateway address answer). Towards a client the VPN pod does not check the source address of a packet from a lab (`vpn.firewall: iptables`; `nft` does): a lab that may only answer passes replies of the client's own connections only, and a lab with `reverseConnections` may send from any source address, which a client that routes the whole range accepts. Clients made by a laboratory that wrote narrower `AllowedIPs` get the new config in `status.config`; a copy taken before, with its private key, keeps the old routes until its `AllowedIPs` line is replaced by the range (`GetFeatures.lab_base_network`).
 
 `LabGroupAccessRuleStatistics` (and `LabGroupAccessPolicy.status.rules`) keep one row per client, laboratory and action and now carry `gateway_names` (7), the connectors the row covers. The byte counters are the client's in that laboratory, over all its connectors: the platform traffic ledger is keyed by (client, laboratory), so they are not split per connector yet.
 
@@ -2266,8 +2269,7 @@ entry.
 
 ### What a lab can reach through its internet gateway
 
-A lab with an Internet gateway leaves through the gateway pod of its group, and **only through services inside that pod** (design:
-`docs/specs/LAB-INTERNET-EGRESS.md` of the platform repository):
+A lab with an Internet gateway leaves through the gateway pod of its group, and **only through services inside that pod**:
 
 - The lab's TCP 80 and 443 end in a transparent **web proxy** (the name comes from the TLS server name or the HTTP `Host`, the address the
   lab chose is never used, no TLS termination). It refuses a bare IP, no name, Encrypted ClientHello, a name without a public address, and a
@@ -2422,7 +2424,7 @@ namespace from the group name must read `status.namespace` instead.
 ### The lab that is starting
 
 A request to a lab whose service cannot be reached yet (the connection is refused because the pod is not Ready, there is no route, the
-connect times out) is not answered with an error. A browser gets a small page «Лабораторія запускається…» (in the browser language,
+connect times out) is not answered with an error. A browser gets a small page «Лабораторія запускається…» (in the language the visitor chose on the platform, the `cib_lang` cookie, else in the browser language,
 Ukrainian by default) with the platform crest pulsing as the loader, `503` and `Retry-After: 4`; the page asks again by itself every
 4 seconds (`<meta http-equiv="refresh">`, no script) and the lab opens as soon as it answers. Only a `GET` or `HEAD` is repeated; any
 other client gets `503 lab is starting` as plain text. A lab that does not exist, was turned off or is refused to the client keeps the
@@ -2502,6 +2504,46 @@ How it works:
 - Only **new** devices get the probe: the Deployment of a running device is never rewritten. Without the node image (`NETCONFIG_IMAGE`) there is no probe.
 - The scheduler's start timeout (`scheduler.startupTimeout`, 5m) counts to Ready: an application that needs longer than that to open its port, or never creates `/run/ready`, is declared failed after it, and shown Started if it becomes Ready later.
 - `/run` is not part of the state snapshots (`excludePaths`), so a device restored from a snapshot has no `/run/ready` until the application creates it again.
+
+### Start order: a device after other devices (contract 3.8)
+
+`devices[].startAfter` names devices of the same lab: the device's application starts only when **all of them are Ready**, as above (a device without a
+condition of readiness: running; a microVM too; a vm: its machine runs, the guest may still be booting).
+
+```yaml
+devices:
+  - { name: db, type: container, image: postgres:17, waitReadyFile: true }
+  - { name: web, type: container, image: my/web:1, startAfter: [db] }
+```
+
+- **Only at the start of the whole lab** (the first start, and a start after a stop of the whole lab). A restart, reset or crash of one device waits for
+  nothing and touches no other device.
+- **A dependency that does not start** (`ImagePull`, `CrashLoop`, `StartupTimeout`, ...) fails its dependents as soon as the scheduler declares it
+  failed, without waiting for their own timeout, with the reason `DependencyFailed` and the message `did not start because <device> did not start`.
+  The name is the first cause of a chain: in `a` → `b` → `c` with a failed `a`, both `b` and `c` name `a`. A failed device may still become ready
+  (an image pulled at a later try): then the verdict is taken back and the dependents start. The verdict is the scheduler's: with
+  `scheduler.enabled=false` no device is ever declared failed, and the dependents simply keep waiting.
+- **A dependency that is switched off** (`StopDevices`, also when the whole lab was started with it off) is named the same way at once
+  (`DependencyFailed`); switched on and Ready, its dependents start. A device that was already let go is not touched.
+- **A replaced device** (`ReplaceDevices`) that was let go is let go again at once; a device added to a running lab does wait for its dependencies.
+- **What moves a waiting device** is an event (a dependency coming up, its own pod), with a recheck once a minute in case one was lost. The release
+  itself is confirmed against the API server, not the operator's cache: it holds for the whole start of the lab, and the cache may still say "Ready"
+  from before a stop.
+- **The rules**: at most 8 names; only container, microvm and vm devices on both sides (never a switch, hub or gateway); no unknown name, no device
+  itself, no cycle. The management agent refuses a wrong list (`START_ORDER_INVALID`), the operator refuses a lab made by hand the same way.
+- **What is reported**: `LabDeviceStatus.waiting_for`, and `scheduling.failure` with `dependency`. `GetFeatures.start_order` says the laboratory does
+  it; an older one drops the field and starts everything at once.
+- **How it is done**: the pod of a waiting device is made, placed and counted like any other, so admission, placement and reservations are as without
+  the order; it holds its CPU and memory while it waits, but no scheduler slot, and its startup timeout counts from the moment it is let go. Its first
+  init container (`cib-start-wait`) waits for the annotation `laboratory.cybericebox.com/start-released`, which the operator sets and the downward API
+  brings into the pod.
+- **MicroVM devices need the shared file system of Kata (virtio-fs)**: the release reaches the waiting init container through a downward API volume,
+  and a runtime that copies volumes into the guest at start (`shared_fs = none`) would never update it: the device would wait with no reason given. That
+  setting is the runtime's on the node, which the laboratory does not read, so nothing refuses it beforehand: check it on the cluster before using
+  `startAfter` with microVM devices.
+- **Proven by unit tests only; a real cluster has to show**: how fast the kubelet brings the annotation into a running init container (seconds are
+  expected), that the admission policy lets the operator set it, the same under the microVM and vm profiles, and that a device with a `dhcp-preset`
+  interface gets its address after the wait.
 
 ### Device bootstrap and the service command
 
@@ -3479,9 +3521,16 @@ ceiling of 64 devices per lab; the chart's `limits.lab.maxDevices`, 32 by defaul
 
 | Network                | Default         | Usage                                                                                   |
 |------------------------|-----------------|-----------------------------------------------------------------------------------------|
-| `labBaseNetwork`       | `10.128.0.0/9`  | The one address space of the lab networks; advertised as AllowedIPs to WireGuard clients |
+| `labBaseNetwork`       | `10.128.0.0/9`  | The one address space of the lab networks (the standard range): `AllowedIPs` of every client config, reported in `GetFeatures.lab_base_network` |
 | Client subnet          | `10.128.0.0/23` | The first block of `labBaseNetwork` (`vpn.clientPrefixLength`, 22 to 24, default 23); VPN gateway at .1, clients at 10.128.0.2-10.128.1.254 (509) |
 | Subnet of a gateway    | `10.128.N.0/24` | N >= 2 with a /23 client subnet (>= 1 for a /24, >= 4 for a /22): the first free number of the group's pool, for a VPN entry or an Internet exit |
+
+`10.128.0.0/9` is the **standard range**. A lab author who writes literal addresses into a lab uses the other private ranges (`10.0.0.0/9`,
+`172.16.0.0/12`, `192.168.0.0/16`), so they never meet the networks the laboratory gives out. Whoever sets another `operator.labBaseNetwork`
+must adapt their documentation and lab modules. The management agent reports the range in use (contract 3.7,
+`GetFeatures.lab_base_network`, a CIDR), so a platform can warn an author whose addresses overlap it; an agent older than the field leaves it
+empty. The same range is the `AllowedIPs` of every WireGuard client config (see "VPN access is per client and per connector"), so a change of
+`operator.labBaseNetwork` also means new client configs.
 
 `vpn.clientPrefixLength` applies to the groups created after the change. A group keeps the client subnet it was made with (the size of its
 `vpn-clients` pool says which: 254 is a /24, 510 a /23, 1022 a /22) and the lab networks it already has: a group made as a /24 keeps client

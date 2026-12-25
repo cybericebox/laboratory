@@ -17,6 +17,7 @@ import (
 	"github.com/cybericebox/laboratory/internal/labchecks"
 	"github.com/cybericebox/laboratory/internal/names"
 	"github.com/cybericebox/laboratory/internal/nodecap"
+	"github.com/cybericebox/laboratory/internal/startorder"
 	"github.com/cybericebox/laboratory/pkg/agent/protobuf"
 )
 
@@ -167,6 +168,9 @@ func (h *Handler) admitDevices(ctx context.Context, merged, added *laboratoryv1a
 	}
 	if err := gatewayspec.Validate(merged, h.maxLabGateways()); err != nil {
 		return invalid("%v", err)
+	}
+	if err := startorder.Validate(merged); err != nil {
+		return startOrderRefusal("", err)
 	}
 	if err := h.clusterRefusal(merged); err != nil {
 		return err
