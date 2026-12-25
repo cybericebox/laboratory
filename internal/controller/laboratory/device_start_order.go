@@ -9,7 +9,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/devices"
@@ -21,8 +25,9 @@ import (
 // reservations know nothing about the order; a first init container then waits until the operator, having seen every dependency ready,
 // sets an annotation on the pod. A released device stays released until the whole lab is started again: its restarts wait for nothing.
 
-// startOrderRecheck is how often a device that still waits is looked at again.
-const startOrderRecheck = 2 * time.Second
+// startOrderFallback is how often a device that still waits is looked at again without an event. What moves it is an event: a change of a
+// dependency (devicesAfterDependency) or of its own pod (devicesForStartWaitPod); this only covers one that was lost.
+const startOrderFallback = time.Minute
 
 // dependencyUp says a dependency holds nobody back: ready, and not switched off (the Ready of a switched-off device may be an old one).
 func dependencyUp(d *laboratoryv1alpha1.Device) bool { return d.Status.Ready && !d.Spec.Stopped }
@@ -84,17 +89,11 @@ func (r *DeviceReconciler) reconcileStartOrder(ctx context.Context, device *labo
 	if startReleased(device) {
 		return r.markReleased(ctx, pods)
 	}
-	next := &laboratoryv1alpha1.DeviceStartOrder{}
-	for _, name := range device.Spec.StartAfter {
-		// read straight from the API server: a cached Ready of before a stop of the lab must not release the device
-		d, err := devices.Get(ctx, r.reader(), device.Namespace, device.Spec.LabRef, name)
-		if client.IgnoreNotFound(err) != nil {
-			return err
-		}
-		if err != nil || !dependencyUp(d) {
-			next.WaitingFor = append(next.WaitingFor, name)
-		}
+	waiting, err := dependenciesDown(ctx, r.Client, device)
+	if err != nil {
+		return err
 	}
+	next := &laboratoryv1alpha1.DeviceStartOrder{WaitingFor: waiting}
 	live := 0
 	for i := range pods {
 		if pods[i].DeletionTimestamp != nil {
@@ -106,6 +105,13 @@ func (r *DeviceReconciler) reconcileStartOrder(ctx context.Context, device *labo
 		}
 	}
 	// Released only with a pod to tell: the pod exists once the lab was started, so no dependency is left over from before.
+	if len(next.WaitingFor) == 0 && live > 0 {
+		// The release is for the whole start of the lab and cannot be taken back, and the cache may still hold the Ready of before a stop
+		// of the lab: this one time the dependencies are read from the API server.
+		if next.WaitingFor, err = dependenciesDown(ctx, r.reader(), device); err != nil {
+			return err
+		}
+	}
 	if len(next.WaitingFor) == 0 && live > 0 {
 		now := metav1.NewTime(r.now())
 		next.ReleasedAt, next.Held = &now, false
@@ -170,6 +176,63 @@ func (r *LabReconciler) patchStartReleased(ctx context.Context, lab *laboratoryv
 	}
 	lab.ResourceVersion, lab.Status.StartReleased = next.ResourceVersion, list
 	return nil
+}
+
+// dependenciesDown are the devices of startAfter that are not up, as the reader sees them.
+func dependenciesDown(ctx context.Context, reader client.Reader, device *laboratoryv1alpha1.Device) ([]string, error) {
+	var down []string
+	for _, name := range device.Spec.StartAfter {
+		d, err := devices.Get(ctx, reader, device.Namespace, device.Spec.LabRef, name)
+		if client.IgnoreNotFound(err) != nil {
+			return nil, err
+		}
+		if err != nil || !dependencyUp(d) {
+			down = append(down, name)
+		}
+	}
+	return down, nil
+}
+
+// devicesAfterDependency are the devices of the lab that start after the changed one.
+func (r *DeviceReconciler) devicesAfterDependency(ctx context.Context, obj client.Object) []reconcile.Request {
+	dep, ok := obj.(*laboratoryv1alpha1.Device)
+	if !ok {
+		return nil
+	}
+	var list laboratoryv1alpha1.DeviceList
+	if err := r.List(ctx, &list, client.InNamespace(dep.Namespace)); err != nil {
+		return nil // the fallback recheck covers it
+	}
+	var out []reconcile.Request
+	for i := range list.Items {
+		if d := &list.Items[i]; d.Spec.LabRef == dep.Spec.LabRef && slices.Contains(d.Spec.StartAfter, dep.Spec.Name) {
+			out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(d)})
+		}
+	}
+	return out
+}
+
+// dependencyMoved passes the changes of a device that can move its dependents: whether it is up.
+func dependencyMoved() predicate.Predicate {
+	return predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		was, ok1 := e.ObjectOld.(*laboratoryv1alpha1.Device)
+		is, ok2 := e.ObjectNew.(*laboratoryv1alpha1.Device)
+		return !ok1 || !ok2 || dependencyUp(was) != dependencyUp(is)
+	}}
+}
+
+// devicesForStartWaitPod is the device of a pod that has the wait: a pod of a Deployment is not owned by its Device, and a new one, or
+// one that started to wait, is to be told or counted.
+func devicesForStartWaitPod(_ context.Context, obj client.Object) []reconcile.Request {
+	pod, ok := obj.(*corev1.Pod)
+	if !ok || !slices.ContainsFunc(pod.Spec.InitContainers, func(c corev1.Container) bool { return c.Name == names.StartWaitInitContainer }) {
+		return nil
+	}
+	var out []reconcile.Request
+	for _, n := range devices.Candidates(pod.Labels[names.LabelLab], pod.Labels[names.LabelDevice]) {
+		out = append(out, reconcile.Request{NamespacedName: types.NamespacedName{Name: n, Namespace: pod.Namespace}})
+	}
+	return out
 }
 
 func (r *DeviceReconciler) setStartOrder(ctx context.Context, device *laboratoryv1alpha1.Device, next *laboratoryv1alpha1.DeviceStartOrder) error {

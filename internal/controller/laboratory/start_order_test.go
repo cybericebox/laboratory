@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 	"github.com/cybericebox/laboratory/internal/names"
@@ -203,6 +204,39 @@ func TestReplacedDeviceStaysReleased(t *testing.T) {
 	}
 	if !startReleased(f.device("a", "app")) || len(lab.Status.StartReleased) != 0 {
 		t.Fatalf("new device %+v, list %v", f.device("a", "app").Status.StartOrder, lab.Status.StartReleased)
+	}
+}
+
+// A stale cache does not release: the release is confirmed against the API server. The events that move a waiting device reach it.
+func TestDeviceStartOrderConfirmsAndIsMovedByEvents(t *testing.T) {
+	ctx := context.Background()
+	f := newSchedFixture(t, schedCfg())
+	f.addLab("a", "", nil, "app", "db")
+	f.startAfter("a", "app", "db")
+	live := newSchedFixture(t, schedCfg()) // the API server: db is not ready there
+	live.addLab("a", "", nil, "app", "db")
+	f.ready("a", "db")
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "app-1", Namespace: "ns-a", Labels: map[string]string{names.LabelLab: "a", names.LabelDevice: "app"}},
+		Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: names.StartWaitInitContainer}}}}
+	f.create(pod)
+	r := &DeviceReconciler{Client: f.c, Reader: live.c, NetConfigImage: "node:v1"}
+	if err := r.reconcileStartOrder(ctx, f.device("a", "app")); err != nil {
+		t.Fatal(err)
+	}
+	if o := f.device("a", "app").Status.StartOrder; o.ReleasedAt != nil || !reflect.DeepEqual(o.WaitingFor, []string{"db"}) {
+		t.Fatalf("released on a stale Ready: %+v", o)
+	}
+	if got := r.devicesAfterDependency(ctx, f.device("a", "db")); len(got) != 1 || got[0].Name != "a-app" {
+		t.Fatalf("dependents of db: %v", got)
+	}
+	up := f.device("a", "db")
+	down := up.DeepCopy()
+	down.Status.Ready = false
+	if !dependencyMoved().Update(event.UpdateEvent{ObjectOld: down, ObjectNew: up}) || dependencyMoved().Update(event.UpdateEvent{ObjectOld: up, ObjectNew: up}) {
+		t.Fatal("the predicate passes changes of up/down only")
+	}
+	if len(devicesForStartWaitPod(ctx, pod)) == 0 || devicesForStartWaitPod(ctx, &corev1.Pod{}) != nil {
+		t.Fatal("pod mapping")
 	}
 }
 

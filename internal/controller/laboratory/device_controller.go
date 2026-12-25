@@ -151,11 +151,11 @@ func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res
 	if err := r.reconcileStartOrder(ctx, &device); err != nil {
 		return ctrl.Result{}, err
 	}
-	// nothing else tells a waiting device that a dependency became ready
+	// events move a waiting device; this is for one that was lost
 	if !startReleased(&device) {
 		defer func() {
-			if res.RequeueAfter == 0 || res.RequeueAfter > startOrderRecheck {
-				res.RequeueAfter = startOrderRecheck
+			if res.RequeueAfter == 0 {
+				res.RequeueAfter = startOrderFallback
 			}
 		}()
 	}
@@ -948,6 +948,9 @@ func (r *DeviceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&laboratoryv1alpha1.Device{}).
 		Watches(&laboratoryv1alpha1.Lab{}, handler.EnqueueRequestsFromMapFunc(r.devicesForLab)).
+		// A device with startAfter: its dependencies coming up, and its own pod that waits.
+		Watches(&laboratoryv1alpha1.Device{}, handler.EnqueueRequestsFromMapFunc(r.devicesAfterDependency), builder.WithPredicates(dependencyMoved())).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(devicesForStartWaitPod)).
 		Owns(&appsv1.Deployment{}).
 		// Devices with state persistence run as bare Pods owned by the Device.
 		Owns(&corev1.Pod{}).
