@@ -93,6 +93,10 @@ const (
 // The message names the device and the port.
 const ReasonConsoleCableInvalid = "CONSOLE_CABLE_INVALID"
 
+// ReasonStartOrderInvalid is the ErrorInfo reason of an InvalidArgument for a lab spec whose devices[].startAfter
+// breaks a rule (contract 3.8; see StartOrderFeature).
+const ReasonStartOrderInvalid = "START_ORDER_INVALID"
+
 // Reasons of a FAILED item for the switches of a LabGroup's servers (LabGroupItem.vpn_enabled,
 // internet_enabled; contract 2.7).
 const (

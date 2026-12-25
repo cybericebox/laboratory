@@ -231,7 +231,12 @@ func (s *Service) serveConsole(ctx context.Context, conn Conn, req wire.OpenRequ
 		s.refuse(ctx, conn, req, wire.CodeUnavailable, errors.Join(err, errors.New("no container spec")))
 		return
 	}
-	user, err := s.lookupUser(ctx, dev, spec.Process, req.User)
+	// The author named no user: the console is the user of the image, also where the container itself starts as root (the launcher).
+	name := req.User
+	if name == "" {
+		name = launchedUser(spec.Process.Args)
+	}
+	user, err := s.lookupUser(ctx, dev, spec.Process, name)
 	if err != nil {
 		s.refuse(ctx, conn, req, wire.CodeBadRequest, err)
 		return

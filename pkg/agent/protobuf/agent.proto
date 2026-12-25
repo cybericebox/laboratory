@@ -907,12 +907,16 @@ message PodScheduling {
 }
 
 // PodFailure explains a pod that did not start: ImagePull | CrashLoop | Unschedulable |
-// StartupTimeout | PodNotCreated | DoesNotFit.
+// StartupTimeout | PodNotCreated | DoesNotFit | DependencyFailed (contract 3.8: a device it starts after did not start, so this one
+// is not started; it is taken back, and the device goes on, if that one becomes ready after all).
 message PodFailure {
   string reason = 1;
   string message = 2;       // the last error the node reported
   int32 restart_count = 3;
   int64 at_unix_ms = 4;
+  // DependencyFailed only: the name of the device that did not start, the first cause of a chain: in a -> b -> c (b after a, c after b)
+  // with a failed a, both b and c name a (waiting_for of c names b).
+  string dependency = 5;
 }
 
 // LabGroupPod is the scheduling state of a pod the LabGroup runs itself ("vpn", "gateway").
@@ -961,6 +965,9 @@ message LabDeviceStatus {
 	GuestAgentsStatus guest = 33;
 	// The device was switched off by StopDevices and keeps no pod (ready is false then; the lab does not wait for it).
 	bool stopped = 40;
+	// The devices of startAfter this device is still waiting for before its application starts (contract 3.8); empty once it was let go.
+	// The device is not ready meanwhile.
+	repeated string waiting_for = 41;
 }
 // GuestAgentsStatus is what the launcher sees of the agents in a vm guest (contract 3.6). The guest owns both ends of the ports, so it is for
 // people to read, not a decision of the laboratory.
@@ -989,6 +996,8 @@ message LabConnectionStatus {
 // the host of its console, https://<device>-<code>t.<endpoints.labs_domain>. Every access host is one label <device>-<code><kind>; the
 // last character is the kind of access (w web, t console, v vnc, r rdp), which is the lab's private encoding: a caller never parses the host, it
 // takes the link and its kind from this entry (protocol + url). url is empty until the device has its code; no link is built by the caller.
+// A terminal access without a user in spec_json opens as the user of the image (contract 3.8), also on a device whose container starts as
+// root and drops to devices[].service.user; a named user, root included, is used as named.
 // protocol "vnc" (contract 2.9) is the screen of a vm device, the same way: port 0, url https://<device>-<code>v.<endpoints.labs_domain>. The page
 // of that host takes a grant of kind "vnc" (not "console") posted to its /_auth, signed for exactly that host like the console grant.
 message LabAccessEntry {
@@ -1017,7 +1026,9 @@ message LabGroupClientStatus {
   bool ready = 3;
   // Assembled WireGuard client config. In the CreateLabGroupClients answer the agent
   // fills in the real private key it generated; everywhere else it carries the
-  // placeholder (the cluster never holds the private key).
+  // placeholder (the cluster never holds the private key). AllowedIPs of the config is the whole lab range
+  // (FeaturesResponse.lab_base_network; contract 3.7), so the config does not change with labs or access rules; what the client
+  // reaches is decided by the VPN server.
   string config = 4;
   LabGroupClientStatistics statistics = 5;   // live WireGuard peer stats (bytes + handshake)
 }
@@ -1300,6 +1311,26 @@ message FeaturesResponse {
   // Console ports and console cables (contract 3.1; chart consoleCables.enabled). Absent = an agent older than the field: no ports, no
   // cables. When enabled is false a lab with a console or serial port or a console cable is refused (reason CONSOLE_CABLES_UNAVAILABLE).
   ConsoleCablesFeature console_cables = 25;
+  // The one address range the laboratory takes for its own networks (chart operator.labBaseNetwork, contract 3.7): the VPN client subnets
+  // and the /24 of every lab gateway come from it. An IPv4 CIDR, "10.128.0.0/9" (the standard range) unless the chart sets another. An
+  // address written into a lab that falls in it can collide with these networks, so a platform warns the author. Empty = an agent older
+  // than the field: the range is not reported.
+  string lab_base_network = 26;
+  // The start order of the devices of a lab (contract 3.8): Lab.spec devices[].startAfter. Absent or enabled false: never send
+  // startAfter, an older laboratory drops the field without a word and starts every device at once.
+  StartOrderFeature start_order = 27;
+}
+
+// StartOrderFeature: a device with startAfter (in LabVariant.spec_json: "devices":[{"name":"web","startAfter":["db"]}]) starts only when all
+// the devices it names are ready: ready as LabDeviceStatus.ready says it (its web port answers, /run/ready exists or its bootstrap succeeded;
+// a container device without such a condition and a microvm: running; a vm: its machine runs, the guest may still be booting). The order
+// holds at the start of the whole lab only (the first start, and a start after a stop of the whole lab): a restart, reset or crash of one
+// device waits for nothing and touches no other. Both ends are devices that run a pod (container, microvm, vm), never a switch, hub or
+// gateway. A wrong list (an unknown name, the device itself, a name twice, more than max_dependencies names, a switch or hub, a cycle) is
+// refused with InvalidArgument and the ErrorInfo reason START_ORDER_INVALID.
+message StartOrderFeature {
+  bool enabled = 1;
+  int32 max_dependencies = 2; // the most names one startAfter may have
 }
 
 // ConsoleCablesFeature: whether a lab may declare console ports, serial ports and console cables, and their limits. A spec whose ports or

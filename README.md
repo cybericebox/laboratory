@@ -156,10 +156,13 @@ There are three. Everything else is denied.
   router inside the lab is not a route for the client. Deeper networks are reached by pivoting from a device on the
   segment, as in a real engagement.
 - A client may hold any number of segments at once. The subnets are unique inside a group, so they never overlap.
+- The segments and the client addresses come from one range, `operator.labBaseNetwork`, by default the standard range
+  `10.128.0.0/9`. Lab authors use the other private ranges for their own addresses. Whoever changes it must adapt
+  their documentation and lab modules. `GetFeatures` reports it (`lab_base_network`).
 - **Access is per client and per gateway**, never per whole lab. A rule may narrow access to part of the segment,
   down to one address. Several rules add up. Deny wins.
-- The client config lists exactly what the rules allow, and the VPN server enforces the same rules whatever the
-  client routes.
+- The client config routes the whole lab range, so it is taken once and never changes with the labs or the rules.
+  The VPN server enforces the rules whatever the client routes.
 - By default the lab can only answer: it cannot open a new connection to a participant's machine. A gateway may
   allow it (`reverseConnections: true`) for tasks that need a callback.
 - All teams share one public UDP port. A demultiplexer routes each packet to the right team by its public key and
@@ -167,14 +170,15 @@ There are three. Everything else is denied.
 
 ### Browser
 
-A device may publish a web port, a console, or both. Each published thing has its own host name,
+A device may publish a web port, a console, or both; a virtual machine may also publish its screen. Each published thing has its own host name,
 `<device>-<code><kind>.<base domain>`, and nothing about the device appears in a path or a query.
 
 | Kind | Status | Notes |
 |---|---|---|
 | Web | Works | The device's web port behind the proxy |
 | Console | Works, optional (`terminal.enabled`) | A shell in the browser. Text only, no file transfer. Limits per user, lab and node; idle and total time limits |
-| Remote desktop (VNC, RDP) | Not served yet | The lab description accepts it; nothing serves it |
+| Screen of a virtual machine (VNC) | Works, optional (`proxy.vnc.enabled`, needs `terminal.enabled`) | The machine's screen in the browser, with the limits of the console |
+| Remote desktop (RDP) | Not served yet | The lab description accepts it; nothing serves it |
 
 How a session is opened:
 
@@ -221,6 +225,10 @@ networking and no layer-2 wiring.
 **Readiness.** A device with a published web port is Ready when that port answers. An author may also ask for a
 ready file inside the device. A lab is Ready when all its devices are; until then the proxy shows a "starting" page.
 A device that does not become Ready within the start timeout (5 minutes by default) is declared failed, with a reason.
+
+**Start order** (optional). A device may name devices it starts after (`startAfter`): it starts once all of them are
+Ready, at the start of the whole lab only. If one of them does not start, the device is not started and says why.
+Devices without it start together.
 
 **Checks** (optional, `checks.enabled`). The checker watches the labs of its node and looks inside devices through a
 small probe. The expected values stay in the checker; the probe only reports facts.
@@ -381,6 +389,7 @@ created with `kubectl`.
 | `inetGateway.enabled` | on | No internet gateways; labs with one are refused | `INTERNET_UNAVAILABLE` |
 | `proxy.enabled`, `proxy.l7.enabled` | on | No browser access of any kind | `ACCESS_UNAVAILABLE` |
 | `terminal.enabled` | off | No browser console | `ACCESS_UNAVAILABLE` |
+| `proxy.vnc.enabled` | off | No screen of a virtual machine in the browser | `ACCESS_UNAVAILABLE` |
 | `checks.enabled` | off | No checks; labs that declare checks are refused | `CHECKS_UNAVAILABLE` |
 | `consoleCables.enabled` | off | No console lines; labs with console or serial ports or console cables are refused | `CONSOLE_CABLES_UNAVAILABLE` |
 | `scheduler.enabled` | on | Every pod starts as soon as it exists | - |
@@ -528,7 +537,7 @@ mise tasks               # every task, with its description and the environment 
 |---|---|
 | Layer 2 from outside (ARP spoofing from your own machine) | The VPN is layer 3. Put a device on the segment and work from it |
 | Routing over the VPN to networks behind a lab router | A VPN gateway is one flat /24. Reach deeper networks by pivoting |
-| Remote desktop (VNC, RDP) | Not served yet |
+| Remote desktop (RDP) | Not served yet |
 | Names for lab hosts | There is no built-in DNS for labs. Addresses are fixed; run a DNS server inside the lab if you want names |
 | Scores, statistics, history | Laboratory hands over raw facts when asked. The backend aggregates |
 | Phoning home | No telemetry, no update check, no report. The only traffic out of the cluster is image pulls and what lab devices send through an internet gateway |

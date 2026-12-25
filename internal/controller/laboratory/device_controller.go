@@ -113,7 +113,7 @@ type DeviceReconciler struct {
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;delete;patch
 // +kubebuilder:rbac:groups=laboratory.cybericebox.com,resources=connections,verbs=get;list;watch
 
-func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
 	var device laboratoryv1alpha1.Device
 	if err := r.Get(ctx, req.NamespacedName, &device); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -146,6 +146,18 @@ func (r *DeviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	if err := r.syncPodLabels(ctx, &device); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcileStartOrder(ctx, &device); err != nil {
+		return ctrl.Result{}, err
+	}
+	// events move a waiting device; this is for one that was lost
+	if !startReleased(&device) {
+		defer func() {
+			if res.RequeueAfter == 0 {
+				res.RequeueAfter = startOrderFallback
+			}
+		}()
 	}
 
 	if deviceStateEnabled(&device) {
@@ -611,6 +623,7 @@ func (r *DeviceReconciler) workloadTemplateFor(device *laboratoryv1alpha1.Device
 		r.withReadiness(device, &podSpec, mode == launchRun)
 		r.withLauncher(device, &podSpec, annotations, mode, plan)
 	}
+	r.withStartWait(device, &podSpec)
 	// The participant is root in the device: it gets no service account token, the runtime's seccomp profile, and
 	// optionally its own user namespace.
 	hardenPod(&podSpec, false, r.TerminationGraceSeconds)
@@ -935,6 +948,9 @@ func (r *DeviceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&laboratoryv1alpha1.Device{}).
 		Watches(&laboratoryv1alpha1.Lab{}, handler.EnqueueRequestsFromMapFunc(r.devicesForLab)).
+		// A device with startAfter: its dependencies coming up, and its own pod that waits.
+		Watches(&laboratoryv1alpha1.Device{}, handler.EnqueueRequestsFromMapFunc(r.devicesAfterDependency), builder.WithPredicates(dependencyMoved())).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(devicesForStartWaitPod)).
 		Owns(&appsv1.Deployment{}).
 		// Devices with state persistence run as bare Pods owned by the Device.
 		Owns(&corev1.Pod{}).

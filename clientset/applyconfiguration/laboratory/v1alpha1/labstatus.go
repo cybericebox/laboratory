@@ -27,6 +27,9 @@ import (
 //
 // LabStatus defines the observed state of Lab.
 type LabStatusApplyConfiguration struct {
+	// StartReleased are the devices with startAfter that were already let go and are being replaced: the new Device is released at once,
+	// for the start order holds at the start of the whole lab only. Cleared when the lab is started again.
+	StartReleased  []string                                 `json:"startReleased,omitempty"`
 	ScopeInventory []OwnedRuntimeIdentityApplyConfiguration `json:"scopeInventory,omitempty"`
 	ScopeReports   []OwnedRuntimeReportApplyConfiguration   `json:"scopeReports,omitempty"`
 	// Retirement is a fresh acknowledgement distinct from the original stop.
@@ -69,6 +72,16 @@ type LabStatusApplyConfiguration struct {
 // apply.
 func LabStatus() *LabStatusApplyConfiguration {
 	return &LabStatusApplyConfiguration{}
+}
+
+// WithStartReleased adds the given value to the StartReleased field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the StartReleased field.
+func (b *LabStatusApplyConfiguration) WithStartReleased(values ...string) *LabStatusApplyConfiguration {
+	for i := range values {
+		b.StartReleased = append(b.StartReleased, values[i])
+	}
+	return b
 }
 
 // WithScopeInventory adds the given value to the ScopeInventory field in the declarative configuration

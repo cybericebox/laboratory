@@ -175,6 +175,9 @@ type Config struct {
 	// operator's values (operator.baseDomain, operator.publicVPNEndpoint): the chart passes one value to both.
 	BaseDomain        string `env:"BASE_DOMAIN"`
 	PublicVPNEndpoint string `env:"PUBLIC_VPN_ENDPOINT"`
+	// LabBaseNetwork is the address range of the lab networks, the operator's value (chart operator.labBaseNetwork): GetFeatures reports
+	// it. Empty is the default, as for the operator.
+	LabBaseNetwork string `env:"LAB_BASE_NETWORK"`
 	// RegistryAddr is host:port of the registry gate's TLS port as the agent reaches it: snapshot export reads the device snapshots from
 	// it (the same gate that PrewarmImages warms the cache through, Cache.GateAddr). Empty = names.RegistryGateAddr.
 	RegistryAddr string `env:"AGENT_REGISTRY_ADDR"`

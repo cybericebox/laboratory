@@ -416,6 +416,12 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 		if cur == nil {
 			continue // not initialised by the device reconciler yet
 		}
+		if handled, err := s.observeStartOrder(ctx, snap, d, now); handled {
+			if err != nil {
+				logger.Error(err, "record pod state", "device", client.ObjectKeyFromObject(d))
+			}
+			continue
+		}
 		if cur.State != laboratoryv1alpha1.PodStarting && (cur.State != laboratoryv1alpha1.PodFailed || !d.Status.Ready) {
 			continue
 		}
@@ -433,11 +439,18 @@ func (s *Scheduler) observe(ctx context.Context, snap *clusterView, now time.Tim
 			if waitsForNode(pods, cfg.Maximum.Set(), cur.OnBudget) {
 				break // the gang commit decides at the node timeout
 			}
+			if held(d) {
+				break // its pod waits for its dependencies: no startup timeout runs
+			}
 			var extra int32
 			if d.Status.State != nil && d.Status.State.Incarnation > 1 {
 				extra = d.Status.State.Incarnation - 1
 			}
 			dispatched := startupFrom(now, cur.DispatchedAt, pods)
+			// a device with a start order starts when it is released, not when its pod was made
+			if o := d.Status.StartOrder; o != nil && o.ReleasedAt != nil && o.ReleasedAt.After(dispatched) {
+				dispatched = o.ReleasedAt.Time
+			}
 			if failed, f := startupVerdict(now, dispatched, pods, workload, extra, cfg.StartupTimeout, cfg.RestartThreshold); failed {
 				ps.State = laboratoryv1alpha1.PodFailed
 				// the gang got its nodes (or failed otherwise): it is no longer withdrawn in a row
@@ -723,7 +736,7 @@ func (s *Scheduler) devicePod(snap *clusterView, lab *laboratoryv1alpha1.Lab, t 
 	}
 	p.missing = snap.devices[key] == nil
 	if d := snap.devices[key]; d != nil {
-		p.ref = d
+		p.ref, p.held = d, held(d)
 		if sc := d.Status.Scheduling; sc != nil {
 			p.state = sc.State
 			p.recordTimes(sc)
@@ -784,7 +797,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 			switch {
 			case p.state != laboratoryv1alpha1.PodStarting:
 				delete(s.recent, p.key)
-			case !waiting[p]:
+			case holdsSlot(p, waiting):
 				// a pod that waits for a node that may come pulls and runs nothing yet: it holds no slot, so a large gang goes
 				// out whole and the autoscaler sees all of its demand at once (the budget still bounds it)
 				flight++

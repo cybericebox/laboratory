@@ -2,9 +2,8 @@ package vpn
 
 import (
 	"reflect"
+	"slices"
 	"testing"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
 )
@@ -129,32 +128,38 @@ func TestStatisticsRowPerClientAndLabListsReachableConnectors(t *testing.T) {
 	}
 }
 
-func labWithGateways(name string, cidrs map[string]string) laboratoryv1alpha1.Lab {
-	l := laboratoryv1alpha1.Lab{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	for g, cidr := range cidrs {
-		l.Spec.Gateways = append(l.Spec.Gateways, laboratoryv1alpha1.GatewayTemplate{Name: g, Kind: laboratoryv1alpha1.GatewayKindVPN})
-		l.Status.Gateways = append(l.Status.Gateways, laboratoryv1alpha1.GatewayStatus{Name: g, CIDR: cidr})
-	}
-	return l
-}
-
-func TestReachableDestinationsIsTheExactAllowedSet(t *testing.T) {
-	labs := []laboratoryv1alpha1.Lab{
-		labWithGateways("web", map[string]string{"office": "10.8.1.0/24", "dmz": "10.8.2.0/24"}),
-		labWithGateways("ctf", map[string]string{"vpn": "10.8.3.0/24"}),
+// What the VPN pod lets a client reach is exactly what its rules name: nothing for a client without a rule or a group without a
+// policy. The client's own routes hold the whole lab range, so this is the only boundary.
+func TestPermittedDestinationsAreTheExactAllowedSet(t *testing.T) {
+	labs := map[string]LabAccessSnapshot{}
+	for _, l := range []LabAccessSnapshot{
+		{LabName: "web", Gateway: "office", VPNCIDR: "10.8.1.0/24", Ready: true},
+		{LabName: "web", Gateway: "dmz", VPNCIDR: "10.8.2.0/24", Ready: true},
+		{LabName: "ctf", Gateway: "vpn", VPNCIDR: "10.8.3.0/24", Ready: true},
+	} {
+		labs[l.LabName+"/"+l.Gateway] = l
 	}
 	policy := &laboratoryv1alpha1.LabGroupAccessPolicy{Spec: laboratoryv1alpha1.LabGroupAccessPolicySpec{Rules: []laboratoryv1alpha1.LabGroupAccessRule{
 		{Action: laboratoryv1alpha1.LabGroupAccessAllow, ClientNames: []string{"alice"}, LabNames: []string{"web"}, GatewayNames: []string{"office"}, Include: []laboratoryv1alpha1.AccessInclude{{Host: 10, Prefix: 32}}},
 		{Action: laboratoryv1alpha1.LabGroupAccessAllow, ClientNames: []string{"alice"}, LabNames: []string{"ctf"}, GatewayNames: []string{"vpn"}},
 	}}}
-	got := ReachableDestinations(alice[0], labs, policy)
-	if want := []string{"10.8.1.10/32", "10.8.3.0/24"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("AllowedIPs = %v, want %v", got, want)
+	permitted := func(client ClientAccessSnapshot, rules []AccessPolicyRule) []string {
+		var out []string
+		for _, r := range BuildAccessRules([]ClientAccessSnapshot{client}, labs, rules) {
+			if r.Action == AccessAllow {
+				out = append(out, r.DestinationCIDR)
+			}
+		}
+		slices.Sort(out)
+		return out
 	}
-	if got := ReachableDestinations(ClientAccessSnapshot{Name: "bob", AssignedIP: "10.8.0.3/32"}, labs, policy); len(got) != 0 {
+	if got, want := permitted(alice[0], PolicyRules(policy)), []string{"10.8.1.10/32", "10.8.3.0/24"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("permitted = %v, want %v", got, want)
+	}
+	if got := permitted(ClientAccessSnapshot{Name: "bob", AssignedIP: "10.8.0.3/32"}, PolicyRules(policy)); len(got) != 0 {
 		t.Fatalf("bob = %v, a client without a rule reaches nothing", got)
 	}
-	if got := ReachableDestinations(alice[0], labs, nil); got != nil {
+	if got := permitted(alice[0], nil); len(got) != 0 {
 		t.Fatalf("no policy = %v", got)
 	}
 }

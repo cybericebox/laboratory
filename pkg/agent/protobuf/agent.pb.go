@@ -5682,13 +5682,17 @@ func (x *PodScheduling) GetRetryAfterUnixMs() int64 {
 }
 
 // PodFailure explains a pod that did not start: ImagePull | CrashLoop | Unschedulable |
-// StartupTimeout | PodNotCreated | DoesNotFit.
+// StartupTimeout | PodNotCreated | DoesNotFit | DependencyFailed (contract 3.8: a device it starts after did not start, so this one
+// is not started; it is taken back, and the device goes on, if that one becomes ready after all).
 type PodFailure struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
-	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"` // the last error the node reported
-	RestartCount  int32                  `protobuf:"varint,3,opt,name=restart_count,json=restartCount,proto3" json:"restart_count,omitempty"`
-	AtUnixMs      int64                  `protobuf:"varint,4,opt,name=at_unix_ms,json=atUnixMs,proto3" json:"at_unix_ms,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Reason       string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	Message      string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"` // the last error the node reported
+	RestartCount int32                  `protobuf:"varint,3,opt,name=restart_count,json=restartCount,proto3" json:"restart_count,omitempty"`
+	AtUnixMs     int64                  `protobuf:"varint,4,opt,name=at_unix_ms,json=atUnixMs,proto3" json:"at_unix_ms,omitempty"`
+	// DependencyFailed only: the name of the device that did not start, the first cause of a chain: in a -> b -> c (b after a, c after b)
+	// with a failed a, both b and c name a (waiting_for of c names b).
+	Dependency    string `protobuf:"bytes,5,opt,name=dependency,proto3" json:"dependency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5749,6 +5753,13 @@ func (x *PodFailure) GetAtUnixMs() int64 {
 		return x.AtUnixMs
 	}
 	return 0
+}
+
+func (x *PodFailure) GetDependency() string {
+	if x != nil {
+		return x.Dependency
+	}
+	return ""
 }
 
 // LabGroupPod is the scheduling state of a pod the LabGroup runs itself ("vpn", "gateway").
@@ -5887,7 +5898,10 @@ type LabDeviceStatus struct {
 	// Which agents run in the guest of a vm device (contract 3.6); absent for a device that is not a vm and until the launcher has said.
 	Guest *GuestAgentsStatus `protobuf:"bytes,33,opt,name=guest,proto3" json:"guest,omitempty"`
 	// The device was switched off by StopDevices and keeps no pod (ready is false then; the lab does not wait for it).
-	Stopped       bool `protobuf:"varint,40,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	Stopped bool `protobuf:"varint,40,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	// The devices of startAfter this device is still waiting for before its application starts (contract 3.8); empty once it was let go.
+	// The device is not ready meanwhile.
+	WaitingFor    []string `protobuf:"bytes,41,rep,name=waiting_for,json=waitingFor,proto3" json:"waiting_for,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6067,6 +6081,13 @@ func (x *LabDeviceStatus) GetStopped() bool {
 		return x.Stopped
 	}
 	return false
+}
+
+func (x *LabDeviceStatus) GetWaitingFor() []string {
+	if x != nil {
+		return x.WaitingFor
+	}
+	return nil
 }
 
 // GuestAgentsStatus is what the launcher sees of the agents in a vm guest (contract 3.6). The guest owns both ends of the ports, so it is for
@@ -6268,6 +6289,8 @@ func (x *LabConnectionStatus) GetReady() bool {
 // the host of its console, https://<device>-<code>t.<endpoints.labs_domain>. Every access host is one label <device>-<code><kind>; the
 // last character is the kind of access (w web, t console, v vnc, r rdp), which is the lab's private encoding: a caller never parses the host, it
 // takes the link and its kind from this entry (protocol + url). url is empty until the device has its code; no link is built by the caller.
+// A terminal access without a user in spec_json opens as the user of the image (contract 3.8), also on a device whose container starts as
+// root and drops to devices[].service.user; a named user, root included, is used as named.
 // protocol "vnc" (contract 2.9) is the screen of a vm device, the same way: port 0, url https://<device>-<code>v.<endpoints.labs_domain>. The page
 // of that host takes a grant of kind "vnc" (not "console") posted to its /_auth, signed for exactly that host like the console grant.
 type LabAccessEntry struct {
@@ -6474,7 +6497,9 @@ type LabGroupClientStatus struct {
 	Ready      bool                   `protobuf:"varint,3,opt,name=ready,proto3" json:"ready,omitempty"`
 	// Assembled WireGuard client config. In the CreateLabGroupClients answer the agent
 	// fills in the real private key it generated; everywhere else it carries the
-	// placeholder (the cluster never holds the private key).
+	// placeholder (the cluster never holds the private key). AllowedIPs of the config is the whole lab range
+	// (FeaturesResponse.lab_base_network; contract 3.7), so the config does not change with labs or access rules; what the client
+	// reaches is decided by the VPN server.
 	Config        string                    `protobuf:"bytes,4,opt,name=config,proto3" json:"config,omitempty"`
 	Statistics    *LabGroupClientStatistics `protobuf:"bytes,5,opt,name=statistics,proto3" json:"statistics,omitempty"` // live WireGuard peer stats (bytes + handshake)
 	unknownFields protoimpl.UnknownFields
@@ -8158,6 +8183,14 @@ type FeaturesResponse struct {
 	// Console ports and console cables (contract 3.1; chart consoleCables.enabled). Absent = an agent older than the field: no ports, no
 	// cables. When enabled is false a lab with a console or serial port or a console cable is refused (reason CONSOLE_CABLES_UNAVAILABLE).
 	ConsoleCables *ConsoleCablesFeature `protobuf:"bytes,25,opt,name=console_cables,json=consoleCables,proto3" json:"console_cables,omitempty"`
+	// The one address range the laboratory takes for its own networks (chart operator.labBaseNetwork, contract 3.7): the VPN client subnets
+	// and the /24 of every lab gateway come from it. An IPv4 CIDR, "10.128.0.0/9" (the standard range) unless the chart sets another. An
+	// address written into a lab that falls in it can collide with these networks, so a platform warns the author. Empty = an agent older
+	// than the field: the range is not reported.
+	LabBaseNetwork string `protobuf:"bytes,26,opt,name=lab_base_network,json=labBaseNetwork,proto3" json:"lab_base_network,omitempty"`
+	// The start order of the devices of a lab (contract 3.8): Lab.spec devices[].startAfter. Absent or enabled false: never send
+	// startAfter, an older laboratory drops the field without a word and starts every device at once.
+	StartOrder    *StartOrderFeature `protobuf:"bytes,27,opt,name=start_order,json=startOrder,proto3" json:"start_order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8360,6 +8393,79 @@ func (x *FeaturesResponse) GetConsoleCables() *ConsoleCablesFeature {
 	return nil
 }
 
+func (x *FeaturesResponse) GetLabBaseNetwork() string {
+	if x != nil {
+		return x.LabBaseNetwork
+	}
+	return ""
+}
+
+func (x *FeaturesResponse) GetStartOrder() *StartOrderFeature {
+	if x != nil {
+		return x.StartOrder
+	}
+	return nil
+}
+
+// StartOrderFeature: a device with startAfter (in LabVariant.spec_json: "devices":[{"name":"web","startAfter":["db"]}]) starts only when all
+// the devices it names are ready: ready as LabDeviceStatus.ready says it (its web port answers, /run/ready exists or its bootstrap succeeded;
+// a container device without such a condition and a microvm: running; a vm: its machine runs, the guest may still be booting). The order
+// holds at the start of the whole lab only (the first start, and a start after a stop of the whole lab): a restart, reset or crash of one
+// device waits for nothing and touches no other. Both ends are devices that run a pod (container, microvm, vm), never a switch, hub or
+// gateway. A wrong list (an unknown name, the device itself, a name twice, more than max_dependencies names, a switch or hub, a cycle) is
+// refused with InvalidArgument and the ErrorInfo reason START_ORDER_INVALID.
+type StartOrderFeature struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Enabled         bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	MaxDependencies int32                  `protobuf:"varint,2,opt,name=max_dependencies,json=maxDependencies,proto3" json:"max_dependencies,omitempty"` // the most names one startAfter may have
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *StartOrderFeature) Reset() {
+	*x = StartOrderFeature{}
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartOrderFeature) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartOrderFeature) ProtoMessage() {}
+
+func (x *StartOrderFeature) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartOrderFeature.ProtoReflect.Descriptor instead.
+func (*StartOrderFeature) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *StartOrderFeature) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *StartOrderFeature) GetMaxDependencies() int32 {
+	if x != nil {
+		return x.MaxDependencies
+	}
+	return 0
+}
+
 // ConsoleCablesFeature: whether a lab may declare console ports, serial ports and console cables, and their limits. A spec whose ports or
 // cables break the rules (an end that is not a port of that kind, two cables on one port, a port named like an interface, two stdio
 // consoles on one device, ports on a device that is not a container) is refused with InvalidArgument and the ErrorInfo reason
@@ -8380,7 +8486,7 @@ type ConsoleCablesFeature struct {
 
 func (x *ConsoleCablesFeature) Reset() {
 	*x = ConsoleCablesFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[92]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8392,7 +8498,7 @@ func (x *ConsoleCablesFeature) String() string {
 func (*ConsoleCablesFeature) ProtoMessage() {}
 
 func (x *ConsoleCablesFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[92]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8405,7 +8511,7 @@ func (x *ConsoleCablesFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsoleCablesFeature.ProtoReflect.Descriptor instead.
 func (*ConsoleCablesFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{92}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ConsoleCablesFeature) GetEnabled() bool {
@@ -8448,7 +8554,7 @@ type AllowedRegistriesFeature struct {
 
 func (x *AllowedRegistriesFeature) Reset() {
 	*x = AllowedRegistriesFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[93]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8460,7 +8566,7 @@ func (x *AllowedRegistriesFeature) String() string {
 func (*AllowedRegistriesFeature) ProtoMessage() {}
 
 func (x *AllowedRegistriesFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[93]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8473,7 +8579,7 @@ func (x *AllowedRegistriesFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllowedRegistriesFeature.ProtoReflect.Descriptor instead.
 func (*AllowedRegistriesFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{93}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *AllowedRegistriesFeature) GetAny() bool {
@@ -8510,7 +8616,7 @@ type ActivityFeature struct {
 
 func (x *ActivityFeature) Reset() {
 	*x = ActivityFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[94]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8522,7 +8628,7 @@ func (x *ActivityFeature) String() string {
 func (*ActivityFeature) ProtoMessage() {}
 
 func (x *ActivityFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[94]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8535,7 +8641,7 @@ func (x *ActivityFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityFeature.ProtoReflect.Descriptor instead.
 func (*ActivityFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{94}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ActivityFeature) GetEnabled() bool {
@@ -8591,7 +8697,7 @@ type VPNFeature struct {
 
 func (x *VPNFeature) Reset() {
 	*x = VPNFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[95]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8603,7 +8709,7 @@ func (x *VPNFeature) String() string {
 func (*VPNFeature) ProtoMessage() {}
 
 func (x *VPNFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[95]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8616,7 +8722,7 @@ func (x *VPNFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VPNFeature.ProtoReflect.Descriptor instead.
 func (*VPNFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{95}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *VPNFeature) GetReverseConnections() bool {
@@ -8652,7 +8758,7 @@ type InternetFeature struct {
 
 func (x *InternetFeature) Reset() {
 	*x = InternetFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[96]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8664,7 +8770,7 @@ func (x *InternetFeature) String() string {
 func (*InternetFeature) ProtoMessage() {}
 
 func (x *InternetFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[96]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8677,7 +8783,7 @@ func (x *InternetFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InternetFeature.ProtoReflect.Descriptor instead.
 func (*InternetFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{96}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *InternetFeature) GetEnabled() bool {
@@ -8704,7 +8810,7 @@ type ChecksFeature struct {
 
 func (x *ChecksFeature) Reset() {
 	*x = ChecksFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[97]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8716,7 +8822,7 @@ func (x *ChecksFeature) String() string {
 func (*ChecksFeature) ProtoMessage() {}
 
 func (x *ChecksFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[97]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8729,7 +8835,7 @@ func (x *ChecksFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChecksFeature.ProtoReflect.Descriptor instead.
 func (*ChecksFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{97}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ChecksFeature) GetEnabled() bool {
@@ -8801,7 +8907,7 @@ type AccessFeature struct {
 
 func (x *AccessFeature) Reset() {
 	*x = AccessFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[98]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8813,7 +8919,7 @@ func (x *AccessFeature) String() string {
 func (*AccessFeature) ProtoMessage() {}
 
 func (x *AccessFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[98]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8826,7 +8932,7 @@ func (x *AccessFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccessFeature.ProtoReflect.Descriptor instead.
 func (*AccessFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{98}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *AccessFeature) GetHttp() bool {
@@ -8872,7 +8978,7 @@ type BootstrapFeature struct {
 
 func (x *BootstrapFeature) Reset() {
 	*x = BootstrapFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[99]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8884,7 +8990,7 @@ func (x *BootstrapFeature) String() string {
 func (*BootstrapFeature) ProtoMessage() {}
 
 func (x *BootstrapFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[99]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8897,7 +9003,7 @@ func (x *BootstrapFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BootstrapFeature.ProtoReflect.Descriptor instead.
 func (*BootstrapFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{99}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *BootstrapFeature) GetMaxScriptBytes() int32 {
@@ -8956,7 +9062,7 @@ type GroupLimitsFeature struct {
 
 func (x *GroupLimitsFeature) Reset() {
 	*x = GroupLimitsFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[100]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8968,7 +9074,7 @@ func (x *GroupLimitsFeature) String() string {
 func (*GroupLimitsFeature) ProtoMessage() {}
 
 func (x *GroupLimitsFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[100]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8981,7 +9087,7 @@ func (x *GroupLimitsFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupLimitsFeature.ProtoReflect.Descriptor instead.
 func (*GroupLimitsFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{100}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *GroupLimitsFeature) GetMaxUsers() int32 {
@@ -9026,7 +9132,7 @@ type ReservationsFeature struct {
 
 func (x *ReservationsFeature) Reset() {
 	*x = ReservationsFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[101]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9038,7 +9144,7 @@ func (x *ReservationsFeature) String() string {
 func (*ReservationsFeature) ProtoMessage() {}
 
 func (x *ReservationsFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[101]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9051,7 +9157,7 @@ func (x *ReservationsFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReservationsFeature.ProtoReflect.Descriptor instead.
 func (*ReservationsFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{101}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *ReservationsFeature) GetRequired() bool {
@@ -9084,7 +9190,7 @@ type PodSizing struct {
 
 func (x *PodSizing) Reset() {
 	*x = PodSizing{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[102]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9096,7 +9202,7 @@ func (x *PodSizing) String() string {
 func (*PodSizing) ProtoMessage() {}
 
 func (x *PodSizing) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[102]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9109,7 +9215,7 @@ func (x *PodSizing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PodSizing.ProtoReflect.Descriptor instead.
 func (*PodSizing) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{102}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *PodSizing) GetBaseCpuMillicores() int64 {
@@ -9162,7 +9268,7 @@ type GroupPodsFeature struct {
 
 func (x *GroupPodsFeature) Reset() {
 	*x = GroupPodsFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[103]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9174,7 +9280,7 @@ func (x *GroupPodsFeature) String() string {
 func (*GroupPodsFeature) ProtoMessage() {}
 
 func (x *GroupPodsFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[103]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9187,7 +9293,7 @@ func (x *GroupPodsFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupPodsFeature.ProtoReflect.Descriptor instead.
 func (*GroupPodsFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{103}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *GroupPodsFeature) GetVpn() *PodSizing {
@@ -9240,7 +9346,7 @@ type DeviceConstants struct {
 
 func (x *DeviceConstants) Reset() {
 	*x = DeviceConstants{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[104]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9252,7 +9358,7 @@ func (x *DeviceConstants) String() string {
 func (*DeviceConstants) ProtoMessage() {}
 
 func (x *DeviceConstants) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[104]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9265,7 +9371,7 @@ func (x *DeviceConstants) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceConstants.ProtoReflect.Descriptor instead.
 func (*DeviceConstants) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{104}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *DeviceConstants) GetMaxInterfacesPerContainer() int32 {
@@ -9316,7 +9422,7 @@ type TenantQuotaFeature struct {
 
 func (x *TenantQuotaFeature) Reset() {
 	*x = TenantQuotaFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[105]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9328,7 +9434,7 @@ func (x *TenantQuotaFeature) String() string {
 func (*TenantQuotaFeature) ProtoMessage() {}
 
 func (x *TenantQuotaFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[105]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9341,7 +9447,7 @@ func (x *TenantQuotaFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantQuotaFeature.ProtoReflect.Descriptor instead.
 func (*TenantQuotaFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{105}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *TenantQuotaFeature) GetHasCpuQuota() bool {
@@ -9388,7 +9494,7 @@ type LimitsFeature struct {
 
 func (x *LimitsFeature) Reset() {
 	*x = LimitsFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[106]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9400,7 +9506,7 @@ func (x *LimitsFeature) String() string {
 func (*LimitsFeature) ProtoMessage() {}
 
 func (x *LimitsFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[106]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9413,7 +9519,7 @@ func (x *LimitsFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LimitsFeature.ProtoReflect.Descriptor instead.
 func (*LimitsFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{106}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *LimitsFeature) GetDevice() *DeviceLimits {
@@ -9456,7 +9562,7 @@ type DeviceLimits struct {
 
 func (x *DeviceLimits) Reset() {
 	*x = DeviceLimits{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[107]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9468,7 +9574,7 @@ func (x *DeviceLimits) String() string {
 func (*DeviceLimits) ProtoMessage() {}
 
 func (x *DeviceLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[107]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9481,7 +9587,7 @@ func (x *DeviceLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceLimits.ProtoReflect.Descriptor instead.
 func (*DeviceLimits) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{107}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *DeviceLimits) GetMaxCpuMillicores() int64 {
@@ -9522,7 +9628,7 @@ type LabLimits struct {
 
 func (x *LabLimits) Reset() {
 	*x = LabLimits{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[108]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9534,7 +9640,7 @@ func (x *LabLimits) String() string {
 func (*LabLimits) ProtoMessage() {}
 
 func (x *LabLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[108]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9547,7 +9653,7 @@ func (x *LabLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LabLimits.ProtoReflect.Descriptor instead.
 func (*LabLimits) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{108}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *LabLimits) GetMaxDevices() int32 {
@@ -9569,7 +9675,7 @@ type GroupLimits struct {
 
 func (x *GroupLimits) Reset() {
 	*x = GroupLimits{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[109]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9581,7 +9687,7 @@ func (x *GroupLimits) String() string {
 func (*GroupLimits) ProtoMessage() {}
 
 func (x *GroupLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[109]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9594,7 +9700,7 @@ func (x *GroupLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupLimits.ProtoReflect.Descriptor instead.
 func (*GroupLimits) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{109}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *GroupLimits) GetMaxLabs() int32 {
@@ -9628,7 +9734,7 @@ type TenantLimits struct {
 
 func (x *TenantLimits) Reset() {
 	*x = TenantLimits{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[110]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9640,7 +9746,7 @@ func (x *TenantLimits) String() string {
 func (*TenantLimits) ProtoMessage() {}
 
 func (x *TenantLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[110]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9653,7 +9759,7 @@ func (x *TenantLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantLimits.ProtoReflect.Descriptor instead.
 func (*TenantLimits) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{110}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *TenantLimits) GetMaxLabs() int32 {
@@ -9676,7 +9782,7 @@ type ProxyFeature struct {
 
 func (x *ProxyFeature) Reset() {
 	*x = ProxyFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[111]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9688,7 +9794,7 @@ func (x *ProxyFeature) String() string {
 func (*ProxyFeature) ProtoMessage() {}
 
 func (x *ProxyFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[111]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9701,7 +9807,7 @@ func (x *ProxyFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProxyFeature.ProtoReflect.Descriptor instead.
 func (*ProxyFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{111}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ProxyFeature) GetGrantMaxTtlSeconds() int64 {
@@ -9747,7 +9853,7 @@ type StatePersistenceFeature struct {
 
 func (x *StatePersistenceFeature) Reset() {
 	*x = StatePersistenceFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[112]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9759,7 +9865,7 @@ func (x *StatePersistenceFeature) String() string {
 func (*StatePersistenceFeature) ProtoMessage() {}
 
 func (x *StatePersistenceFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[112]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9772,7 +9878,7 @@ func (x *StatePersistenceFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatePersistenceFeature.ProtoReflect.Descriptor instead.
 func (*StatePersistenceFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{112}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *StatePersistenceFeature) GetAvailable() bool {
@@ -9857,7 +9963,7 @@ type ImageCacheFeature struct {
 
 func (x *ImageCacheFeature) Reset() {
 	*x = ImageCacheFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[113]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9869,7 +9975,7 @@ func (x *ImageCacheFeature) String() string {
 func (*ImageCacheFeature) ProtoMessage() {}
 
 func (x *ImageCacheFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[113]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9882,7 +9988,7 @@ func (x *ImageCacheFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageCacheFeature.ProtoReflect.Descriptor instead.
 func (*ImageCacheFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{113}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *ImageCacheFeature) GetEnabled() bool {
@@ -9914,7 +10020,7 @@ type SchedulerFeature struct {
 
 func (x *SchedulerFeature) Reset() {
 	*x = SchedulerFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[114]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9926,7 +10032,7 @@ func (x *SchedulerFeature) String() string {
 func (*SchedulerFeature) ProtoMessage() {}
 
 func (x *SchedulerFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[114]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9939,7 +10045,7 @@ func (x *SchedulerFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SchedulerFeature.ProtoReflect.Descriptor instead.
 func (*SchedulerFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{114}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *SchedulerFeature) GetEnabled() bool {
@@ -9976,7 +10082,7 @@ type EndpointsFeature struct {
 
 func (x *EndpointsFeature) Reset() {
 	*x = EndpointsFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[115]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9988,7 +10094,7 @@ func (x *EndpointsFeature) String() string {
 func (*EndpointsFeature) ProtoMessage() {}
 
 func (x *EndpointsFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[115]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10001,7 +10107,7 @@ func (x *EndpointsFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndpointsFeature.ProtoReflect.Descriptor instead.
 func (*EndpointsFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{115}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *EndpointsFeature) GetLabsDomain() string {
@@ -10031,7 +10137,7 @@ type CertificateFeature struct {
 
 func (x *CertificateFeature) Reset() {
 	*x = CertificateFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[116]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10043,7 +10149,7 @@ func (x *CertificateFeature) String() string {
 func (*CertificateFeature) ProtoMessage() {}
 
 func (x *CertificateFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[116]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10056,7 +10162,7 @@ func (x *CertificateFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateFeature.ProtoReflect.Descriptor instead.
 func (*CertificateFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{116}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *CertificateFeature) GetNotAfterUnix() int64 {
@@ -10093,7 +10199,7 @@ type ErrorJournal struct {
 
 func (x *ErrorJournal) Reset() {
 	*x = ErrorJournal{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[117]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10105,7 +10211,7 @@ func (x *ErrorJournal) String() string {
 func (*ErrorJournal) ProtoMessage() {}
 
 func (x *ErrorJournal) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[117]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10118,7 +10224,7 @@ func (x *ErrorJournal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorJournal.ProtoReflect.Descriptor instead.
 func (*ErrorJournal) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{117}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *ErrorJournal) GetWindowStartUnixMs() int64 {
@@ -10170,7 +10276,7 @@ type ComponentErrors struct {
 
 func (x *ComponentErrors) Reset() {
 	*x = ComponentErrors{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[118]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10182,7 +10288,7 @@ func (x *ComponentErrors) String() string {
 func (*ComponentErrors) ProtoMessage() {}
 
 func (x *ComponentErrors) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[118]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10195,7 +10301,7 @@ func (x *ComponentErrors) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComponentErrors.ProtoReflect.Descriptor instead.
 func (*ComponentErrors) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{118}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *ComponentErrors) GetComponent() string {
@@ -10240,7 +10346,7 @@ type ErrorGroup struct {
 
 func (x *ErrorGroup) Reset() {
 	*x = ErrorGroup{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[119]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10252,7 +10358,7 @@ func (x *ErrorGroup) String() string {
 func (*ErrorGroup) ProtoMessage() {}
 
 func (x *ErrorGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[119]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10265,7 +10371,7 @@ func (x *ErrorGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorGroup.ProtoReflect.Descriptor instead.
 func (*ErrorGroup) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{119}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *ErrorGroup) GetFingerprint() string {
@@ -10334,7 +10440,7 @@ type DeployFailure struct {
 
 func (x *DeployFailure) Reset() {
 	*x = DeployFailure{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[120]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10346,7 +10452,7 @@ func (x *DeployFailure) String() string {
 func (*DeployFailure) ProtoMessage() {}
 
 func (x *DeployFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[120]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10359,7 +10465,7 @@ func (x *DeployFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeployFailure.ProtoReflect.Descriptor instead.
 func (*DeployFailure) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{120}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *DeployFailure) GetLabGroup() string {
@@ -10416,7 +10522,7 @@ type PrewarmImagesRequest struct {
 
 func (x *PrewarmImagesRequest) Reset() {
 	*x = PrewarmImagesRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[121]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10428,7 +10534,7 @@ func (x *PrewarmImagesRequest) String() string {
 func (*PrewarmImagesRequest) ProtoMessage() {}
 
 func (x *PrewarmImagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[121]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10441,7 +10547,7 @@ func (x *PrewarmImagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrewarmImagesRequest.ProtoReflect.Descriptor instead.
 func (*PrewarmImagesRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{121}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *PrewarmImagesRequest) GetImages() []string {
@@ -10473,7 +10579,7 @@ type PrewarmImageStatus struct {
 
 func (x *PrewarmImageStatus) Reset() {
 	*x = PrewarmImageStatus{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[122]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10485,7 +10591,7 @@ func (x *PrewarmImageStatus) String() string {
 func (*PrewarmImageStatus) ProtoMessage() {}
 
 func (x *PrewarmImageStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[122]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10498,7 +10604,7 @@ func (x *PrewarmImageStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrewarmImageStatus.ProtoReflect.Descriptor instead.
 func (*PrewarmImageStatus) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{122}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *PrewarmImageStatus) GetImage() string {
@@ -10545,7 +10651,7 @@ type PrewarmImagesResult struct {
 
 func (x *PrewarmImagesResult) Reset() {
 	*x = PrewarmImagesResult{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[123]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10557,7 +10663,7 @@ func (x *PrewarmImagesResult) String() string {
 func (*PrewarmImagesResult) ProtoMessage() {}
 
 func (x *PrewarmImagesResult) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[123]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10570,7 +10676,7 @@ func (x *PrewarmImagesResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrewarmImagesResult.ProtoReflect.Descriptor instead.
 func (*PrewarmImagesResult) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{123}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *PrewarmImagesResult) GetImages() []*PrewarmImageStatus {
@@ -10592,7 +10698,7 @@ type EnrollRequest struct {
 
 func (x *EnrollRequest) Reset() {
 	*x = EnrollRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[124]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10604,7 +10710,7 @@ func (x *EnrollRequest) String() string {
 func (*EnrollRequest) ProtoMessage() {}
 
 func (x *EnrollRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[124]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10617,7 +10723,7 @@ func (x *EnrollRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollRequest.ProtoReflect.Descriptor instead.
 func (*EnrollRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{124}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *EnrollRequest) GetToken() string {
@@ -10657,7 +10763,7 @@ type RenewCertificateRequest struct {
 
 func (x *RenewCertificateRequest) Reset() {
 	*x = RenewCertificateRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[125]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10669,7 +10775,7 @@ func (x *RenewCertificateRequest) String() string {
 func (*RenewCertificateRequest) ProtoMessage() {}
 
 func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[125]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10682,7 +10788,7 @@ func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateRequest.ProtoReflect.Descriptor instead.
 func (*RenewCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{125}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *RenewCertificateRequest) GetCsrPem() string {
@@ -10703,7 +10809,7 @@ type CertificateResponse struct {
 
 func (x *CertificateResponse) Reset() {
 	*x = CertificateResponse{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[126]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10715,7 +10821,7 @@ func (x *CertificateResponse) String() string {
 func (*CertificateResponse) ProtoMessage() {}
 
 func (x *CertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[126]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10728,7 +10834,7 @@ func (x *CertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateResponse.ProtoReflect.Descriptor instead.
 func (*CertificateResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{126}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *CertificateResponse) GetCertificatePem() string {
@@ -10762,7 +10868,7 @@ type RotateAccessKeyRequest struct {
 
 func (x *RotateAccessKeyRequest) Reset() {
 	*x = RotateAccessKeyRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[127]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10774,7 +10880,7 @@ func (x *RotateAccessKeyRequest) String() string {
 func (*RotateAccessKeyRequest) ProtoMessage() {}
 
 func (x *RotateAccessKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[127]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10787,7 +10893,7 @@ func (x *RotateAccessKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotateAccessKeyRequest.ProtoReflect.Descriptor instead.
 func (*RotateAccessKeyRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{127}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *RotateAccessKeyRequest) GetPublicKeyPem() string {
@@ -10813,7 +10919,7 @@ type RemoveAccessKeyRequest struct {
 
 func (x *RemoveAccessKeyRequest) Reset() {
 	*x = RemoveAccessKeyRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[128]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10825,7 +10931,7 @@ func (x *RemoveAccessKeyRequest) String() string {
 func (*RemoveAccessKeyRequest) ProtoMessage() {}
 
 func (x *RemoveAccessKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[128]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10838,7 +10944,7 @@ func (x *RemoveAccessKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveAccessKeyRequest.ProtoReflect.Descriptor instead.
 func (*RemoveAccessKeyRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{128}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *RemoveAccessKeyRequest) GetKeyId() string {
@@ -10858,7 +10964,7 @@ type DeviceSnapshotRequest struct {
 
 func (x *DeviceSnapshotRequest) Reset() {
 	*x = DeviceSnapshotRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[129]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10870,7 +10976,7 @@ func (x *DeviceSnapshotRequest) String() string {
 func (*DeviceSnapshotRequest) ProtoMessage() {}
 
 func (x *DeviceSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[129]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10883,7 +10989,7 @@ func (x *DeviceSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*DeviceSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{129}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *DeviceSnapshotRequest) GetRef() *ItemRef {
@@ -10910,7 +11016,7 @@ type SnapshotChunk struct {
 
 func (x *SnapshotChunk) Reset() {
 	*x = SnapshotChunk{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[130]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10922,7 +11028,7 @@ func (x *SnapshotChunk) String() string {
 func (*SnapshotChunk) ProtoMessage() {}
 
 func (x *SnapshotChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[130]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10935,7 +11041,7 @@ func (x *SnapshotChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotChunk.ProtoReflect.Descriptor instead.
 func (*SnapshotChunk) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{130}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *SnapshotChunk) GetContent() isSnapshotChunk_Content {
@@ -11027,7 +11133,7 @@ type SnapshotMeta struct {
 
 func (x *SnapshotMeta) Reset() {
 	*x = SnapshotMeta{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[131]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11039,7 +11145,7 @@ func (x *SnapshotMeta) String() string {
 func (*SnapshotMeta) ProtoMessage() {}
 
 func (x *SnapshotMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[131]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11052,7 +11158,7 @@ func (x *SnapshotMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotMeta.ProtoReflect.Descriptor instead.
 func (*SnapshotMeta) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{131}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *SnapshotMeta) GetRef() *ItemRef {
@@ -11150,7 +11256,7 @@ type SnapshotTrailer struct {
 
 func (x *SnapshotTrailer) Reset() {
 	*x = SnapshotTrailer{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[132]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11162,7 +11268,7 @@ func (x *SnapshotTrailer) String() string {
 func (*SnapshotTrailer) ProtoMessage() {}
 
 func (x *SnapshotTrailer) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[132]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11175,7 +11281,7 @@ func (x *SnapshotTrailer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotTrailer.ProtoReflect.Descriptor instead.
 func (*SnapshotTrailer) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{132}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *SnapshotTrailer) GetCompressedBytes() int64 {
@@ -11201,7 +11307,7 @@ type ListMaintenanceWindowsRequest struct {
 
 func (x *ListMaintenanceWindowsRequest) Reset() {
 	*x = ListMaintenanceWindowsRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[133]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11213,7 +11319,7 @@ func (x *ListMaintenanceWindowsRequest) String() string {
 func (*ListMaintenanceWindowsRequest) ProtoMessage() {}
 
 func (x *ListMaintenanceWindowsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[133]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11226,7 +11332,7 @@ func (x *ListMaintenanceWindowsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMaintenanceWindowsRequest.ProtoReflect.Descriptor instead.
 func (*ListMaintenanceWindowsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{133}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *ListMaintenanceWindowsRequest) GetIncludePast() bool {
@@ -11258,7 +11364,7 @@ type MaintenanceWindow struct {
 
 func (x *MaintenanceWindow) Reset() {
 	*x = MaintenanceWindow{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[134]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11270,7 +11376,7 @@ func (x *MaintenanceWindow) String() string {
 func (*MaintenanceWindow) ProtoMessage() {}
 
 func (x *MaintenanceWindow) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[134]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11283,7 +11389,7 @@ func (x *MaintenanceWindow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintenanceWindow.ProtoReflect.Descriptor instead.
 func (*MaintenanceWindow) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{134}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *MaintenanceWindow) GetName() string {
@@ -11358,7 +11464,7 @@ type MaintenanceWindowList struct {
 
 func (x *MaintenanceWindowList) Reset() {
 	*x = MaintenanceWindowList{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[135]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11370,7 +11476,7 @@ func (x *MaintenanceWindowList) String() string {
 func (*MaintenanceWindowList) ProtoMessage() {}
 
 func (x *MaintenanceWindowList) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[135]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11383,7 +11489,7 @@ func (x *MaintenanceWindowList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintenanceWindowList.ProtoReflect.Descriptor instead.
 func (*MaintenanceWindowList) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{135}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *MaintenanceWindowList) GetItems() []*MaintenanceWindow {
@@ -11405,7 +11511,7 @@ type LabLifecycleTarget struct {
 
 func (x *LabLifecycleTarget) Reset() {
 	*x = LabLifecycleTarget{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[136]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11417,7 +11523,7 @@ func (x *LabLifecycleTarget) String() string {
 func (*LabLifecycleTarget) ProtoMessage() {}
 
 func (x *LabLifecycleTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[136]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11430,7 +11536,7 @@ func (x *LabLifecycleTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LabLifecycleTarget.ProtoReflect.Descriptor instead.
 func (*LabLifecycleTarget) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{136}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *LabLifecycleTarget) GetRef() *ItemRef {
@@ -11473,7 +11579,7 @@ type StopLabItem struct {
 
 func (x *StopLabItem) Reset() {
 	*x = StopLabItem{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[137]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11485,7 +11591,7 @@ func (x *StopLabItem) String() string {
 func (*StopLabItem) ProtoMessage() {}
 
 func (x *StopLabItem) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[137]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11498,7 +11604,7 @@ func (x *StopLabItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopLabItem.ProtoReflect.Descriptor instead.
 func (*StopLabItem) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{137}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *StopLabItem) GetTarget() *LabLifecycleTarget {
@@ -11538,7 +11644,7 @@ type StopLabsRequest struct {
 
 func (x *StopLabsRequest) Reset() {
 	*x = StopLabsRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[138]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11550,7 +11656,7 @@ func (x *StopLabsRequest) String() string {
 func (*StopLabsRequest) ProtoMessage() {}
 
 func (x *StopLabsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[138]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11563,7 +11669,7 @@ func (x *StopLabsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopLabsRequest.ProtoReflect.Descriptor instead.
 func (*StopLabsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{138}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *StopLabsRequest) GetItems() []*StopLabItem {
@@ -11582,7 +11688,7 @@ type StartLabsRequest struct {
 
 func (x *StartLabsRequest) Reset() {
 	*x = StartLabsRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[139]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11594,7 +11700,7 @@ func (x *StartLabsRequest) String() string {
 func (*StartLabsRequest) ProtoMessage() {}
 
 func (x *StartLabsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[139]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11607,7 +11713,7 @@ func (x *StartLabsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartLabsRequest.ProtoReflect.Descriptor instead.
 func (*StartLabsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{139}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *StartLabsRequest) GetItems() []*LabLifecycleTarget {
@@ -11641,7 +11747,7 @@ type LabLifecycleStatus struct {
 
 func (x *LabLifecycleStatus) Reset() {
 	*x = LabLifecycleStatus{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[140]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11653,7 +11759,7 @@ func (x *LabLifecycleStatus) String() string {
 func (*LabLifecycleStatus) ProtoMessage() {}
 
 func (x *LabLifecycleStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[140]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11666,7 +11772,7 @@ func (x *LabLifecycleStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LabLifecycleStatus.ProtoReflect.Descriptor instead.
 func (*LabLifecycleStatus) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{140}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *LabLifecycleStatus) GetDesiredState() string {
@@ -11791,7 +11897,7 @@ type ResourceAmounts struct {
 
 func (x *ResourceAmounts) Reset() {
 	*x = ResourceAmounts{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[141]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11803,7 +11909,7 @@ func (x *ResourceAmounts) String() string {
 func (*ResourceAmounts) ProtoMessage() {}
 
 func (x *ResourceAmounts) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[141]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11816,7 +11922,7 @@ func (x *ResourceAmounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceAmounts.ProtoReflect.Descriptor instead.
 func (*ResourceAmounts) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{141}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *ResourceAmounts) GetCpuMillicores() int64 {
@@ -11856,7 +11962,7 @@ type ResourceAllocation struct {
 
 func (x *ResourceAllocation) Reset() {
 	*x = ResourceAllocation{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[142]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11868,7 +11974,7 @@ func (x *ResourceAllocation) String() string {
 func (*ResourceAllocation) ProtoMessage() {}
 
 func (x *ResourceAllocation) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[142]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11881,7 +11987,7 @@ func (x *ResourceAllocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceAllocation.ProtoReflect.Descriptor instead.
 func (*ResourceAllocation) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{142}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *ResourceAllocation) GetConfiguredRequests() *ResourceAmounts {
@@ -12002,7 +12108,7 @@ type LifecycleFeature struct {
 
 func (x *LifecycleFeature) Reset() {
 	*x = LifecycleFeature{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[143]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12014,7 +12120,7 @@ func (x *LifecycleFeature) String() string {
 func (*LifecycleFeature) ProtoMessage() {}
 
 func (x *LifecycleFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[143]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12027,7 +12133,7 @@ func (x *LifecycleFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LifecycleFeature.ProtoReflect.Descriptor instead.
 func (*LifecycleFeature) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{143}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *LifecycleFeature) GetPerLabStop() bool {
@@ -12082,7 +12188,7 @@ type GroupPodsSizingV2 struct {
 
 func (x *GroupPodsSizingV2) Reset() {
 	*x = GroupPodsSizingV2{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[144]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12094,7 +12200,7 @@ func (x *GroupPodsSizingV2) String() string {
 func (*GroupPodsSizingV2) ProtoMessage() {}
 
 func (x *GroupPodsSizingV2) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[144]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12107,7 +12213,7 @@ func (x *GroupPodsSizingV2) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupPodsSizingV2.ProtoReflect.Descriptor instead.
 func (*GroupPodsSizingV2) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{144}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *GroupPodsSizingV2) GetProfiles() []*GroupPodsSizingProfile {
@@ -12132,7 +12238,7 @@ type GroupPodsSizingProfile struct {
 
 func (x *GroupPodsSizingProfile) Reset() {
 	*x = GroupPodsSizingProfile{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[145]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12144,7 +12250,7 @@ func (x *GroupPodsSizingProfile) String() string {
 func (*GroupPodsSizingProfile) ProtoMessage() {}
 
 func (x *GroupPodsSizingProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[145]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12157,7 +12263,7 @@ func (x *GroupPodsSizingProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupPodsSizingProfile.ProtoReflect.Descriptor instead.
 func (*GroupPodsSizingProfile) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{145}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *GroupPodsSizingProfile) GetId() string {
@@ -12222,7 +12328,7 @@ type GroupSizingInputs struct {
 
 func (x *GroupSizingInputs) Reset() {
 	*x = GroupSizingInputs{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[146]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12234,7 +12340,7 @@ func (x *GroupSizingInputs) String() string {
 func (*GroupSizingInputs) ProtoMessage() {}
 
 func (x *GroupSizingInputs) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[146]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12247,7 +12353,7 @@ func (x *GroupSizingInputs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupSizingInputs.ProtoReflect.Descriptor instead.
 func (*GroupSizingInputs) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{146}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *GroupSizingInputs) GetMaxUsers() int64 {
@@ -12301,7 +12407,7 @@ type GroupTrafficEnvelope struct {
 
 func (x *GroupTrafficEnvelope) Reset() {
 	*x = GroupTrafficEnvelope{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[147]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12313,7 +12419,7 @@ func (x *GroupTrafficEnvelope) String() string {
 func (*GroupTrafficEnvelope) ProtoMessage() {}
 
 func (x *GroupTrafficEnvelope) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[147]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12326,7 +12432,7 @@ func (x *GroupTrafficEnvelope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupTrafficEnvelope.ProtoReflect.Descriptor instead.
 func (*GroupTrafficEnvelope) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{147}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *GroupTrafficEnvelope) GetVpnRetainedFlows() int64 {
@@ -12401,7 +12507,7 @@ type GroupPodFormula struct {
 
 func (x *GroupPodFormula) Reset() {
 	*x = GroupPodFormula{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[148]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12413,7 +12519,7 @@ func (x *GroupPodFormula) String() string {
 func (*GroupPodFormula) ProtoMessage() {}
 
 func (x *GroupPodFormula) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[148]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12426,7 +12532,7 @@ func (x *GroupPodFormula) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupPodFormula.ProtoReflect.Descriptor instead.
 func (*GroupPodFormula) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{148}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *GroupPodFormula) GetBase() *PodSize {
@@ -12498,7 +12604,7 @@ type GroupTarget struct {
 
 func (x *GroupTarget) Reset() {
 	*x = GroupTarget{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[149]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12510,7 +12616,7 @@ func (x *GroupTarget) String() string {
 func (*GroupTarget) ProtoMessage() {}
 
 func (x *GroupTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[149]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12523,7 +12629,7 @@ func (x *GroupTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupTarget.ProtoReflect.Descriptor instead.
 func (*GroupTarget) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{149}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *GroupTarget) GetGroup() string {
@@ -12564,7 +12670,7 @@ type StopLabGroupItem struct {
 
 func (x *StopLabGroupItem) Reset() {
 	*x = StopLabGroupItem{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[150]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12576,7 +12682,7 @@ func (x *StopLabGroupItem) String() string {
 func (*StopLabGroupItem) ProtoMessage() {}
 
 func (x *StopLabGroupItem) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[150]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12589,7 +12695,7 @@ func (x *StopLabGroupItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopLabGroupItem.ProtoReflect.Descriptor instead.
 func (*StopLabGroupItem) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{150}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *StopLabGroupItem) GetTarget() *GroupTarget {
@@ -12615,7 +12721,7 @@ type StopLabGroupsRequest struct {
 
 func (x *StopLabGroupsRequest) Reset() {
 	*x = StopLabGroupsRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[151]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12627,7 +12733,7 @@ func (x *StopLabGroupsRequest) String() string {
 func (*StopLabGroupsRequest) ProtoMessage() {}
 
 func (x *StopLabGroupsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[151]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12640,7 +12746,7 @@ func (x *StopLabGroupsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopLabGroupsRequest.ProtoReflect.Descriptor instead.
 func (*StopLabGroupsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{151}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *StopLabGroupsRequest) GetItems() []*StopLabGroupItem {
@@ -12659,7 +12765,7 @@ type StartLabGroupsRequest struct {
 
 func (x *StartLabGroupsRequest) Reset() {
 	*x = StartLabGroupsRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[152]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12671,7 +12777,7 @@ func (x *StartLabGroupsRequest) String() string {
 func (*StartLabGroupsRequest) ProtoMessage() {}
 
 func (x *StartLabGroupsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[152]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12684,7 +12790,7 @@ func (x *StartLabGroupsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartLabGroupsRequest.ProtoReflect.Descriptor instead.
 func (*StartLabGroupsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{152}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *StartLabGroupsRequest) GetItems() []*GroupTarget {
@@ -12706,7 +12812,7 @@ type GroupLifecycleSpec struct {
 
 func (x *GroupLifecycleSpec) Reset() {
 	*x = GroupLifecycleSpec{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[153]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12718,7 +12824,7 @@ func (x *GroupLifecycleSpec) String() string {
 func (*GroupLifecycleSpec) ProtoMessage() {}
 
 func (x *GroupLifecycleSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[153]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12731,7 +12837,7 @@ func (x *GroupLifecycleSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupLifecycleSpec.ProtoReflect.Descriptor instead.
 func (*GroupLifecycleSpec) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{153}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *GroupLifecycleSpec) GetDesiredState() string {
@@ -12774,7 +12880,7 @@ type LabRetirementTarget struct {
 
 func (x *LabRetirementTarget) Reset() {
 	*x = LabRetirementTarget{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[154]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12786,7 +12892,7 @@ func (x *LabRetirementTarget) String() string {
 func (*LabRetirementTarget) ProtoMessage() {}
 
 func (x *LabRetirementTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[154]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12799,7 +12905,7 @@ func (x *LabRetirementTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LabRetirementTarget.ProtoReflect.Descriptor instead.
 func (*LabRetirementTarget) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{154}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *LabRetirementTarget) GetStopTarget() *LabLifecycleTarget {
@@ -12834,7 +12940,7 @@ type GroupRetirementTarget struct {
 
 func (x *GroupRetirementTarget) Reset() {
 	*x = GroupRetirementTarget{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[155]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12846,7 +12952,7 @@ func (x *GroupRetirementTarget) String() string {
 func (*GroupRetirementTarget) ProtoMessage() {}
 
 func (x *GroupRetirementTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[155]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12859,7 +12965,7 @@ func (x *GroupRetirementTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupRetirementTarget.ProtoReflect.Descriptor instead.
 func (*GroupRetirementTarget) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{155}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *GroupRetirementTarget) GetStopTarget() *GroupTarget {
@@ -12892,7 +12998,7 @@ type RetireLabsRequest struct {
 
 func (x *RetireLabsRequest) Reset() {
 	*x = RetireLabsRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[156]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12904,7 +13010,7 @@ func (x *RetireLabsRequest) String() string {
 func (*RetireLabsRequest) ProtoMessage() {}
 
 func (x *RetireLabsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[156]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12917,7 +13023,7 @@ func (x *RetireLabsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetireLabsRequest.ProtoReflect.Descriptor instead.
 func (*RetireLabsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{156}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *RetireLabsRequest) GetItems() []*LabRetirementTarget {
@@ -12936,7 +13042,7 @@ type RetireLabGroupsRequest struct {
 
 func (x *RetireLabGroupsRequest) Reset() {
 	*x = RetireLabGroupsRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[157]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12948,7 +13054,7 @@ func (x *RetireLabGroupsRequest) String() string {
 func (*RetireLabGroupsRequest) ProtoMessage() {}
 
 func (x *RetireLabGroupsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[157]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12961,7 +13067,7 @@ func (x *RetireLabGroupsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetireLabGroupsRequest.ProtoReflect.Descriptor instead.
 func (*RetireLabGroupsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{157}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *RetireLabGroupsRequest) GetItems() []*GroupRetirementTarget {
@@ -12994,7 +13100,7 @@ type RetirementStatus struct {
 
 func (x *RetirementStatus) Reset() {
 	*x = RetirementStatus{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[158]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13006,7 +13112,7 @@ func (x *RetirementStatus) String() string {
 func (*RetirementStatus) ProtoMessage() {}
 
 func (x *RetirementStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[158]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13019,7 +13125,7 @@ func (x *RetirementStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetirementStatus.ProtoReflect.Descriptor instead.
 func (*RetirementStatus) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{158}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *RetirementStatus) GetExpectedUid() string {
@@ -13143,7 +13249,7 @@ type LabCreationReceipt struct {
 
 func (x *LabCreationReceipt) Reset() {
 	*x = LabCreationReceipt{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[159]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13155,7 +13261,7 @@ func (x *LabCreationReceipt) String() string {
 func (*LabCreationReceipt) ProtoMessage() {}
 
 func (x *LabCreationReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[159]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13168,7 +13274,7 @@ func (x *LabCreationReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LabCreationReceipt.ProtoReflect.Descriptor instead.
 func (*LabCreationReceipt) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{159}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *LabCreationReceipt) GetGroupUid() string {
@@ -13239,7 +13345,7 @@ type RegistryCredential struct {
 
 func (x *RegistryCredential) Reset() {
 	*x = RegistryCredential{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[160]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13251,7 +13357,7 @@ func (x *RegistryCredential) String() string {
 func (*RegistryCredential) ProtoMessage() {}
 
 func (x *RegistryCredential) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[160]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13264,7 +13370,7 @@ func (x *RegistryCredential) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegistryCredential.ProtoReflect.Descriptor instead.
 func (*RegistryCredential) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{160}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *RegistryCredential) GetRegistry() string {
@@ -13303,7 +13409,7 @@ type GetLabGroupActivityRequest struct {
 
 func (x *GetLabGroupActivityRequest) Reset() {
 	*x = GetLabGroupActivityRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[161]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13315,7 +13421,7 @@ func (x *GetLabGroupActivityRequest) String() string {
 func (*GetLabGroupActivityRequest) ProtoMessage() {}
 
 func (x *GetLabGroupActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[161]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13328,7 +13434,7 @@ func (x *GetLabGroupActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLabGroupActivityRequest.ProtoReflect.Descriptor instead.
 func (*GetLabGroupActivityRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{161}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *GetLabGroupActivityRequest) GetLabGroupName() string {
@@ -13375,7 +13481,7 @@ type GetLabGroupActivityResponse struct {
 
 func (x *GetLabGroupActivityResponse) Reset() {
 	*x = GetLabGroupActivityResponse{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[162]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13387,7 +13493,7 @@ func (x *GetLabGroupActivityResponse) String() string {
 func (*GetLabGroupActivityResponse) ProtoMessage() {}
 
 func (x *GetLabGroupActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[162]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13400,7 +13506,7 @@ func (x *GetLabGroupActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLabGroupActivityResponse.ProtoReflect.Descriptor instead.
 func (*GetLabGroupActivityResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{162}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *GetLabGroupActivityResponse) GetEvents() []*ActivityEvent {
@@ -13449,7 +13555,7 @@ type ActivityEvent struct {
 
 func (x *ActivityEvent) Reset() {
 	*x = ActivityEvent{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[163]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13461,7 +13567,7 @@ func (x *ActivityEvent) String() string {
 func (*ActivityEvent) ProtoMessage() {}
 
 func (x *ActivityEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[163]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13474,7 +13580,7 @@ func (x *ActivityEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityEvent.ProtoReflect.Descriptor instead.
 func (*ActivityEvent) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{163}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *ActivityEvent) GetAtMs() int64 {
@@ -13582,7 +13688,7 @@ type InternetEgress struct {
 
 func (x *InternetEgress) Reset() {
 	*x = InternetEgress{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[164]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13594,7 +13700,7 @@ func (x *InternetEgress) String() string {
 func (*InternetEgress) ProtoMessage() {}
 
 func (x *InternetEgress) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[164]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13607,7 +13713,7 @@ func (x *InternetEgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InternetEgress.ProtoReflect.Descriptor instead.
 func (*InternetEgress) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{164}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *InternetEgress) GetSourceAddress() string {
@@ -13690,7 +13796,7 @@ type ClientAddress struct {
 
 func (x *ClientAddress) Reset() {
 	*x = ClientAddress{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[165]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13702,7 +13808,7 @@ func (x *ClientAddress) String() string {
 func (*ClientAddress) ProtoMessage() {}
 
 func (x *ClientAddress) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[165]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13715,7 +13821,7 @@ func (x *ClientAddress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientAddress.ProtoReflect.Descriptor instead.
 func (*ClientAddress) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{165}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *ClientAddress) GetClient() string {
@@ -13773,7 +13879,7 @@ type ConsoleSession struct {
 
 func (x *ConsoleSession) Reset() {
 	*x = ConsoleSession{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[166]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13785,7 +13891,7 @@ func (x *ConsoleSession) String() string {
 func (*ConsoleSession) ProtoMessage() {}
 
 func (x *ConsoleSession) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[166]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13798,7 +13904,7 @@ func (x *ConsoleSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsoleSession.ProtoReflect.Descriptor instead.
 func (*ConsoleSession) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{166}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *ConsoleSession) GetSessionId() string {
@@ -13856,7 +13962,7 @@ type DeviceTouch struct {
 
 func (x *DeviceTouch) Reset() {
 	*x = DeviceTouch{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[167]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13868,7 +13974,7 @@ func (x *DeviceTouch) String() string {
 func (*DeviceTouch) ProtoMessage() {}
 
 func (x *DeviceTouch) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[167]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13881,7 +13987,7 @@ func (x *DeviceTouch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceTouch.ProtoReflect.Descriptor instead.
 func (*DeviceTouch) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{167}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *DeviceTouch) GetClient() string {
@@ -13967,7 +14073,7 @@ type ExecDeviceRequest struct {
 
 func (x *ExecDeviceRequest) Reset() {
 	*x = ExecDeviceRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[168]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13979,7 +14085,7 @@ func (x *ExecDeviceRequest) String() string {
 func (*ExecDeviceRequest) ProtoMessage() {}
 
 func (x *ExecDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[168]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13992,7 +14098,7 @@ func (x *ExecDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecDeviceRequest.ProtoReflect.Descriptor instead.
 func (*ExecDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{168}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *ExecDeviceRequest) GetRef() *ItemRef {
@@ -14045,7 +14151,7 @@ type ExecDeviceChunk struct {
 
 func (x *ExecDeviceChunk) Reset() {
 	*x = ExecDeviceChunk{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[169]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14057,7 +14163,7 @@ func (x *ExecDeviceChunk) String() string {
 func (*ExecDeviceChunk) ProtoMessage() {}
 
 func (x *ExecDeviceChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[169]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14070,7 +14176,7 @@ func (x *ExecDeviceChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecDeviceChunk.ProtoReflect.Descriptor instead.
 func (*ExecDeviceChunk) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{169}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *ExecDeviceChunk) GetContent() isExecDeviceChunk_Content {
@@ -14146,7 +14252,7 @@ type ExecDeviceExit struct {
 
 func (x *ExecDeviceExit) Reset() {
 	*x = ExecDeviceExit{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[170]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14158,7 +14264,7 @@ func (x *ExecDeviceExit) String() string {
 func (*ExecDeviceExit) ProtoMessage() {}
 
 func (x *ExecDeviceExit) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[170]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14171,7 +14277,7 @@ func (x *ExecDeviceExit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecDeviceExit.ProtoReflect.Descriptor instead.
 func (*ExecDeviceExit) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{170}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *ExecDeviceExit) GetExitCode() int32 {
@@ -14218,7 +14324,7 @@ type LabDevicesItem struct {
 
 func (x *LabDevicesItem) Reset() {
 	*x = LabDevicesItem{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[171]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14230,7 +14336,7 @@ func (x *LabDevicesItem) String() string {
 func (*LabDevicesItem) ProtoMessage() {}
 
 func (x *LabDevicesItem) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[171]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14243,7 +14349,7 @@ func (x *LabDevicesItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LabDevicesItem.ProtoReflect.Descriptor instead.
 func (*LabDevicesItem) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{171}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *LabDevicesItem) GetLabGroup() string {
@@ -14290,7 +14396,7 @@ type AddDevicesRequest struct {
 
 func (x *AddDevicesRequest) Reset() {
 	*x = AddDevicesRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[172]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14302,7 +14408,7 @@ func (x *AddDevicesRequest) String() string {
 func (*AddDevicesRequest) ProtoMessage() {}
 
 func (x *AddDevicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[172]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14315,7 +14421,7 @@ func (x *AddDevicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddDevicesRequest.ProtoReflect.Descriptor instead.
 func (*AddDevicesRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{172}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{173}
 }
 
 func (x *AddDevicesRequest) GetItems() []*LabDevicesItem {
@@ -14334,7 +14440,7 @@ type ReplaceDevicesRequest struct {
 
 func (x *ReplaceDevicesRequest) Reset() {
 	*x = ReplaceDevicesRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[173]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14346,7 +14452,7 @@ func (x *ReplaceDevicesRequest) String() string {
 func (*ReplaceDevicesRequest) ProtoMessage() {}
 
 func (x *ReplaceDevicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[173]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14359,7 +14465,7 @@ func (x *ReplaceDevicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceDevicesRequest.ProtoReflect.Descriptor instead.
 func (*ReplaceDevicesRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{173}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *ReplaceDevicesRequest) GetItems() []*LabDevicesItem {
@@ -14381,7 +14487,7 @@ type PromoteSnapshotRequest struct {
 
 func (x *PromoteSnapshotRequest) Reset() {
 	*x = PromoteSnapshotRequest{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[174]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14393,7 +14499,7 @@ func (x *PromoteSnapshotRequest) String() string {
 func (*PromoteSnapshotRequest) ProtoMessage() {}
 
 func (x *PromoteSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[174]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14406,7 +14512,7 @@ func (x *PromoteSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*PromoteSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{174}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *PromoteSnapshotRequest) GetRef() *ItemRef {
@@ -14442,7 +14548,7 @@ type PromoteSnapshotResponse struct {
 
 func (x *PromoteSnapshotResponse) Reset() {
 	*x = PromoteSnapshotResponse{}
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[175]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14454,7 +14560,7 @@ func (x *PromoteSnapshotResponse) String() string {
 func (*PromoteSnapshotResponse) ProtoMessage() {}
 
 func (x *PromoteSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[175]
+	mi := &file_pkg_agent_protobuf_agent_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14467,7 +14573,7 @@ func (x *PromoteSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*PromoteSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{175}
+	return file_pkg_agent_protobuf_agent_proto_rawDescGZIP(), []int{176}
 }
 
 func (x *PromoteSnapshotResponse) GetImage() string {
@@ -15049,14 +15155,17 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x0fstarted_unix_ms\x18\x04 \x01(\x03R\rstartedUnixMs\x120\n" +
 	"\afailure\x18\x05 \x01(\v2\x16.labmanager.PodFailureR\afailure\x12 \n" +
 	"\vwithdrawals\x18\x06 \x01(\x05R\vwithdrawals\x12-\n" +
-	"\x13retry_after_unix_ms\x18\a \x01(\x03R\x10retryAfterUnixMs\"\x81\x01\n" +
+	"\x13retry_after_unix_ms\x18\a \x01(\x03R\x10retryAfterUnixMs\"\xa1\x01\n" +
 	"\n" +
 	"PodFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12#\n" +
 	"\rrestart_count\x18\x03 \x01(\x05R\frestartCount\x12\x1c\n" +
 	"\n" +
-	"at_unix_ms\x18\x04 \x01(\x03R\batUnixMs\"\xc5\x02\n" +
+	"at_unix_ms\x18\x04 \x01(\x03R\batUnixMs\x12\x1e\n" +
+	"\n" +
+	"dependency\x18\x05 \x01(\tR\n" +
+	"dependency\"\xc5\x02\n" +
 	"\vLabGroupPod\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x129\n" +
 	"\n" +
@@ -15067,7 +15176,7 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x0fusage_available\x18\x05 \x01(\bR\x0eusageAvailable\x120\n" +
 	"\x14cpu_limit_millicores\x18\x06 \x01(\x03R\x12cpuLimitMillicores\x12,\n" +
 	"\x12memory_limit_bytes\x18\a \x01(\x03R\x10memoryLimitBytes\x12\x14\n" +
-	"\x05units\x18\b \x01(\x05R\x05units\"\xae\a\n" +
+	"\x05units\x18\b \x01(\x05R\x05units\"\xcf\a\n" +
 	"\x0fLabDeviceStatus\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05ready\x18\x02 \x01(\bR\x05ready\x12%\n" +
@@ -15093,7 +15202,9 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"scheduling\x129\n" +
 	"\tbootstrap\x18  \x01(\v2\x1b.labmanager.BootstrapStatusR\tbootstrap\x123\n" +
 	"\x05guest\x18! \x01(\v2\x1d.labmanager.GuestAgentsStatusR\x05guest\x12\x18\n" +
-	"\astopped\x18( \x01(\bR\astopped\"\x87\x01\n" +
+	"\astopped\x18( \x01(\bR\astopped\x12\x1f\n" +
+	"\vwaiting_for\x18) \x03(\tR\n" +
+	"waitingFor\"\x87\x01\n" +
 	"\x11GuestAgentsStatus\x12'\n" +
 	"\x0fclipboard_agent\x18\x01 \x01(\bR\x0eclipboardAgent\x12\x1f\n" +
 	"\vguest_agent\x18\x02 \x01(\bR\n" +
@@ -15291,7 +15402,7 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\x0escale_up_known\x18\x03 \x01(\bR\fscaleUpKnown\x127\n" +
 	"\x18available_after_scale_up\x18\x04 \x01(\bR\x15availableAfterScaleUp\x126\n" +
 	"\x17overhead_cpu_millicores\x18\x05 \x01(\x03R\x15overheadCpuMillicores\x122\n" +
-	"\x15overhead_memory_bytes\x18\x06 \x01(\x03R\x13overheadMemoryBytes\"\x98\v\n" +
+	"\x15overhead_memory_bytes\x18\x06 \x01(\x03R\x13overheadMemoryBytes\"\x82\f\n" +
 	"\x10FeaturesResponse\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12P\n" +
 	"\x11state_persistence\x18\x02 \x01(\v2#.labmanager.StatePersistenceFeatureR\x10statePersistence\x12>\n" +
@@ -15319,7 +15430,13 @@ const file_pkg_agent_protobuf_agent_proto_rawDesc = "" +
 	"\bactivity\x18\x16 \x01(\v2\x1b.labmanager.ActivityFeatureR\bactivity\x127\n" +
 	"\binternet\x18\x17 \x01(\v2\x1b.labmanager.InternetFeatureR\binternet\x12S\n" +
 	"\x12allowed_registries\x18\x18 \x01(\v2$.labmanager.AllowedRegistriesFeatureR\x11allowedRegistries\x12G\n" +
-	"\x0econsole_cables\x18\x19 \x01(\v2 .labmanager.ConsoleCablesFeatureR\rconsoleCablesJ\x04\b\x12\x10\x13R\bterminal\"\xad\x01\n" +
+	"\x0econsole_cables\x18\x19 \x01(\v2 .labmanager.ConsoleCablesFeatureR\rconsoleCables\x12(\n" +
+	"\x10lab_base_network\x18\x1a \x01(\tR\x0elabBaseNetwork\x12>\n" +
+	"\vstart_order\x18\x1b \x01(\v2\x1d.labmanager.StartOrderFeatureR\n" +
+	"startOrderJ\x04\b\x12\x10\x13R\bterminal\"X\n" +
+	"\x11StartOrderFeature\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12)\n" +
+	"\x10max_dependencies\x18\x02 \x01(\x05R\x0fmaxDependencies\"\xad\x01\n" +
 	"\x14ConsoleCablesFeature\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12+\n" +
 	"\x12max_cables_per_lab\x18\x02 \x01(\x05R\x0fmaxCablesPerLab\x12/\n" +
@@ -15935,7 +16052,7 @@ func file_pkg_agent_protobuf_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_pkg_agent_protobuf_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_pkg_agent_protobuf_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 192)
+var file_pkg_agent_protobuf_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 193)
 var file_pkg_agent_protobuf_agent_proto_goTypes = []any{
 	(ItemState)(0),                        // 0: labmanager.ItemState
 	(ReservationPhase)(0),                 // 1: labmanager.ReservationPhase
@@ -16039,131 +16156,132 @@ var file_pkg_agent_protobuf_agent_proto_goTypes = []any{
 	(*CapacityResponse)(nil),              // 99: labmanager.CapacityResponse
 	(*NodeProfileCapacity)(nil),           // 100: labmanager.NodeProfileCapacity
 	(*FeaturesResponse)(nil),              // 101: labmanager.FeaturesResponse
-	(*ConsoleCablesFeature)(nil),          // 102: labmanager.ConsoleCablesFeature
-	(*AllowedRegistriesFeature)(nil),      // 103: labmanager.AllowedRegistriesFeature
-	(*ActivityFeature)(nil),               // 104: labmanager.ActivityFeature
-	(*VPNFeature)(nil),                    // 105: labmanager.VPNFeature
-	(*InternetFeature)(nil),               // 106: labmanager.InternetFeature
-	(*ChecksFeature)(nil),                 // 107: labmanager.ChecksFeature
-	(*AccessFeature)(nil),                 // 108: labmanager.AccessFeature
-	(*BootstrapFeature)(nil),              // 109: labmanager.BootstrapFeature
-	(*GroupLimitsFeature)(nil),            // 110: labmanager.GroupLimitsFeature
-	(*ReservationsFeature)(nil),           // 111: labmanager.ReservationsFeature
-	(*PodSizing)(nil),                     // 112: labmanager.PodSizing
-	(*GroupPodsFeature)(nil),              // 113: labmanager.GroupPodsFeature
-	(*DeviceConstants)(nil),               // 114: labmanager.DeviceConstants
-	(*TenantQuotaFeature)(nil),            // 115: labmanager.TenantQuotaFeature
-	(*LimitsFeature)(nil),                 // 116: labmanager.LimitsFeature
-	(*DeviceLimits)(nil),                  // 117: labmanager.DeviceLimits
-	(*LabLimits)(nil),                     // 118: labmanager.LabLimits
-	(*GroupLimits)(nil),                   // 119: labmanager.GroupLimits
-	(*TenantLimits)(nil),                  // 120: labmanager.TenantLimits
-	(*ProxyFeature)(nil),                  // 121: labmanager.ProxyFeature
-	(*StatePersistenceFeature)(nil),       // 122: labmanager.StatePersistenceFeature
-	(*ImageCacheFeature)(nil),             // 123: labmanager.ImageCacheFeature
-	(*SchedulerFeature)(nil),              // 124: labmanager.SchedulerFeature
-	(*EndpointsFeature)(nil),              // 125: labmanager.EndpointsFeature
-	(*CertificateFeature)(nil),            // 126: labmanager.CertificateFeature
-	(*ErrorJournal)(nil),                  // 127: labmanager.ErrorJournal
-	(*ComponentErrors)(nil),               // 128: labmanager.ComponentErrors
-	(*ErrorGroup)(nil),                    // 129: labmanager.ErrorGroup
-	(*DeployFailure)(nil),                 // 130: labmanager.DeployFailure
-	(*PrewarmImagesRequest)(nil),          // 131: labmanager.PrewarmImagesRequest
-	(*PrewarmImageStatus)(nil),            // 132: labmanager.PrewarmImageStatus
-	(*PrewarmImagesResult)(nil),           // 133: labmanager.PrewarmImagesResult
-	(*EnrollRequest)(nil),                 // 134: labmanager.EnrollRequest
-	(*RenewCertificateRequest)(nil),       // 135: labmanager.RenewCertificateRequest
-	(*CertificateResponse)(nil),           // 136: labmanager.CertificateResponse
-	(*RotateAccessKeyRequest)(nil),        // 137: labmanager.RotateAccessKeyRequest
-	(*RemoveAccessKeyRequest)(nil),        // 138: labmanager.RemoveAccessKeyRequest
-	(*DeviceSnapshotRequest)(nil),         // 139: labmanager.DeviceSnapshotRequest
-	(*SnapshotChunk)(nil),                 // 140: labmanager.SnapshotChunk
-	(*SnapshotMeta)(nil),                  // 141: labmanager.SnapshotMeta
-	(*SnapshotTrailer)(nil),               // 142: labmanager.SnapshotTrailer
-	(*ListMaintenanceWindowsRequest)(nil), // 143: labmanager.ListMaintenanceWindowsRequest
-	(*MaintenanceWindow)(nil),             // 144: labmanager.MaintenanceWindow
-	(*MaintenanceWindowList)(nil),         // 145: labmanager.MaintenanceWindowList
-	(*LabLifecycleTarget)(nil),            // 146: labmanager.LabLifecycleTarget
-	(*StopLabItem)(nil),                   // 147: labmanager.StopLabItem
-	(*StopLabsRequest)(nil),               // 148: labmanager.StopLabsRequest
-	(*StartLabsRequest)(nil),              // 149: labmanager.StartLabsRequest
-	(*LabLifecycleStatus)(nil),            // 150: labmanager.LabLifecycleStatus
-	(*ResourceAmounts)(nil),               // 151: labmanager.ResourceAmounts
-	(*ResourceAllocation)(nil),            // 152: labmanager.ResourceAllocation
-	(*LifecycleFeature)(nil),              // 153: labmanager.LifecycleFeature
-	(*GroupPodsSizingV2)(nil),             // 154: labmanager.GroupPodsSizingV2
-	(*GroupPodsSizingProfile)(nil),        // 155: labmanager.GroupPodsSizingProfile
-	(*GroupSizingInputs)(nil),             // 156: labmanager.GroupSizingInputs
-	(*GroupTrafficEnvelope)(nil),          // 157: labmanager.GroupTrafficEnvelope
-	(*GroupPodFormula)(nil),               // 158: labmanager.GroupPodFormula
-	(*GroupTarget)(nil),                   // 159: labmanager.GroupTarget
-	(*StopLabGroupItem)(nil),              // 160: labmanager.StopLabGroupItem
-	(*StopLabGroupsRequest)(nil),          // 161: labmanager.StopLabGroupsRequest
-	(*StartLabGroupsRequest)(nil),         // 162: labmanager.StartLabGroupsRequest
-	(*GroupLifecycleSpec)(nil),            // 163: labmanager.GroupLifecycleSpec
-	(*LabRetirementTarget)(nil),           // 164: labmanager.LabRetirementTarget
-	(*GroupRetirementTarget)(nil),         // 165: labmanager.GroupRetirementTarget
-	(*RetireLabsRequest)(nil),             // 166: labmanager.RetireLabsRequest
-	(*RetireLabGroupsRequest)(nil),        // 167: labmanager.RetireLabGroupsRequest
-	(*RetirementStatus)(nil),              // 168: labmanager.RetirementStatus
-	(*LabCreationReceipt)(nil),            // 169: labmanager.LabCreationReceipt
-	(*RegistryCredential)(nil),            // 170: labmanager.RegistryCredential
-	(*GetLabGroupActivityRequest)(nil),    // 171: labmanager.GetLabGroupActivityRequest
-	(*GetLabGroupActivityResponse)(nil),   // 172: labmanager.GetLabGroupActivityResponse
-	(*ActivityEvent)(nil),                 // 173: labmanager.ActivityEvent
-	(*InternetEgress)(nil),                // 174: labmanager.InternetEgress
-	(*ClientAddress)(nil),                 // 175: labmanager.ClientAddress
-	(*ConsoleSession)(nil),                // 176: labmanager.ConsoleSession
-	(*DeviceTouch)(nil),                   // 177: labmanager.DeviceTouch
-	(*ExecDeviceRequest)(nil),             // 178: labmanager.ExecDeviceRequest
-	(*ExecDeviceChunk)(nil),               // 179: labmanager.ExecDeviceChunk
-	(*ExecDeviceExit)(nil),                // 180: labmanager.ExecDeviceExit
-	(*LabDevicesItem)(nil),                // 181: labmanager.LabDevicesItem
-	(*AddDevicesRequest)(nil),             // 182: labmanager.AddDevicesRequest
-	(*ReplaceDevicesRequest)(nil),         // 183: labmanager.ReplaceDevicesRequest
-	(*PromoteSnapshotRequest)(nil),        // 184: labmanager.PromoteSnapshotRequest
-	(*PromoteSnapshotResponse)(nil),       // 185: labmanager.PromoteSnapshotResponse
-	nil,                                   // 186: labmanager.LabelChanges.SetEntry
-	nil,                                   // 187: labmanager.LabGroupItem.LabelsEntry
-	nil,                                   // 188: labmanager.CreateLabGroupsRequest.LabelsEntry
-	nil,                                   // 189: labmanager.LabGroupClientItem.LabelsEntry
-	nil,                                   // 190: labmanager.CreateLabGroupClientsRequest.LabelsEntry
-	nil,                                   // 191: labmanager.SetLabGroupAccessRequest.LabelsEntry
-	nil,                                   // 192: labmanager.LabItem.LabelsEntry
-	nil,                                   // 193: labmanager.CreateLabsRequest.LabelsEntry
-	nil,                                   // 194: labmanager.ReservationItem.LabelsEntry
-	nil,                                   // 195: labmanager.CreateReservationsRequest.LabelsEntry
-	nil,                                   // 196: labmanager.Reservation.LabelsEntry
-	nil,                                   // 197: labmanager.LabGroup.LabelsEntry
-	nil,                                   // 198: labmanager.Lab.LabelsEntry
-	nil,                                   // 199: labmanager.DeviceEnv.VarsEntry
-	nil,                                   // 200: labmanager.LabGroupClient.LabelsEntry
-	nil,                                   // 201: labmanager.LabGroupAccessPolicy.LabelsEntry
-	(*durationpb.Duration)(nil),           // 202: google.protobuf.Duration
+	(*StartOrderFeature)(nil),             // 102: labmanager.StartOrderFeature
+	(*ConsoleCablesFeature)(nil),          // 103: labmanager.ConsoleCablesFeature
+	(*AllowedRegistriesFeature)(nil),      // 104: labmanager.AllowedRegistriesFeature
+	(*ActivityFeature)(nil),               // 105: labmanager.ActivityFeature
+	(*VPNFeature)(nil),                    // 106: labmanager.VPNFeature
+	(*InternetFeature)(nil),               // 107: labmanager.InternetFeature
+	(*ChecksFeature)(nil),                 // 108: labmanager.ChecksFeature
+	(*AccessFeature)(nil),                 // 109: labmanager.AccessFeature
+	(*BootstrapFeature)(nil),              // 110: labmanager.BootstrapFeature
+	(*GroupLimitsFeature)(nil),            // 111: labmanager.GroupLimitsFeature
+	(*ReservationsFeature)(nil),           // 112: labmanager.ReservationsFeature
+	(*PodSizing)(nil),                     // 113: labmanager.PodSizing
+	(*GroupPodsFeature)(nil),              // 114: labmanager.GroupPodsFeature
+	(*DeviceConstants)(nil),               // 115: labmanager.DeviceConstants
+	(*TenantQuotaFeature)(nil),            // 116: labmanager.TenantQuotaFeature
+	(*LimitsFeature)(nil),                 // 117: labmanager.LimitsFeature
+	(*DeviceLimits)(nil),                  // 118: labmanager.DeviceLimits
+	(*LabLimits)(nil),                     // 119: labmanager.LabLimits
+	(*GroupLimits)(nil),                   // 120: labmanager.GroupLimits
+	(*TenantLimits)(nil),                  // 121: labmanager.TenantLimits
+	(*ProxyFeature)(nil),                  // 122: labmanager.ProxyFeature
+	(*StatePersistenceFeature)(nil),       // 123: labmanager.StatePersistenceFeature
+	(*ImageCacheFeature)(nil),             // 124: labmanager.ImageCacheFeature
+	(*SchedulerFeature)(nil),              // 125: labmanager.SchedulerFeature
+	(*EndpointsFeature)(nil),              // 126: labmanager.EndpointsFeature
+	(*CertificateFeature)(nil),            // 127: labmanager.CertificateFeature
+	(*ErrorJournal)(nil),                  // 128: labmanager.ErrorJournal
+	(*ComponentErrors)(nil),               // 129: labmanager.ComponentErrors
+	(*ErrorGroup)(nil),                    // 130: labmanager.ErrorGroup
+	(*DeployFailure)(nil),                 // 131: labmanager.DeployFailure
+	(*PrewarmImagesRequest)(nil),          // 132: labmanager.PrewarmImagesRequest
+	(*PrewarmImageStatus)(nil),            // 133: labmanager.PrewarmImageStatus
+	(*PrewarmImagesResult)(nil),           // 134: labmanager.PrewarmImagesResult
+	(*EnrollRequest)(nil),                 // 135: labmanager.EnrollRequest
+	(*RenewCertificateRequest)(nil),       // 136: labmanager.RenewCertificateRequest
+	(*CertificateResponse)(nil),           // 137: labmanager.CertificateResponse
+	(*RotateAccessKeyRequest)(nil),        // 138: labmanager.RotateAccessKeyRequest
+	(*RemoveAccessKeyRequest)(nil),        // 139: labmanager.RemoveAccessKeyRequest
+	(*DeviceSnapshotRequest)(nil),         // 140: labmanager.DeviceSnapshotRequest
+	(*SnapshotChunk)(nil),                 // 141: labmanager.SnapshotChunk
+	(*SnapshotMeta)(nil),                  // 142: labmanager.SnapshotMeta
+	(*SnapshotTrailer)(nil),               // 143: labmanager.SnapshotTrailer
+	(*ListMaintenanceWindowsRequest)(nil), // 144: labmanager.ListMaintenanceWindowsRequest
+	(*MaintenanceWindow)(nil),             // 145: labmanager.MaintenanceWindow
+	(*MaintenanceWindowList)(nil),         // 146: labmanager.MaintenanceWindowList
+	(*LabLifecycleTarget)(nil),            // 147: labmanager.LabLifecycleTarget
+	(*StopLabItem)(nil),                   // 148: labmanager.StopLabItem
+	(*StopLabsRequest)(nil),               // 149: labmanager.StopLabsRequest
+	(*StartLabsRequest)(nil),              // 150: labmanager.StartLabsRequest
+	(*LabLifecycleStatus)(nil),            // 151: labmanager.LabLifecycleStatus
+	(*ResourceAmounts)(nil),               // 152: labmanager.ResourceAmounts
+	(*ResourceAllocation)(nil),            // 153: labmanager.ResourceAllocation
+	(*LifecycleFeature)(nil),              // 154: labmanager.LifecycleFeature
+	(*GroupPodsSizingV2)(nil),             // 155: labmanager.GroupPodsSizingV2
+	(*GroupPodsSizingProfile)(nil),        // 156: labmanager.GroupPodsSizingProfile
+	(*GroupSizingInputs)(nil),             // 157: labmanager.GroupSizingInputs
+	(*GroupTrafficEnvelope)(nil),          // 158: labmanager.GroupTrafficEnvelope
+	(*GroupPodFormula)(nil),               // 159: labmanager.GroupPodFormula
+	(*GroupTarget)(nil),                   // 160: labmanager.GroupTarget
+	(*StopLabGroupItem)(nil),              // 161: labmanager.StopLabGroupItem
+	(*StopLabGroupsRequest)(nil),          // 162: labmanager.StopLabGroupsRequest
+	(*StartLabGroupsRequest)(nil),         // 163: labmanager.StartLabGroupsRequest
+	(*GroupLifecycleSpec)(nil),            // 164: labmanager.GroupLifecycleSpec
+	(*LabRetirementTarget)(nil),           // 165: labmanager.LabRetirementTarget
+	(*GroupRetirementTarget)(nil),         // 166: labmanager.GroupRetirementTarget
+	(*RetireLabsRequest)(nil),             // 167: labmanager.RetireLabsRequest
+	(*RetireLabGroupsRequest)(nil),        // 168: labmanager.RetireLabGroupsRequest
+	(*RetirementStatus)(nil),              // 169: labmanager.RetirementStatus
+	(*LabCreationReceipt)(nil),            // 170: labmanager.LabCreationReceipt
+	(*RegistryCredential)(nil),            // 171: labmanager.RegistryCredential
+	(*GetLabGroupActivityRequest)(nil),    // 172: labmanager.GetLabGroupActivityRequest
+	(*GetLabGroupActivityResponse)(nil),   // 173: labmanager.GetLabGroupActivityResponse
+	(*ActivityEvent)(nil),                 // 174: labmanager.ActivityEvent
+	(*InternetEgress)(nil),                // 175: labmanager.InternetEgress
+	(*ClientAddress)(nil),                 // 176: labmanager.ClientAddress
+	(*ConsoleSession)(nil),                // 177: labmanager.ConsoleSession
+	(*DeviceTouch)(nil),                   // 178: labmanager.DeviceTouch
+	(*ExecDeviceRequest)(nil),             // 179: labmanager.ExecDeviceRequest
+	(*ExecDeviceChunk)(nil),               // 180: labmanager.ExecDeviceChunk
+	(*ExecDeviceExit)(nil),                // 181: labmanager.ExecDeviceExit
+	(*LabDevicesItem)(nil),                // 182: labmanager.LabDevicesItem
+	(*AddDevicesRequest)(nil),             // 183: labmanager.AddDevicesRequest
+	(*ReplaceDevicesRequest)(nil),         // 184: labmanager.ReplaceDevicesRequest
+	(*PromoteSnapshotRequest)(nil),        // 185: labmanager.PromoteSnapshotRequest
+	(*PromoteSnapshotResponse)(nil),       // 186: labmanager.PromoteSnapshotResponse
+	nil,                                   // 187: labmanager.LabelChanges.SetEntry
+	nil,                                   // 188: labmanager.LabGroupItem.LabelsEntry
+	nil,                                   // 189: labmanager.CreateLabGroupsRequest.LabelsEntry
+	nil,                                   // 190: labmanager.LabGroupClientItem.LabelsEntry
+	nil,                                   // 191: labmanager.CreateLabGroupClientsRequest.LabelsEntry
+	nil,                                   // 192: labmanager.SetLabGroupAccessRequest.LabelsEntry
+	nil,                                   // 193: labmanager.LabItem.LabelsEntry
+	nil,                                   // 194: labmanager.CreateLabsRequest.LabelsEntry
+	nil,                                   // 195: labmanager.ReservationItem.LabelsEntry
+	nil,                                   // 196: labmanager.CreateReservationsRequest.LabelsEntry
+	nil,                                   // 197: labmanager.Reservation.LabelsEntry
+	nil,                                   // 198: labmanager.LabGroup.LabelsEntry
+	nil,                                   // 199: labmanager.Lab.LabelsEntry
+	nil,                                   // 200: labmanager.DeviceEnv.VarsEntry
+	nil,                                   // 201: labmanager.LabGroupClient.LabelsEntry
+	nil,                                   // 202: labmanager.LabGroupAccessPolicy.LabelsEntry
+	(*durationpb.Duration)(nil),           // 203: google.protobuf.Duration
 }
 var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	11,  // 0: labmanager.ItemResult.ref:type_name -> labmanager.ItemRef
 	0,   // 1: labmanager.ItemResult.state:type_name -> labmanager.ItemState
 	20,  // 2: labmanager.ItemResult.vpn_size:type_name -> labmanager.PodSize
 	20,  // 3: labmanager.ItemResult.gateway_size:type_name -> labmanager.PodSize
-	202, // 4: labmanager.ItemResult.retry_after:type_name -> google.protobuf.Duration
+	203, // 4: labmanager.ItemResult.retry_after:type_name -> google.protobuf.Duration
 	12,  // 5: labmanager.BatchResult.results:type_name -> labmanager.ItemResult
 	11,  // 6: labmanager.ListRequest.items:type_name -> labmanager.ItemRef
 	15,  // 7: labmanager.DeleteRequest.by_selector:type_name -> labmanager.Selector
 	11,  // 8: labmanager.DeleteRequest.items:type_name -> labmanager.ItemRef
-	186, // 9: labmanager.LabelChanges.set:type_name -> labmanager.LabelChanges.SetEntry
-	187, // 10: labmanager.LabGroupItem.labels:type_name -> labmanager.LabGroupItem.LabelsEntry
+	187, // 9: labmanager.LabelChanges.set:type_name -> labmanager.LabelChanges.SetEntry
+	188, // 10: labmanager.LabGroupItem.labels:type_name -> labmanager.LabGroupItem.LabelsEntry
 	20,  // 11: labmanager.LabGroupItem.vpn_size:type_name -> labmanager.PodSize
 	20,  // 12: labmanager.LabGroupItem.gateway_size:type_name -> labmanager.PodSize
-	188, // 13: labmanager.CreateLabGroupsRequest.labels:type_name -> labmanager.CreateLabGroupsRequest.LabelsEntry
+	189, // 13: labmanager.CreateLabGroupsRequest.labels:type_name -> labmanager.CreateLabGroupsRequest.LabelsEntry
 	19,  // 14: labmanager.CreateLabGroupsRequest.items:type_name -> labmanager.LabGroupItem
 	17,  // 15: labmanager.LabGroupChanges.labels:type_name -> labmanager.LabelChanges
 	22,  // 16: labmanager.UpdateLabGroupItem.changes:type_name -> labmanager.LabGroupChanges
 	15,  // 17: labmanager.UpdateLabGroupsRequest.by_selector:type_name -> labmanager.Selector
 	22,  // 18: labmanager.UpdateLabGroupsRequest.changes:type_name -> labmanager.LabGroupChanges
 	23,  // 19: labmanager.UpdateLabGroupsRequest.items:type_name -> labmanager.UpdateLabGroupItem
-	189, // 20: labmanager.LabGroupClientItem.labels:type_name -> labmanager.LabGroupClientItem.LabelsEntry
-	190, // 21: labmanager.CreateLabGroupClientsRequest.labels:type_name -> labmanager.CreateLabGroupClientsRequest.LabelsEntry
+	190, // 20: labmanager.LabGroupClientItem.labels:type_name -> labmanager.LabGroupClientItem.LabelsEntry
+	191, // 21: labmanager.CreateLabGroupClientsRequest.labels:type_name -> labmanager.CreateLabGroupClientsRequest.LabelsEntry
 	25,  // 22: labmanager.CreateLabGroupClientsRequest.items:type_name -> labmanager.LabGroupClientItem
 	12,  // 23: labmanager.LabGroupClientResult.result:type_name -> labmanager.ItemResult
 	84,  // 24: labmanager.LabGroupClientResult.client:type_name -> labmanager.LabGroupClient
@@ -16172,17 +16290,17 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	15,  // 27: labmanager.UpdateLabGroupClientsRequest.by_selector:type_name -> labmanager.Selector
 	17,  // 28: labmanager.UpdateLabGroupClientsRequest.labels:type_name -> labmanager.LabelChanges
 	29,  // 29: labmanager.UpdateLabGroupClientsRequest.items:type_name -> labmanager.UpdateLabGroupClientItem
-	191, // 30: labmanager.SetLabGroupAccessRequest.labels:type_name -> labmanager.SetLabGroupAccessRequest.LabelsEntry
+	192, // 30: labmanager.SetLabGroupAccessRequest.labels:type_name -> labmanager.SetLabGroupAccessRequest.LabelsEntry
 	88,  // 31: labmanager.SetLabGroupAccessRequest.policies:type_name -> labmanager.LabGroupAccessPolicy
 	53,  // 32: labmanager.LabVariant.env:type_name -> labmanager.DeviceEnv
-	170, // 33: labmanager.LabVariant.registry_credentials:type_name -> labmanager.RegistryCredential
+	171, // 33: labmanager.LabVariant.registry_credentials:type_name -> labmanager.RegistryCredential
 	54,  // 34: labmanager.LabVariant.bootstrap:type_name -> labmanager.DeviceBootstrap
 	56,  // 35: labmanager.LabVariant.checks:type_name -> labmanager.LabChecks
 	53,  // 36: labmanager.LabItem.env:type_name -> labmanager.DeviceEnv
-	192, // 37: labmanager.LabItem.labels:type_name -> labmanager.LabItem.LabelsEntry
+	193, // 37: labmanager.LabItem.labels:type_name -> labmanager.LabItem.LabelsEntry
 	54,  // 38: labmanager.LabItem.bootstrap:type_name -> labmanager.DeviceBootstrap
 	56,  // 39: labmanager.LabItem.checks:type_name -> labmanager.LabChecks
-	193, // 40: labmanager.CreateLabsRequest.labels:type_name -> labmanager.CreateLabsRequest.LabelsEntry
+	194, // 40: labmanager.CreateLabsRequest.labels:type_name -> labmanager.CreateLabsRequest.LabelsEntry
 	32,  // 41: labmanager.CreateLabsRequest.variants:type_name -> labmanager.LabVariant
 	33,  // 42: labmanager.CreateLabsRequest.items:type_name -> labmanager.LabItem
 	17,  // 43: labmanager.LabChanges.labels:type_name -> labmanager.LabelChanges
@@ -16193,8 +16311,8 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	15,  // 48: labmanager.UpdateLabsRequest.by_selector:type_name -> labmanager.Selector
 	35,  // 49: labmanager.UpdateLabsRequest.changes:type_name -> labmanager.LabChanges
 	36,  // 50: labmanager.UpdateLabsRequest.items:type_name -> labmanager.UpdateLabItem
-	194, // 51: labmanager.ReservationItem.labels:type_name -> labmanager.ReservationItem.LabelsEntry
-	195, // 52: labmanager.CreateReservationsRequest.labels:type_name -> labmanager.CreateReservationsRequest.LabelsEntry
+	195, // 51: labmanager.ReservationItem.labels:type_name -> labmanager.ReservationItem.LabelsEntry
+	196, // 52: labmanager.CreateReservationsRequest.labels:type_name -> labmanager.CreateReservationsRequest.LabelsEntry
 	38,  // 53: labmanager.CreateReservationsRequest.items:type_name -> labmanager.ReservationItem
 	17,  // 54: labmanager.ReservationChanges.labels:type_name -> labmanager.LabelChanges
 	40,  // 55: labmanager.UpdateReservationItem.changes:type_name -> labmanager.ReservationChanges
@@ -16202,27 +16320,27 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	15,  // 57: labmanager.UpdateReservationsRequest.by_selector:type_name -> labmanager.Selector
 	40,  // 58: labmanager.UpdateReservationsRequest.changes:type_name -> labmanager.ReservationChanges
 	1,   // 59: labmanager.ReservationStatus.phase:type_name -> labmanager.ReservationPhase
-	196, // 60: labmanager.Reservation.labels:type_name -> labmanager.Reservation.LabelsEntry
+	197, // 60: labmanager.Reservation.labels:type_name -> labmanager.Reservation.LabelsEntry
 	43,  // 61: labmanager.Reservation.status:type_name -> labmanager.ReservationStatus
 	44,  // 62: labmanager.ReservationList.items:type_name -> labmanager.Reservation
 	11,  // 63: labmanager.DevicesRequest.items:type_name -> labmanager.ItemRef
 	46,  // 64: labmanager.DevicesRequest.by_selector:type_name -> labmanager.DeviceSelector
 	47,  // 65: labmanager.RescueDevicesRequest.devices:type_name -> labmanager.DevicesRequest
 	50,  // 66: labmanager.LabGroup.status:type_name -> labmanager.LabGroupStatus
-	197, // 67: labmanager.LabGroup.labels:type_name -> labmanager.LabGroup.LabelsEntry
-	163, // 68: labmanager.LabGroup.lifecycle:type_name -> labmanager.GroupLifecycleSpec
+	198, // 67: labmanager.LabGroup.labels:type_name -> labmanager.LabGroup.LabelsEntry
+	164, // 68: labmanager.LabGroup.lifecycle:type_name -> labmanager.GroupLifecycleSpec
 	20,  // 69: labmanager.LabGroup.vpn_size:type_name -> labmanager.PodSize
 	20,  // 70: labmanager.LabGroup.gateway_size:type_name -> labmanager.PodSize
 	74,  // 71: labmanager.LabGroupStatus.scheduling:type_name -> labmanager.Scheduling
 	77,  // 72: labmanager.LabGroupStatus.pods:type_name -> labmanager.LabGroupPod
-	150, // 73: labmanager.LabGroupStatus.lifecycle:type_name -> labmanager.LabLifecycleStatus
-	152, // 74: labmanager.LabGroupStatus.resources:type_name -> labmanager.ResourceAllocation
-	168, // 75: labmanager.LabGroupStatus.retirement:type_name -> labmanager.RetirementStatus
+	151, // 73: labmanager.LabGroupStatus.lifecycle:type_name -> labmanager.LabLifecycleStatus
+	153, // 74: labmanager.LabGroupStatus.resources:type_name -> labmanager.ResourceAllocation
+	169, // 75: labmanager.LabGroupStatus.retirement:type_name -> labmanager.RetirementStatus
 	49,  // 76: labmanager.LabGroupList.items:type_name -> labmanager.LabGroup
 	71,  // 77: labmanager.Lab.status:type_name -> labmanager.LabStatus
-	198, // 78: labmanager.Lab.labels:type_name -> labmanager.Lab.LabelsEntry
-	169, // 79: labmanager.Lab.creation_receipt:type_name -> labmanager.LabCreationReceipt
-	199, // 80: labmanager.DeviceEnv.vars:type_name -> labmanager.DeviceEnv.VarsEntry
+	199, // 78: labmanager.Lab.labels:type_name -> labmanager.Lab.LabelsEntry
+	170, // 79: labmanager.Lab.creation_receipt:type_name -> labmanager.LabCreationReceipt
+	200, // 80: labmanager.DeviceEnv.vars:type_name -> labmanager.DeviceEnv.VarsEntry
 	55,  // 81: labmanager.DeviceBootstrap.files:type_name -> labmanager.BootstrapFile
 	57,  // 82: labmanager.LabChecks.items:type_name -> labmanager.Check
 	2,   // 83: labmanager.Check.mode:type_name -> labmanager.CheckMode
@@ -16242,9 +16360,9 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	81,  // 97: labmanager.LabStatus.connections:type_name -> labmanager.LabConnectionStatus
 	82,  // 98: labmanager.LabStatus.access:type_name -> labmanager.LabAccessEntry
 	74,  // 99: labmanager.LabStatus.scheduling:type_name -> labmanager.Scheduling
-	150, // 100: labmanager.LabStatus.lifecycle:type_name -> labmanager.LabLifecycleStatus
-	152, // 101: labmanager.LabStatus.resources:type_name -> labmanager.ResourceAllocation
-	168, // 102: labmanager.LabStatus.retirement:type_name -> labmanager.RetirementStatus
+	151, // 100: labmanager.LabStatus.lifecycle:type_name -> labmanager.LabLifecycleStatus
+	153, // 101: labmanager.LabStatus.resources:type_name -> labmanager.ResourceAllocation
+	169, // 102: labmanager.LabStatus.retirement:type_name -> labmanager.RetirementStatus
 	67,  // 103: labmanager.LabStatus.checks:type_name -> labmanager.CheckResult
 	73,  // 104: labmanager.LabStatus.gateways:type_name -> labmanager.LabGatewayStatus
 	72,  // 105: labmanager.LabStatus.console_cables:type_name -> labmanager.ConsoleCableStatus
@@ -16257,12 +16375,12 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	79,  // 112: labmanager.LabDeviceStatus.guest:type_name -> labmanager.GuestAgentsStatus
 	52,  // 113: labmanager.LabList.items:type_name -> labmanager.Lab
 	85,  // 114: labmanager.LabGroupClient.status:type_name -> labmanager.LabGroupClientStatus
-	200, // 115: labmanager.LabGroupClient.labels:type_name -> labmanager.LabGroupClient.LabelsEntry
+	201, // 115: labmanager.LabGroupClient.labels:type_name -> labmanager.LabGroupClient.LabelsEntry
 	86,  // 116: labmanager.LabGroupClientStatus.statistics:type_name -> labmanager.LabGroupClientStatistics
 	84,  // 117: labmanager.LabGroupClientList.items:type_name -> labmanager.LabGroupClient
 	89,  // 118: labmanager.LabGroupAccessPolicy.rules:type_name -> labmanager.LabGroupAccessRule
 	91,  // 119: labmanager.LabGroupAccessPolicy.status:type_name -> labmanager.LabGroupAccessPolicyStatus
-	201, // 120: labmanager.LabGroupAccessPolicy.labels:type_name -> labmanager.LabGroupAccessPolicy.LabelsEntry
+	202, // 120: labmanager.LabGroupAccessPolicy.labels:type_name -> labmanager.LabGroupAccessPolicy.LabelsEntry
 	6,   // 121: labmanager.LabGroupAccessRule.action:type_name -> labmanager.LabGroupAccessAction
 	90,  // 122: labmanager.LabGroupAccessRule.include:type_name -> labmanager.AccessInclude
 	92,  // 123: labmanager.LabGroupAccessPolicyStatus.rules:type_name -> labmanager.LabGroupAccessRuleStatistics
@@ -16275,189 +16393,190 @@ var file_pkg_agent_protobuf_agent_proto_depIdxs = []int32{
 	99,  // 130: labmanager.MonitoringUpdate.capacity:type_name -> labmanager.CapacityResponse
 	101, // 131: labmanager.MonitoringUpdate.features:type_name -> labmanager.FeaturesResponse
 	96,  // 132: labmanager.MonitoringUpdate.traffic:type_name -> labmanager.TrafficReport
-	127, // 133: labmanager.MonitoringUpdate.errors:type_name -> labmanager.ErrorJournal
+	128, // 133: labmanager.MonitoringUpdate.errors:type_name -> labmanager.ErrorJournal
 	44,  // 134: labmanager.MonitoringUpdate.reservations:type_name -> labmanager.Reservation
 	98,  // 135: labmanager.TrafficReport.ledger:type_name -> labmanager.TrafficTouch
 	97,  // 136: labmanager.TrafficReport.coverage_spans:type_name -> labmanager.TrafficCoverageSpan
 	100, // 137: labmanager.CapacityResponse.node_profiles:type_name -> labmanager.NodeProfileCapacity
-	122, // 138: labmanager.FeaturesResponse.state_persistence:type_name -> labmanager.StatePersistenceFeature
-	123, // 139: labmanager.FeaturesResponse.image_cache:type_name -> labmanager.ImageCacheFeature
-	124, // 140: labmanager.FeaturesResponse.scheduler:type_name -> labmanager.SchedulerFeature
-	125, // 141: labmanager.FeaturesResponse.endpoints:type_name -> labmanager.EndpointsFeature
-	126, // 142: labmanager.FeaturesResponse.certificate:type_name -> labmanager.CertificateFeature
-	121, // 143: labmanager.FeaturesResponse.proxy:type_name -> labmanager.ProxyFeature
-	116, // 144: labmanager.FeaturesResponse.limits:type_name -> labmanager.LimitsFeature
-	113, // 145: labmanager.FeaturesResponse.group_pods:type_name -> labmanager.GroupPodsFeature
-	114, // 146: labmanager.FeaturesResponse.constants:type_name -> labmanager.DeviceConstants
-	115, // 147: labmanager.FeaturesResponse.tenant_quota:type_name -> labmanager.TenantQuotaFeature
-	153, // 148: labmanager.FeaturesResponse.lifecycle:type_name -> labmanager.LifecycleFeature
-	111, // 149: labmanager.FeaturesResponse.reservations:type_name -> labmanager.ReservationsFeature
-	110, // 150: labmanager.FeaturesResponse.group_limits:type_name -> labmanager.GroupLimitsFeature
-	107, // 151: labmanager.FeaturesResponse.checks:type_name -> labmanager.ChecksFeature
-	109, // 152: labmanager.FeaturesResponse.bootstrap:type_name -> labmanager.BootstrapFeature
-	105, // 153: labmanager.FeaturesResponse.vpn:type_name -> labmanager.VPNFeature
-	108, // 154: labmanager.FeaturesResponse.access:type_name -> labmanager.AccessFeature
-	104, // 155: labmanager.FeaturesResponse.activity:type_name -> labmanager.ActivityFeature
-	106, // 156: labmanager.FeaturesResponse.internet:type_name -> labmanager.InternetFeature
-	103, // 157: labmanager.FeaturesResponse.allowed_registries:type_name -> labmanager.AllowedRegistriesFeature
-	102, // 158: labmanager.FeaturesResponse.console_cables:type_name -> labmanager.ConsoleCablesFeature
-	112, // 159: labmanager.GroupPodsFeature.vpn:type_name -> labmanager.PodSizing
-	112, // 160: labmanager.GroupPodsFeature.gateway:type_name -> labmanager.PodSizing
-	20,  // 161: labmanager.GroupPodsFeature.default_vpn:type_name -> labmanager.PodSize
-	20,  // 162: labmanager.GroupPodsFeature.default_gateway:type_name -> labmanager.PodSize
-	154, // 163: labmanager.GroupPodsFeature.sizing_v2:type_name -> labmanager.GroupPodsSizingV2
-	117, // 164: labmanager.LimitsFeature.device:type_name -> labmanager.DeviceLimits
-	118, // 165: labmanager.LimitsFeature.lab:type_name -> labmanager.LabLimits
-	120, // 166: labmanager.LimitsFeature.tenant:type_name -> labmanager.TenantLimits
-	119, // 167: labmanager.LimitsFeature.group:type_name -> labmanager.GroupLimits
-	128, // 168: labmanager.ErrorJournal.components:type_name -> labmanager.ComponentErrors
-	130, // 169: labmanager.ErrorJournal.deploy_failures:type_name -> labmanager.DeployFailure
-	129, // 170: labmanager.ComponentErrors.groups:type_name -> labmanager.ErrorGroup
-	170, // 171: labmanager.PrewarmImagesRequest.registry_credentials:type_name -> labmanager.RegistryCredential
-	7,   // 172: labmanager.PrewarmImageStatus.state:type_name -> labmanager.PrewarmState
-	132, // 173: labmanager.PrewarmImagesResult.images:type_name -> labmanager.PrewarmImageStatus
-	11,  // 174: labmanager.DeviceSnapshotRequest.ref:type_name -> labmanager.ItemRef
-	141, // 175: labmanager.SnapshotChunk.meta:type_name -> labmanager.SnapshotMeta
-	142, // 176: labmanager.SnapshotChunk.trailer:type_name -> labmanager.SnapshotTrailer
-	11,  // 177: labmanager.SnapshotMeta.ref:type_name -> labmanager.ItemRef
-	144, // 178: labmanager.MaintenanceWindowList.items:type_name -> labmanager.MaintenanceWindow
-	11,  // 179: labmanager.LabLifecycleTarget.ref:type_name -> labmanager.ItemRef
-	146, // 180: labmanager.StopLabItem.target:type_name -> labmanager.LabLifecycleTarget
-	8,   // 181: labmanager.StopLabItem.snapshot_mode:type_name -> labmanager.StopSnapshotMode
-	147, // 182: labmanager.StopLabsRequest.items:type_name -> labmanager.StopLabItem
-	146, // 183: labmanager.StartLabsRequest.items:type_name -> labmanager.LabLifecycleTarget
-	151, // 184: labmanager.ResourceAllocation.configured_requests:type_name -> labmanager.ResourceAmounts
-	151, // 185: labmanager.ResourceAllocation.configured_limits:type_name -> labmanager.ResourceAmounts
-	151, // 186: labmanager.ResourceAllocation.allocated_requests:type_name -> labmanager.ResourceAmounts
-	151, // 187: labmanager.ResourceAllocation.used:type_name -> labmanager.ResourceAmounts
-	155, // 188: labmanager.GroupPodsSizingV2.profiles:type_name -> labmanager.GroupPodsSizingProfile
-	156, // 189: labmanager.GroupPodsSizingProfile.max_inputs:type_name -> labmanager.GroupSizingInputs
-	158, // 190: labmanager.GroupPodsSizingProfile.vpn:type_name -> labmanager.GroupPodFormula
-	158, // 191: labmanager.GroupPodsSizingProfile.gateway:type_name -> labmanager.GroupPodFormula
-	157, // 192: labmanager.GroupSizingInputs.envelope:type_name -> labmanager.GroupTrafficEnvelope
-	20,  // 193: labmanager.GroupPodFormula.base:type_name -> labmanager.PodSize
-	20,  // 194: labmanager.GroupPodFormula.per_user:type_name -> labmanager.PodSize
-	20,  // 195: labmanager.GroupPodFormula.per_active_lab:type_name -> labmanager.PodSize
-	20,  // 196: labmanager.GroupPodFormula.per_internet_lab:type_name -> labmanager.PodSize
-	20,  // 197: labmanager.GroupPodFormula.per_allowed_relation:type_name -> labmanager.PodSize
-	20,  // 198: labmanager.GroupPodFormula.per_retained_flow:type_name -> labmanager.PodSize
-	20,  // 199: labmanager.GroupPodFormula.floor:type_name -> labmanager.PodSize
-	20,  // 200: labmanager.GroupPodFormula.round_to:type_name -> labmanager.PodSize
-	159, // 201: labmanager.StopLabGroupItem.target:type_name -> labmanager.GroupTarget
-	160, // 202: labmanager.StopLabGroupsRequest.items:type_name -> labmanager.StopLabGroupItem
-	159, // 203: labmanager.StartLabGroupsRequest.items:type_name -> labmanager.GroupTarget
-	146, // 204: labmanager.LabRetirementTarget.stop_target:type_name -> labmanager.LabLifecycleTarget
-	159, // 205: labmanager.GroupRetirementTarget.stop_target:type_name -> labmanager.GroupTarget
-	164, // 206: labmanager.RetireLabsRequest.items:type_name -> labmanager.LabRetirementTarget
-	165, // 207: labmanager.RetireLabGroupsRequest.items:type_name -> labmanager.GroupRetirementTarget
-	9,   // 208: labmanager.GetLabGroupActivityRequest.kinds:type_name -> labmanager.ActivityKind
-	173, // 209: labmanager.GetLabGroupActivityResponse.events:type_name -> labmanager.ActivityEvent
-	174, // 210: labmanager.ActivityEvent.egress:type_name -> labmanager.InternetEgress
-	176, // 211: labmanager.ActivityEvent.console:type_name -> labmanager.ConsoleSession
-	177, // 212: labmanager.ActivityEvent.touch:type_name -> labmanager.DeviceTouch
-	175, // 213: labmanager.ActivityEvent.client_address:type_name -> labmanager.ClientAddress
-	11,  // 214: labmanager.ExecDeviceRequest.ref:type_name -> labmanager.ItemRef
-	180, // 215: labmanager.ExecDeviceChunk.exit:type_name -> labmanager.ExecDeviceExit
-	53,  // 216: labmanager.LabDevicesItem.env:type_name -> labmanager.DeviceEnv
-	54,  // 217: labmanager.LabDevicesItem.bootstrap:type_name -> labmanager.DeviceBootstrap
-	181, // 218: labmanager.AddDevicesRequest.items:type_name -> labmanager.LabDevicesItem
-	181, // 219: labmanager.ReplaceDevicesRequest.items:type_name -> labmanager.LabDevicesItem
-	11,  // 220: labmanager.PromoteSnapshotRequest.ref:type_name -> labmanager.ItemRef
-	10,  // 221: labmanager.LabManager.Ping:input_type -> labmanager.Empty
-	21,  // 222: labmanager.LabManager.CreateLabGroups:input_type -> labmanager.CreateLabGroupsRequest
-	14,  // 223: labmanager.LabManager.ListLabGroups:input_type -> labmanager.ListRequest
-	24,  // 224: labmanager.LabManager.UpdateLabGroups:input_type -> labmanager.UpdateLabGroupsRequest
-	16,  // 225: labmanager.LabManager.DeleteLabGroups:input_type -> labmanager.DeleteRequest
-	26,  // 226: labmanager.LabManager.CreateLabGroupClients:input_type -> labmanager.CreateLabGroupClientsRequest
-	14,  // 227: labmanager.LabManager.ListLabGroupClients:input_type -> labmanager.ListRequest
-	30,  // 228: labmanager.LabManager.UpdateLabGroupClients:input_type -> labmanager.UpdateLabGroupClientsRequest
-	16,  // 229: labmanager.LabManager.DeleteLabGroupClients:input_type -> labmanager.DeleteRequest
-	31,  // 230: labmanager.LabManager.SetLabGroupAccess:input_type -> labmanager.SetLabGroupAccessRequest
-	34,  // 231: labmanager.LabManager.CreateLabs:input_type -> labmanager.CreateLabsRequest
-	14,  // 232: labmanager.LabManager.ListLabs:input_type -> labmanager.ListRequest
-	37,  // 233: labmanager.LabManager.UpdateLabs:input_type -> labmanager.UpdateLabsRequest
-	16,  // 234: labmanager.LabManager.DeleteLabs:input_type -> labmanager.DeleteRequest
-	148, // 235: labmanager.LabManager.StopLabs:input_type -> labmanager.StopLabsRequest
-	149, // 236: labmanager.LabManager.StartLabs:input_type -> labmanager.StartLabsRequest
-	161, // 237: labmanager.LabManager.StopLabGroups:input_type -> labmanager.StopLabGroupsRequest
-	162, // 238: labmanager.LabManager.StartLabGroups:input_type -> labmanager.StartLabGroupsRequest
-	166, // 239: labmanager.LabManager.RetireLabs:input_type -> labmanager.RetireLabsRequest
-	167, // 240: labmanager.LabManager.RetireLabGroups:input_type -> labmanager.RetireLabGroupsRequest
-	39,  // 241: labmanager.LabManager.CreateReservations:input_type -> labmanager.CreateReservationsRequest
-	14,  // 242: labmanager.LabManager.ListReservations:input_type -> labmanager.ListRequest
-	42,  // 243: labmanager.LabManager.UpdateReservations:input_type -> labmanager.UpdateReservationsRequest
-	16,  // 244: labmanager.LabManager.DeleteReservations:input_type -> labmanager.DeleteRequest
-	93,  // 245: labmanager.LabManager.Monitoring:input_type -> labmanager.MonitoringRequest
-	134, // 246: labmanager.LabManager.Enroll:input_type -> labmanager.EnrollRequest
-	135, // 247: labmanager.LabManager.RenewCertificate:input_type -> labmanager.RenewCertificateRequest
-	137, // 248: labmanager.LabManager.RotateAccessKey:input_type -> labmanager.RotateAccessKeyRequest
-	138, // 249: labmanager.LabManager.RemoveAccessKey:input_type -> labmanager.RemoveAccessKeyRequest
-	10,  // 250: labmanager.LabManager.GetCapacity:input_type -> labmanager.Empty
-	10,  // 251: labmanager.LabManager.GetFeatures:input_type -> labmanager.Empty
-	143, // 252: labmanager.LabManager.ListMaintenanceWindows:input_type -> labmanager.ListMaintenanceWindowsRequest
-	131, // 253: labmanager.LabManager.PrewarmImages:input_type -> labmanager.PrewarmImagesRequest
-	47,  // 254: labmanager.LabManager.ResetDevices:input_type -> labmanager.DevicesRequest
-	48,  // 255: labmanager.LabManager.RescueDevices:input_type -> labmanager.RescueDevicesRequest
-	70,  // 256: labmanager.LabManager.RunChecks:input_type -> labmanager.RunChecksRequest
-	139, // 257: labmanager.LabManager.ExportDeviceSnapshot:input_type -> labmanager.DeviceSnapshotRequest
-	171, // 258: labmanager.LabManager.GetLabGroupActivity:input_type -> labmanager.GetLabGroupActivityRequest
-	178, // 259: labmanager.LabManager.ExecDevice:input_type -> labmanager.ExecDeviceRequest
-	182, // 260: labmanager.LabManager.AddDevices:input_type -> labmanager.AddDevicesRequest
-	47,  // 261: labmanager.LabManager.RemoveDevices:input_type -> labmanager.DevicesRequest
-	183, // 262: labmanager.LabManager.ReplaceDevices:input_type -> labmanager.ReplaceDevicesRequest
-	47,  // 263: labmanager.LabManager.StopDevices:input_type -> labmanager.DevicesRequest
-	47,  // 264: labmanager.LabManager.StartDevices:input_type -> labmanager.DevicesRequest
-	184, // 265: labmanager.LabManager.PromoteSnapshot:input_type -> labmanager.PromoteSnapshotRequest
-	10,  // 266: labmanager.LabManager.Ping:output_type -> labmanager.Empty
-	13,  // 267: labmanager.LabManager.CreateLabGroups:output_type -> labmanager.BatchResult
-	51,  // 268: labmanager.LabManager.ListLabGroups:output_type -> labmanager.LabGroupList
-	13,  // 269: labmanager.LabManager.UpdateLabGroups:output_type -> labmanager.BatchResult
-	13,  // 270: labmanager.LabManager.DeleteLabGroups:output_type -> labmanager.BatchResult
-	28,  // 271: labmanager.LabManager.CreateLabGroupClients:output_type -> labmanager.CreateLabGroupClientsResponse
-	87,  // 272: labmanager.LabManager.ListLabGroupClients:output_type -> labmanager.LabGroupClientList
-	13,  // 273: labmanager.LabManager.UpdateLabGroupClients:output_type -> labmanager.BatchResult
-	13,  // 274: labmanager.LabManager.DeleteLabGroupClients:output_type -> labmanager.BatchResult
-	13,  // 275: labmanager.LabManager.SetLabGroupAccess:output_type -> labmanager.BatchResult
-	13,  // 276: labmanager.LabManager.CreateLabs:output_type -> labmanager.BatchResult
-	83,  // 277: labmanager.LabManager.ListLabs:output_type -> labmanager.LabList
-	13,  // 278: labmanager.LabManager.UpdateLabs:output_type -> labmanager.BatchResult
-	13,  // 279: labmanager.LabManager.DeleteLabs:output_type -> labmanager.BatchResult
-	13,  // 280: labmanager.LabManager.StopLabs:output_type -> labmanager.BatchResult
-	13,  // 281: labmanager.LabManager.StartLabs:output_type -> labmanager.BatchResult
-	13,  // 282: labmanager.LabManager.StopLabGroups:output_type -> labmanager.BatchResult
-	13,  // 283: labmanager.LabManager.StartLabGroups:output_type -> labmanager.BatchResult
-	13,  // 284: labmanager.LabManager.RetireLabs:output_type -> labmanager.BatchResult
-	13,  // 285: labmanager.LabManager.RetireLabGroups:output_type -> labmanager.BatchResult
-	13,  // 286: labmanager.LabManager.CreateReservations:output_type -> labmanager.BatchResult
-	45,  // 287: labmanager.LabManager.ListReservations:output_type -> labmanager.ReservationList
-	13,  // 288: labmanager.LabManager.UpdateReservations:output_type -> labmanager.BatchResult
-	13,  // 289: labmanager.LabManager.DeleteReservations:output_type -> labmanager.BatchResult
-	95,  // 290: labmanager.LabManager.Monitoring:output_type -> labmanager.MonitoringUpdate
-	136, // 291: labmanager.LabManager.Enroll:output_type -> labmanager.CertificateResponse
-	136, // 292: labmanager.LabManager.RenewCertificate:output_type -> labmanager.CertificateResponse
-	10,  // 293: labmanager.LabManager.RotateAccessKey:output_type -> labmanager.Empty
-	10,  // 294: labmanager.LabManager.RemoveAccessKey:output_type -> labmanager.Empty
-	99,  // 295: labmanager.LabManager.GetCapacity:output_type -> labmanager.CapacityResponse
-	101, // 296: labmanager.LabManager.GetFeatures:output_type -> labmanager.FeaturesResponse
-	145, // 297: labmanager.LabManager.ListMaintenanceWindows:output_type -> labmanager.MaintenanceWindowList
-	133, // 298: labmanager.LabManager.PrewarmImages:output_type -> labmanager.PrewarmImagesResult
-	13,  // 299: labmanager.LabManager.ResetDevices:output_type -> labmanager.BatchResult
-	13,  // 300: labmanager.LabManager.RescueDevices:output_type -> labmanager.BatchResult
-	13,  // 301: labmanager.LabManager.RunChecks:output_type -> labmanager.BatchResult
-	140, // 302: labmanager.LabManager.ExportDeviceSnapshot:output_type -> labmanager.SnapshotChunk
-	172, // 303: labmanager.LabManager.GetLabGroupActivity:output_type -> labmanager.GetLabGroupActivityResponse
-	179, // 304: labmanager.LabManager.ExecDevice:output_type -> labmanager.ExecDeviceChunk
-	13,  // 305: labmanager.LabManager.AddDevices:output_type -> labmanager.BatchResult
-	13,  // 306: labmanager.LabManager.RemoveDevices:output_type -> labmanager.BatchResult
-	13,  // 307: labmanager.LabManager.ReplaceDevices:output_type -> labmanager.BatchResult
-	13,  // 308: labmanager.LabManager.StopDevices:output_type -> labmanager.BatchResult
-	13,  // 309: labmanager.LabManager.StartDevices:output_type -> labmanager.BatchResult
-	185, // 310: labmanager.LabManager.PromoteSnapshot:output_type -> labmanager.PromoteSnapshotResponse
-	266, // [266:311] is the sub-list for method output_type
-	221, // [221:266] is the sub-list for method input_type
-	221, // [221:221] is the sub-list for extension type_name
-	221, // [221:221] is the sub-list for extension extendee
-	0,   // [0:221] is the sub-list for field type_name
+	123, // 138: labmanager.FeaturesResponse.state_persistence:type_name -> labmanager.StatePersistenceFeature
+	124, // 139: labmanager.FeaturesResponse.image_cache:type_name -> labmanager.ImageCacheFeature
+	125, // 140: labmanager.FeaturesResponse.scheduler:type_name -> labmanager.SchedulerFeature
+	126, // 141: labmanager.FeaturesResponse.endpoints:type_name -> labmanager.EndpointsFeature
+	127, // 142: labmanager.FeaturesResponse.certificate:type_name -> labmanager.CertificateFeature
+	122, // 143: labmanager.FeaturesResponse.proxy:type_name -> labmanager.ProxyFeature
+	117, // 144: labmanager.FeaturesResponse.limits:type_name -> labmanager.LimitsFeature
+	114, // 145: labmanager.FeaturesResponse.group_pods:type_name -> labmanager.GroupPodsFeature
+	115, // 146: labmanager.FeaturesResponse.constants:type_name -> labmanager.DeviceConstants
+	116, // 147: labmanager.FeaturesResponse.tenant_quota:type_name -> labmanager.TenantQuotaFeature
+	154, // 148: labmanager.FeaturesResponse.lifecycle:type_name -> labmanager.LifecycleFeature
+	112, // 149: labmanager.FeaturesResponse.reservations:type_name -> labmanager.ReservationsFeature
+	111, // 150: labmanager.FeaturesResponse.group_limits:type_name -> labmanager.GroupLimitsFeature
+	108, // 151: labmanager.FeaturesResponse.checks:type_name -> labmanager.ChecksFeature
+	110, // 152: labmanager.FeaturesResponse.bootstrap:type_name -> labmanager.BootstrapFeature
+	106, // 153: labmanager.FeaturesResponse.vpn:type_name -> labmanager.VPNFeature
+	109, // 154: labmanager.FeaturesResponse.access:type_name -> labmanager.AccessFeature
+	105, // 155: labmanager.FeaturesResponse.activity:type_name -> labmanager.ActivityFeature
+	107, // 156: labmanager.FeaturesResponse.internet:type_name -> labmanager.InternetFeature
+	104, // 157: labmanager.FeaturesResponse.allowed_registries:type_name -> labmanager.AllowedRegistriesFeature
+	103, // 158: labmanager.FeaturesResponse.console_cables:type_name -> labmanager.ConsoleCablesFeature
+	102, // 159: labmanager.FeaturesResponse.start_order:type_name -> labmanager.StartOrderFeature
+	113, // 160: labmanager.GroupPodsFeature.vpn:type_name -> labmanager.PodSizing
+	113, // 161: labmanager.GroupPodsFeature.gateway:type_name -> labmanager.PodSizing
+	20,  // 162: labmanager.GroupPodsFeature.default_vpn:type_name -> labmanager.PodSize
+	20,  // 163: labmanager.GroupPodsFeature.default_gateway:type_name -> labmanager.PodSize
+	155, // 164: labmanager.GroupPodsFeature.sizing_v2:type_name -> labmanager.GroupPodsSizingV2
+	118, // 165: labmanager.LimitsFeature.device:type_name -> labmanager.DeviceLimits
+	119, // 166: labmanager.LimitsFeature.lab:type_name -> labmanager.LabLimits
+	121, // 167: labmanager.LimitsFeature.tenant:type_name -> labmanager.TenantLimits
+	120, // 168: labmanager.LimitsFeature.group:type_name -> labmanager.GroupLimits
+	129, // 169: labmanager.ErrorJournal.components:type_name -> labmanager.ComponentErrors
+	131, // 170: labmanager.ErrorJournal.deploy_failures:type_name -> labmanager.DeployFailure
+	130, // 171: labmanager.ComponentErrors.groups:type_name -> labmanager.ErrorGroup
+	171, // 172: labmanager.PrewarmImagesRequest.registry_credentials:type_name -> labmanager.RegistryCredential
+	7,   // 173: labmanager.PrewarmImageStatus.state:type_name -> labmanager.PrewarmState
+	133, // 174: labmanager.PrewarmImagesResult.images:type_name -> labmanager.PrewarmImageStatus
+	11,  // 175: labmanager.DeviceSnapshotRequest.ref:type_name -> labmanager.ItemRef
+	142, // 176: labmanager.SnapshotChunk.meta:type_name -> labmanager.SnapshotMeta
+	143, // 177: labmanager.SnapshotChunk.trailer:type_name -> labmanager.SnapshotTrailer
+	11,  // 178: labmanager.SnapshotMeta.ref:type_name -> labmanager.ItemRef
+	145, // 179: labmanager.MaintenanceWindowList.items:type_name -> labmanager.MaintenanceWindow
+	11,  // 180: labmanager.LabLifecycleTarget.ref:type_name -> labmanager.ItemRef
+	147, // 181: labmanager.StopLabItem.target:type_name -> labmanager.LabLifecycleTarget
+	8,   // 182: labmanager.StopLabItem.snapshot_mode:type_name -> labmanager.StopSnapshotMode
+	148, // 183: labmanager.StopLabsRequest.items:type_name -> labmanager.StopLabItem
+	147, // 184: labmanager.StartLabsRequest.items:type_name -> labmanager.LabLifecycleTarget
+	152, // 185: labmanager.ResourceAllocation.configured_requests:type_name -> labmanager.ResourceAmounts
+	152, // 186: labmanager.ResourceAllocation.configured_limits:type_name -> labmanager.ResourceAmounts
+	152, // 187: labmanager.ResourceAllocation.allocated_requests:type_name -> labmanager.ResourceAmounts
+	152, // 188: labmanager.ResourceAllocation.used:type_name -> labmanager.ResourceAmounts
+	156, // 189: labmanager.GroupPodsSizingV2.profiles:type_name -> labmanager.GroupPodsSizingProfile
+	157, // 190: labmanager.GroupPodsSizingProfile.max_inputs:type_name -> labmanager.GroupSizingInputs
+	159, // 191: labmanager.GroupPodsSizingProfile.vpn:type_name -> labmanager.GroupPodFormula
+	159, // 192: labmanager.GroupPodsSizingProfile.gateway:type_name -> labmanager.GroupPodFormula
+	158, // 193: labmanager.GroupSizingInputs.envelope:type_name -> labmanager.GroupTrafficEnvelope
+	20,  // 194: labmanager.GroupPodFormula.base:type_name -> labmanager.PodSize
+	20,  // 195: labmanager.GroupPodFormula.per_user:type_name -> labmanager.PodSize
+	20,  // 196: labmanager.GroupPodFormula.per_active_lab:type_name -> labmanager.PodSize
+	20,  // 197: labmanager.GroupPodFormula.per_internet_lab:type_name -> labmanager.PodSize
+	20,  // 198: labmanager.GroupPodFormula.per_allowed_relation:type_name -> labmanager.PodSize
+	20,  // 199: labmanager.GroupPodFormula.per_retained_flow:type_name -> labmanager.PodSize
+	20,  // 200: labmanager.GroupPodFormula.floor:type_name -> labmanager.PodSize
+	20,  // 201: labmanager.GroupPodFormula.round_to:type_name -> labmanager.PodSize
+	160, // 202: labmanager.StopLabGroupItem.target:type_name -> labmanager.GroupTarget
+	161, // 203: labmanager.StopLabGroupsRequest.items:type_name -> labmanager.StopLabGroupItem
+	160, // 204: labmanager.StartLabGroupsRequest.items:type_name -> labmanager.GroupTarget
+	147, // 205: labmanager.LabRetirementTarget.stop_target:type_name -> labmanager.LabLifecycleTarget
+	160, // 206: labmanager.GroupRetirementTarget.stop_target:type_name -> labmanager.GroupTarget
+	165, // 207: labmanager.RetireLabsRequest.items:type_name -> labmanager.LabRetirementTarget
+	166, // 208: labmanager.RetireLabGroupsRequest.items:type_name -> labmanager.GroupRetirementTarget
+	9,   // 209: labmanager.GetLabGroupActivityRequest.kinds:type_name -> labmanager.ActivityKind
+	174, // 210: labmanager.GetLabGroupActivityResponse.events:type_name -> labmanager.ActivityEvent
+	175, // 211: labmanager.ActivityEvent.egress:type_name -> labmanager.InternetEgress
+	177, // 212: labmanager.ActivityEvent.console:type_name -> labmanager.ConsoleSession
+	178, // 213: labmanager.ActivityEvent.touch:type_name -> labmanager.DeviceTouch
+	176, // 214: labmanager.ActivityEvent.client_address:type_name -> labmanager.ClientAddress
+	11,  // 215: labmanager.ExecDeviceRequest.ref:type_name -> labmanager.ItemRef
+	181, // 216: labmanager.ExecDeviceChunk.exit:type_name -> labmanager.ExecDeviceExit
+	53,  // 217: labmanager.LabDevicesItem.env:type_name -> labmanager.DeviceEnv
+	54,  // 218: labmanager.LabDevicesItem.bootstrap:type_name -> labmanager.DeviceBootstrap
+	182, // 219: labmanager.AddDevicesRequest.items:type_name -> labmanager.LabDevicesItem
+	182, // 220: labmanager.ReplaceDevicesRequest.items:type_name -> labmanager.LabDevicesItem
+	11,  // 221: labmanager.PromoteSnapshotRequest.ref:type_name -> labmanager.ItemRef
+	10,  // 222: labmanager.LabManager.Ping:input_type -> labmanager.Empty
+	21,  // 223: labmanager.LabManager.CreateLabGroups:input_type -> labmanager.CreateLabGroupsRequest
+	14,  // 224: labmanager.LabManager.ListLabGroups:input_type -> labmanager.ListRequest
+	24,  // 225: labmanager.LabManager.UpdateLabGroups:input_type -> labmanager.UpdateLabGroupsRequest
+	16,  // 226: labmanager.LabManager.DeleteLabGroups:input_type -> labmanager.DeleteRequest
+	26,  // 227: labmanager.LabManager.CreateLabGroupClients:input_type -> labmanager.CreateLabGroupClientsRequest
+	14,  // 228: labmanager.LabManager.ListLabGroupClients:input_type -> labmanager.ListRequest
+	30,  // 229: labmanager.LabManager.UpdateLabGroupClients:input_type -> labmanager.UpdateLabGroupClientsRequest
+	16,  // 230: labmanager.LabManager.DeleteLabGroupClients:input_type -> labmanager.DeleteRequest
+	31,  // 231: labmanager.LabManager.SetLabGroupAccess:input_type -> labmanager.SetLabGroupAccessRequest
+	34,  // 232: labmanager.LabManager.CreateLabs:input_type -> labmanager.CreateLabsRequest
+	14,  // 233: labmanager.LabManager.ListLabs:input_type -> labmanager.ListRequest
+	37,  // 234: labmanager.LabManager.UpdateLabs:input_type -> labmanager.UpdateLabsRequest
+	16,  // 235: labmanager.LabManager.DeleteLabs:input_type -> labmanager.DeleteRequest
+	149, // 236: labmanager.LabManager.StopLabs:input_type -> labmanager.StopLabsRequest
+	150, // 237: labmanager.LabManager.StartLabs:input_type -> labmanager.StartLabsRequest
+	162, // 238: labmanager.LabManager.StopLabGroups:input_type -> labmanager.StopLabGroupsRequest
+	163, // 239: labmanager.LabManager.StartLabGroups:input_type -> labmanager.StartLabGroupsRequest
+	167, // 240: labmanager.LabManager.RetireLabs:input_type -> labmanager.RetireLabsRequest
+	168, // 241: labmanager.LabManager.RetireLabGroups:input_type -> labmanager.RetireLabGroupsRequest
+	39,  // 242: labmanager.LabManager.CreateReservations:input_type -> labmanager.CreateReservationsRequest
+	14,  // 243: labmanager.LabManager.ListReservations:input_type -> labmanager.ListRequest
+	42,  // 244: labmanager.LabManager.UpdateReservations:input_type -> labmanager.UpdateReservationsRequest
+	16,  // 245: labmanager.LabManager.DeleteReservations:input_type -> labmanager.DeleteRequest
+	93,  // 246: labmanager.LabManager.Monitoring:input_type -> labmanager.MonitoringRequest
+	135, // 247: labmanager.LabManager.Enroll:input_type -> labmanager.EnrollRequest
+	136, // 248: labmanager.LabManager.RenewCertificate:input_type -> labmanager.RenewCertificateRequest
+	138, // 249: labmanager.LabManager.RotateAccessKey:input_type -> labmanager.RotateAccessKeyRequest
+	139, // 250: labmanager.LabManager.RemoveAccessKey:input_type -> labmanager.RemoveAccessKeyRequest
+	10,  // 251: labmanager.LabManager.GetCapacity:input_type -> labmanager.Empty
+	10,  // 252: labmanager.LabManager.GetFeatures:input_type -> labmanager.Empty
+	144, // 253: labmanager.LabManager.ListMaintenanceWindows:input_type -> labmanager.ListMaintenanceWindowsRequest
+	132, // 254: labmanager.LabManager.PrewarmImages:input_type -> labmanager.PrewarmImagesRequest
+	47,  // 255: labmanager.LabManager.ResetDevices:input_type -> labmanager.DevicesRequest
+	48,  // 256: labmanager.LabManager.RescueDevices:input_type -> labmanager.RescueDevicesRequest
+	70,  // 257: labmanager.LabManager.RunChecks:input_type -> labmanager.RunChecksRequest
+	140, // 258: labmanager.LabManager.ExportDeviceSnapshot:input_type -> labmanager.DeviceSnapshotRequest
+	172, // 259: labmanager.LabManager.GetLabGroupActivity:input_type -> labmanager.GetLabGroupActivityRequest
+	179, // 260: labmanager.LabManager.ExecDevice:input_type -> labmanager.ExecDeviceRequest
+	183, // 261: labmanager.LabManager.AddDevices:input_type -> labmanager.AddDevicesRequest
+	47,  // 262: labmanager.LabManager.RemoveDevices:input_type -> labmanager.DevicesRequest
+	184, // 263: labmanager.LabManager.ReplaceDevices:input_type -> labmanager.ReplaceDevicesRequest
+	47,  // 264: labmanager.LabManager.StopDevices:input_type -> labmanager.DevicesRequest
+	47,  // 265: labmanager.LabManager.StartDevices:input_type -> labmanager.DevicesRequest
+	185, // 266: labmanager.LabManager.PromoteSnapshot:input_type -> labmanager.PromoteSnapshotRequest
+	10,  // 267: labmanager.LabManager.Ping:output_type -> labmanager.Empty
+	13,  // 268: labmanager.LabManager.CreateLabGroups:output_type -> labmanager.BatchResult
+	51,  // 269: labmanager.LabManager.ListLabGroups:output_type -> labmanager.LabGroupList
+	13,  // 270: labmanager.LabManager.UpdateLabGroups:output_type -> labmanager.BatchResult
+	13,  // 271: labmanager.LabManager.DeleteLabGroups:output_type -> labmanager.BatchResult
+	28,  // 272: labmanager.LabManager.CreateLabGroupClients:output_type -> labmanager.CreateLabGroupClientsResponse
+	87,  // 273: labmanager.LabManager.ListLabGroupClients:output_type -> labmanager.LabGroupClientList
+	13,  // 274: labmanager.LabManager.UpdateLabGroupClients:output_type -> labmanager.BatchResult
+	13,  // 275: labmanager.LabManager.DeleteLabGroupClients:output_type -> labmanager.BatchResult
+	13,  // 276: labmanager.LabManager.SetLabGroupAccess:output_type -> labmanager.BatchResult
+	13,  // 277: labmanager.LabManager.CreateLabs:output_type -> labmanager.BatchResult
+	83,  // 278: labmanager.LabManager.ListLabs:output_type -> labmanager.LabList
+	13,  // 279: labmanager.LabManager.UpdateLabs:output_type -> labmanager.BatchResult
+	13,  // 280: labmanager.LabManager.DeleteLabs:output_type -> labmanager.BatchResult
+	13,  // 281: labmanager.LabManager.StopLabs:output_type -> labmanager.BatchResult
+	13,  // 282: labmanager.LabManager.StartLabs:output_type -> labmanager.BatchResult
+	13,  // 283: labmanager.LabManager.StopLabGroups:output_type -> labmanager.BatchResult
+	13,  // 284: labmanager.LabManager.StartLabGroups:output_type -> labmanager.BatchResult
+	13,  // 285: labmanager.LabManager.RetireLabs:output_type -> labmanager.BatchResult
+	13,  // 286: labmanager.LabManager.RetireLabGroups:output_type -> labmanager.BatchResult
+	13,  // 287: labmanager.LabManager.CreateReservations:output_type -> labmanager.BatchResult
+	45,  // 288: labmanager.LabManager.ListReservations:output_type -> labmanager.ReservationList
+	13,  // 289: labmanager.LabManager.UpdateReservations:output_type -> labmanager.BatchResult
+	13,  // 290: labmanager.LabManager.DeleteReservations:output_type -> labmanager.BatchResult
+	95,  // 291: labmanager.LabManager.Monitoring:output_type -> labmanager.MonitoringUpdate
+	137, // 292: labmanager.LabManager.Enroll:output_type -> labmanager.CertificateResponse
+	137, // 293: labmanager.LabManager.RenewCertificate:output_type -> labmanager.CertificateResponse
+	10,  // 294: labmanager.LabManager.RotateAccessKey:output_type -> labmanager.Empty
+	10,  // 295: labmanager.LabManager.RemoveAccessKey:output_type -> labmanager.Empty
+	99,  // 296: labmanager.LabManager.GetCapacity:output_type -> labmanager.CapacityResponse
+	101, // 297: labmanager.LabManager.GetFeatures:output_type -> labmanager.FeaturesResponse
+	146, // 298: labmanager.LabManager.ListMaintenanceWindows:output_type -> labmanager.MaintenanceWindowList
+	134, // 299: labmanager.LabManager.PrewarmImages:output_type -> labmanager.PrewarmImagesResult
+	13,  // 300: labmanager.LabManager.ResetDevices:output_type -> labmanager.BatchResult
+	13,  // 301: labmanager.LabManager.RescueDevices:output_type -> labmanager.BatchResult
+	13,  // 302: labmanager.LabManager.RunChecks:output_type -> labmanager.BatchResult
+	141, // 303: labmanager.LabManager.ExportDeviceSnapshot:output_type -> labmanager.SnapshotChunk
+	173, // 304: labmanager.LabManager.GetLabGroupActivity:output_type -> labmanager.GetLabGroupActivityResponse
+	180, // 305: labmanager.LabManager.ExecDevice:output_type -> labmanager.ExecDeviceChunk
+	13,  // 306: labmanager.LabManager.AddDevices:output_type -> labmanager.BatchResult
+	13,  // 307: labmanager.LabManager.RemoveDevices:output_type -> labmanager.BatchResult
+	13,  // 308: labmanager.LabManager.ReplaceDevices:output_type -> labmanager.BatchResult
+	13,  // 309: labmanager.LabManager.StopDevices:output_type -> labmanager.BatchResult
+	13,  // 310: labmanager.LabManager.StartDevices:output_type -> labmanager.BatchResult
+	186, // 311: labmanager.LabManager.PromoteSnapshot:output_type -> labmanager.PromoteSnapshotResponse
+	267, // [267:312] is the sub-list for method output_type
+	222, // [222:267] is the sub-list for method input_type
+	222, // [222:222] is the sub-list for extension type_name
+	222, // [222:222] is the sub-list for extension extendee
+	0,   // [0:222] is the sub-list for field type_name
 }
 
 func init() { file_pkg_agent_protobuf_agent_proto_init() }
@@ -16489,19 +16608,19 @@ func file_pkg_agent_protobuf_agent_proto_init() {
 	file_pkg_agent_protobuf_agent_proto_msgTypes[54].OneofWrappers = []any{}
 	file_pkg_agent_protobuf_agent_proto_msgTypes[55].OneofWrappers = []any{}
 	file_pkg_agent_protobuf_agent_proto_msgTypes[56].OneofWrappers = []any{}
-	file_pkg_agent_protobuf_agent_proto_msgTypes[95].OneofWrappers = []any{}
-	file_pkg_agent_protobuf_agent_proto_msgTypes[130].OneofWrappers = []any{
+	file_pkg_agent_protobuf_agent_proto_msgTypes[96].OneofWrappers = []any{}
+	file_pkg_agent_protobuf_agent_proto_msgTypes[131].OneofWrappers = []any{
 		(*SnapshotChunk_Meta)(nil),
 		(*SnapshotChunk_Data)(nil),
 		(*SnapshotChunk_Trailer)(nil),
 	}
-	file_pkg_agent_protobuf_agent_proto_msgTypes[163].OneofWrappers = []any{
+	file_pkg_agent_protobuf_agent_proto_msgTypes[164].OneofWrappers = []any{
 		(*ActivityEvent_Egress)(nil),
 		(*ActivityEvent_Console)(nil),
 		(*ActivityEvent_Touch)(nil),
 		(*ActivityEvent_ClientAddress)(nil),
 	}
-	file_pkg_agent_protobuf_agent_proto_msgTypes[169].OneofWrappers = []any{
+	file_pkg_agent_protobuf_agent_proto_msgTypes[170].OneofWrappers = []any{
 		(*ExecDeviceChunk_Stdout)(nil),
 		(*ExecDeviceChunk_Stderr)(nil),
 		(*ExecDeviceChunk_Exit)(nil),
@@ -16512,7 +16631,7 @@ func file_pkg_agent_protobuf_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pkg_agent_protobuf_agent_proto_rawDesc), len(file_pkg_agent_protobuf_agent_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   192,
+			NumMessages:   193,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

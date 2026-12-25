@@ -32,6 +32,8 @@ type PodFailureApplyConfiguration struct {
 	Message      *string  `json:"message,omitempty"`
 	RestartCount *int32   `json:"restartCount,omitempty"`
 	At           *v1.Time `json:"at,omitempty"`
+	// Dependency is the device that did not start, the first cause of a chain (reason DependencyFailed only).
+	Dependency *string `json:"dependency,omitempty"`
 }
 
 // PodFailureApplyConfiguration constructs a declarative configuration of the PodFailure type for use with
@@ -69,5 +71,13 @@ func (b *PodFailureApplyConfiguration) WithRestartCount(value int32) *PodFailure
 // If called multiple times, the At field is set to the value of the last call.
 func (b *PodFailureApplyConfiguration) WithAt(value v1.Time) *PodFailureApplyConfiguration {
 	b.At = &value
+	return b
+}
+
+// WithDependency sets the Dependency field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Dependency field is set to the value of the last call.
+func (b *PodFailureApplyConfiguration) WithDependency(value string) *PodFailureApplyConfiguration {
+	b.Dependency = &value
 	return b
 }
