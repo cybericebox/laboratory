@@ -23,6 +23,9 @@ import (
 // startOrderRecheck is how often a device that still waits is looked at again.
 const startOrderRecheck = 2 * time.Second
 
+// dependencyUp says a dependency holds nobody back: ready, and not switched off (the Ready of a switched-off device may be an old one).
+func dependencyUp(d *laboratoryv1alpha1.Device) bool { return d.Status.Ready && !d.Spec.Stopped }
+
 // withStartWait adds the init container that holds the pod, first of all.
 func (r *DeviceReconciler) withStartWait(device *laboratoryv1alpha1.Device, spec *corev1.PodSpec) {
 	if len(device.Spec.StartAfter) == 0 || r.NetConfigImage == "" {
@@ -87,7 +90,7 @@ func (r *DeviceReconciler) reconcileStartOrder(ctx context.Context, device *labo
 		if client.IgnoreNotFound(err) != nil {
 			return err
 		}
-		if err != nil || !d.Status.Ready {
+		if err != nil || !dependencyUp(d) {
 			next.WaitingFor = append(next.WaitingFor, name)
 		}
 	}

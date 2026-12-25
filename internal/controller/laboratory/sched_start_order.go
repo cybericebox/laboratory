@@ -19,7 +19,7 @@ func held(d *laboratoryv1alpha1.Device) bool {
 func holdsSlot(p *schedPod, waiting map[*schedPod]bool) bool { return !waiting[p] && !p.held }
 
 // failedDependency is the cause that keeps a device with startAfter from starting: the first device of the chain that did not start,
-// failed by the scheduler or refused for its memory and so never sent. Empty for a released device and while every dependency may
+// failed by the scheduler, refused for its memory and so never sent, or switched off. Empty for a released device and while every dependency may
 // still come up. A failed device may still become ready, so the cause is read again on every pass.
 func failedDependency(snap *clusterView, d *laboratoryv1alpha1.Device, defaults DeviceDefaults) string {
 	if startReleased(d) {
@@ -27,7 +27,13 @@ func failedDependency(snap *clusterView, d *laboratoryv1alpha1.Device, defaults 
 	}
 	for _, name := range d.Spec.StartAfter {
 		dep := snap.devices[devicePodKey(d.Namespace, d.Spec.LabRef, name)]
-		if dep == nil || dep.Status.Ready {
+		if dep == nil {
+			continue
+		}
+		if dep.Spec.Stopped {
+			return name // it will not come up until it is switched on; its Ready may still say what was before
+		}
+		if dep.Status.Ready {
 			continue
 		}
 		if dependencyFailed(dep) {
@@ -47,6 +53,9 @@ func failedDependency(snap *clusterView, d *laboratoryv1alpha1.Device, defaults 
 // has nothing else to decide about the device. A chain follows its cause one scheduling pass at a time.
 func (s *Scheduler) observeStartOrder(ctx context.Context, snap *clusterView, d *laboratoryv1alpha1.Device, now time.Time) (handled bool, err error) {
 	cur := d.Status.Scheduling
+	if cur == nil {
+		return false, nil
+	}
 	waits := cur.State == laboratoryv1alpha1.PodQueued || cur.State == laboratoryv1alpha1.PodStarting
 	if len(d.Spec.StartAfter) == 0 || !waits && !dependencyFailed(d) {
 		return false, nil

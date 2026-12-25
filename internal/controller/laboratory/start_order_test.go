@@ -92,6 +92,75 @@ func TestSchedulerFailsTheDependentsOfAFailedDevice(t *testing.T) {
 	}
 }
 
+// A dependency that is switched off is named at once, as a failed one is; switched on and ready, its dependents go on.
+func TestSchedulerNamesASwitchedOffDependency(t *testing.T) {
+	f := newSchedFixture(t, schedCfg())
+	f.addLab("a", "", nil, "db", "web")
+	f.startAfter("a", "web", "db")
+	stopped := func(on bool) {
+		d := f.device("a", "db")
+		d.Spec.Stopped = on
+		if err := f.c.Update(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopped(true)
+	f.ready("a", "db") // the Ready of before the stop says nothing
+	f.tick()
+	got := f.device("a", "web").Status.Scheduling
+	if got.State != laboratoryv1alpha1.PodFailed || got.Failure.Reason != laboratoryv1alpha1.FailureDependency || got.Failure.Dependency != "db" {
+		t.Fatalf("web: %+v", got)
+	}
+	stopped(false)
+	f.tick()
+	f.tick()
+	if got := f.device("a", "web").Status.Scheduling; got.State != laboratoryv1alpha1.PodStarting || got.Failure != nil {
+		t.Fatalf("web after db is on again: %+v", got)
+	}
+}
+
+// A withdrawn gang and a suspended group start over: the release of the start before is dropped.
+func TestDeviceStartOrderStartsOverAfterWithdrawalAndSuspension(t *testing.T) {
+	ctx := context.Background()
+	released := func() *laboratoryv1alpha1.DeviceStartOrder {
+		now := metav1.Now()
+		return &laboratoryv1alpha1.DeviceStartOrder{ReleasedAt: &now}
+	}
+	for name, startOver := range map[string]func(f *schedFixture, r *DeviceReconciler){
+		"withdrawn": func(f *schedFixture, r *DeviceReconciler) {
+			r.Scheduled = true
+			d := f.device("a", "app")
+			d.Status.Scheduling = &laboratoryv1alpha1.PodSchedule{State: laboratoryv1alpha1.PodQueued, Withdrawals: 1}
+			if err := f.c.Status().Update(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"suspended": func(f *schedFixture, _ *DeviceReconciler) {
+			f.createPlain(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "ns-a", Labels: map[string]string{names.LabelGroup: "team"}}})
+			f.createPlain(&laboratoryv1alpha1.LabGroup{ObjectMeta: metav1.ObjectMeta{Name: "team"}, Spec: laboratoryv1alpha1.LabGroupSpec{Suspended: true}})
+		},
+	} {
+		f := newSchedFixture(t, schedCfg())
+		f.addLab("a", "", nil, "app", "db")
+		f.startAfter("a", "app", "db")
+		f.startOrder("a", "app", released())
+		r := &DeviceReconciler{Client: f.c, NetConfigImage: "node:v1"}
+		if err := r.reconcileStartOrder(ctx, f.device("a", "app")); err != nil {
+			t.Fatal(err)
+		}
+		if f.device("a", "app").Status.StartOrder.ReleasedAt == nil {
+			t.Fatalf("%s: released device lost its release with nothing to start over", name)
+		}
+		startOver(f, r)
+		if err := r.reconcileStartOrder(ctx, f.device("a", "app")); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.device("a", "app").Status.StartOrder; got != nil {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
 // The reconciler releases a device only when every dependency is ready, marks its pod, and a later pod of it is marked at once.
 func TestDeviceStartOrderReleasesAndStaysReleased(t *testing.T) {
 	f := newSchedFixture(t, schedCfg())
