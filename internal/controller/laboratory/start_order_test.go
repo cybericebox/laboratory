@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	laboratoryv1alpha1 "github.com/cybericebox/laboratory/api/laboratory/v1alpha1"
@@ -158,6 +159,50 @@ func TestDeviceStartOrderStartsOverAfterWithdrawalAndSuspension(t *testing.T) {
 		if got := f.device("a", "app").Status.StartOrder; got != nil {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+// A released device that is replaced on a live lab is released again at once: the order is for the start of the whole lab.
+func TestReplacedDeviceStaysReleased(t *testing.T) {
+	ctx := context.Background()
+	f := newSchedFixture(t, schedCfg())
+	f.addLab("a", "", nil, "app", "db")
+	old := laboratoryv1alpha1.DeviceTemplate{Name: "app", Type: laboratoryv1alpha1.DeviceTypeContainer, Image: "one", StartAfter: []string{"db"}}
+	next := old
+	next.Image = "two"
+	d := f.device("a", "app")
+	d.Spec.StartAfter, d.Annotations = old.StartAfter, map[string]string{names.AnnotationTemplateHash: templateHash(old)}
+	if err := f.c.Update(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	now := metav1.Now()
+	f.startOrder("a", "app", &laboratoryv1alpha1.DeviceStartOrder{ReleasedAt: &now})
+	r := &LabReconciler{Client: f.c}
+	var lab laboratoryv1alpha1.Lab
+	if err := f.c.Get(ctx, types.NamespacedName{Namespace: "ns-a", Name: "a"}, &lab); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.rememberReleased(ctx, &lab, next, f.device("a", "app")); err != nil {
+		t.Fatal(err)
+	}
+	// the old device is not the new one: nothing is released or forgotten yet
+	if err := r.releaseReplaced(ctx, &lab, next, f.device("a", "app")); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(lab.Status.StartReleased, []string{"app"}) {
+		t.Fatalf("remembered %v", lab.Status.StartReleased)
+	}
+	made := f.device("a", "app")
+	made.Annotations[names.AnnotationTemplateHash] = templateHash(next)
+	if err := f.c.Update(ctx, made); err != nil {
+		t.Fatal(err)
+	}
+	f.startOrder("a", "app", nil)
+	if err := r.releaseReplaced(ctx, &lab, next, f.device("a", "app")); err != nil {
+		t.Fatal(err)
+	}
+	if !startReleased(f.device("a", "app")) || len(lab.Status.StartReleased) != 0 {
+		t.Fatalf("new device %+v, list %v", f.device("a", "app").Status.StartOrder, lab.Status.StartReleased)
 	}
 }
 

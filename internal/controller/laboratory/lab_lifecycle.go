@@ -317,6 +317,7 @@ func (r *LabReconciler) reconcileLifecycleStart(ctx context.Context, l *lab.Lab)
 	}
 	base := l.DeepCopy()
 	l.Status.Lifecycle, l.Status.Resources = next, allocation
+	l.Status.StartReleased = nil // the whole lab starts again: the start order holds again
 	return true, ctrl.Result{RequeueAfter: time.Second}, r.Status().Patch(ctx, l, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 

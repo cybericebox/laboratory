@@ -3,6 +3,7 @@ package laboratory
 import (
 	"context"
 	"reflect"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -114,6 +115,61 @@ func (r *DeviceReconciler) reconcileStartOrder(ctx context.Context, device *labo
 		return r.markReleased(ctx, pods)
 	}
 	return r.setStartOrder(ctx, device, next)
+}
+
+// rememberReleased records on the lab, before the device is deleted to be made again, that it was already let go.
+func (r *LabReconciler) rememberReleased(ctx context.Context, lab *laboratoryv1alpha1.Lab, tmpl laboratoryv1alpha1.DeviceTemplate, old *laboratoryv1alpha1.Device) error {
+	have := old.Annotations[names.AnnotationTemplateHash]
+	if len(tmpl.StartAfter) == 0 || !old.DeletionTimestamp.IsZero() || have == "" || have == templateHash(tmpl) || !startReleased(old) ||
+		slices.Contains(lab.Status.StartReleased, tmpl.Name) {
+		return nil
+	}
+	return r.patchStartReleased(ctx, lab, append(slices.Clone(lab.Status.StartReleased), tmpl.Name))
+}
+
+// keepReleased carries the release of an existing device over its replacement, at whichever end of it this pass is.
+func (r *LabReconciler) keepReleased(ctx context.Context, lab *laboratoryv1alpha1.Lab, tmpl laboratoryv1alpha1.DeviceTemplate, d *laboratoryv1alpha1.Device) error {
+	if err := r.releaseReplaced(ctx, lab, tmpl, d); err != nil {
+		return err
+	}
+	return r.rememberReleased(ctx, lab, tmpl, d)
+}
+
+// createDevice creates the Device of a template; one made in place of a released one is released.
+func (r *LabReconciler) createDevice(ctx context.Context, lab *laboratoryv1alpha1.Lab, tmpl laboratoryv1alpha1.DeviceTemplate, d *laboratoryv1alpha1.Device) error {
+	if err := r.Create(ctx, d); err != nil {
+		return err
+	}
+	return r.releaseReplaced(ctx, lab, tmpl, d)
+}
+
+// releaseReplaced releases the device that was made in place of a released one, and forgets it once that is written.
+func (r *LabReconciler) releaseReplaced(ctx context.Context, lab *laboratoryv1alpha1.Lab, tmpl laboratoryv1alpha1.DeviceTemplate, d *laboratoryv1alpha1.Device) error {
+	i := slices.Index(lab.Status.StartReleased, tmpl.Name)
+	if i < 0 || !d.DeletionTimestamp.IsZero() || d.Annotations[names.AnnotationTemplateHash] != templateHash(tmpl) {
+		return nil
+	}
+	if !startReleased(d) {
+		orig := d.DeepCopy()
+		now := metav1.Now()
+		d.Status.StartOrder = &laboratoryv1alpha1.DeviceStartOrder{ReleasedAt: &now}
+		if err := r.Status().Patch(ctx, d, client.MergeFrom(orig)); err != nil {
+			return err
+		}
+	}
+	return r.patchStartReleased(ctx, lab, slices.Delete(slices.Clone(lab.Status.StartReleased), i, i+1))
+}
+
+// patchStartReleased writes the list alone, leaving what else this pass has changed in the status of the lab in memory.
+func (r *LabReconciler) patchStartReleased(ctx context.Context, lab *laboratoryv1alpha1.Lab, list []string) error {
+	base := lab.DeepCopy()
+	next := base.DeepCopy()
+	next.Status.StartReleased = list
+	if err := r.Status().Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return err
+	}
+	lab.ResourceVersion, lab.Status.StartReleased = next.ResourceVersion, list
+	return nil
 }
 
 func (r *DeviceReconciler) setStartOrder(ctx context.Context, device *laboratoryv1alpha1.Device, next *laboratoryv1alpha1.DeviceStartOrder) error {

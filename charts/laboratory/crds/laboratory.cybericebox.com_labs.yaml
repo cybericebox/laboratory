@@ -1999,6 +1999,13 @@ spec:
                   - runtimeState
                   type: object
                 type: array
+              startReleased:
+                description: |-
+                  StartReleased are the devices with startAfter that were already let go and are being replaced: the new Device is released at once,
+                  for the start order holds at the start of the whole lab only. Cleared when the lab is started again.
+                items:
+                  type: string
+                type: array
             type: object
         type: object
         x-kubernetes-validations:

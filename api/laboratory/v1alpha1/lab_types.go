@@ -233,6 +233,10 @@ type ConnectionTemplate struct {
 
 // LabStatus defines the observed state of Lab.
 type LabStatus struct {
+	// StartReleased are the devices with startAfter that were already let go and are being replaced: the new Device is released at once,
+	// for the start order holds at the start of the whole lab only. Cleared when the lab is started again.
+	// +optional
+	StartReleased  []string               `json:"startReleased,omitempty"`
 	ScopeInventory []OwnedRuntimeIdentity `json:"scopeInventory,omitempty"`
 	ScopeReports   []OwnedRuntimeReport   `json:"scopeReports,omitempty"`
 	// Retirement is a fresh acknowledgement distinct from the original stop.

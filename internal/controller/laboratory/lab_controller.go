@@ -512,6 +512,9 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 		if found, err := devices.Get(ctx, r.Client, lab.Namespace, lab.Name, tmpl.Name); err == nil {
 			existing = *found
 			deviceName = existing.Name
+			if err := r.keepReleased(ctx, lab, tmpl, &existing); err != nil {
+				return err
+			}
 			// The user labels of the lab follow it onto its devices.
 			if err := r.syncExistingDevice(ctx, tmpl, &existing, wantLabels); err != nil {
 				return err
@@ -592,7 +595,7 @@ func (r *LabReconciler) materializeDevices(ctx context.Context, lab *laboratoryv
 		if err := controllerutil.SetOwnerReference(lab, d, r.Scheme); err != nil {
 			return err
 		}
-		if err := r.Create(ctx, d); err != nil {
+		if err := r.createDevice(ctx, lab, tmpl, d); err != nil {
 			return err
 		}
 

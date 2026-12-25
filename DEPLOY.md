@@ -2528,6 +2528,7 @@ devices:
   `scheduler.enabled=false` no device is ever declared failed, and the dependents simply keep waiting.
 - **A dependency that is switched off** (`StopDevices`, also when the whole lab was started with it off) is named the same way at once
   (`DependencyFailed`); switched on and Ready, its dependents start. A device that was already let go is not touched.
+- **A replaced device** (`ReplaceDevices`) that was let go is let go again at once; a device added to a running lab does wait for its dependencies.
 - **The rules**: at most 8 names; only container, microvm and vm devices on both sides (never a switch, hub or gateway); no unknown name, no device
   itself, no cycle. The management agent refuses a wrong list (`START_ORDER_INVALID`), the operator refuses a lab made by hand the same way.
 - **What is reported**: `LabDeviceStatus.waiting_for`, and `scheduling.failure` with `dependency`. `GetFeatures.start_order` says the laboratory does
