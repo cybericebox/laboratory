@@ -161,8 +161,8 @@ There are three. Everything else is denied.
   their documentation and lab modules. `GetFeatures` reports it (`lab_base_network`).
 - **Access is per client and per gateway**, never per whole lab. A rule may narrow access to part of the segment,
   down to one address. Several rules add up. Deny wins.
-- The client config lists exactly what the rules allow, and the VPN server enforces the same rules whatever the
-  client routes.
+- The client config routes the whole lab range, so it is taken once and never changes with the labs or the rules.
+  The VPN server enforces the rules whatever the client routes.
 - By default the lab can only answer: it cannot open a new connection to a participant's machine. A gateway may
   allow it (`reverseConnections: true`) for tasks that need a callback.
 - All teams share one public UDP port. A demultiplexer routes each packet to the right team by its public key and

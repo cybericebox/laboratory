@@ -6474,7 +6474,9 @@ type LabGroupClientStatus struct {
 	Ready      bool                   `protobuf:"varint,3,opt,name=ready,proto3" json:"ready,omitempty"`
 	// Assembled WireGuard client config. In the CreateLabGroupClients answer the agent
 	// fills in the real private key it generated; everywhere else it carries the
-	// placeholder (the cluster never holds the private key).
+	// placeholder (the cluster never holds the private key). AllowedIPs of the config is the whole lab range
+	// (FeaturesResponse.lab_base_network; contract 3.7), so the config does not change with labs or access rules; what the client
+	// reaches is decided by the VPN server.
 	Config        string                    `protobuf:"bytes,4,opt,name=config,proto3" json:"config,omitempty"`
 	Statistics    *LabGroupClientStatistics `protobuf:"bytes,5,opt,name=statistics,proto3" json:"statistics,omitempty"` // live WireGuard peer stats (bytes + handshake)
 	unknownFields protoimpl.UnknownFields

@@ -1017,7 +1017,9 @@ message LabGroupClientStatus {
   bool ready = 3;
   // Assembled WireGuard client config. In the CreateLabGroupClients answer the agent
   // fills in the real private key it generated; everywhere else it carries the
-  // placeholder (the cluster never holds the private key).
+  // placeholder (the cluster never holds the private key). AllowedIPs of the config is the whole lab range
+  // (FeaturesResponse.lab_base_network; contract 3.7), so the config does not change with labs or access rules; what the client
+  // reaches is decided by the VPN server.
   string config = 4;
   LabGroupClientStatistics statistics = 5;   // live WireGuard peer stats (bytes + handshake)
 }

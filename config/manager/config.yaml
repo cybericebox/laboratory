@@ -16,7 +16,7 @@ data:
   OPERATOR_REQUIRE_ADMISSION_POLICY: "false"
 
   # The one address space of the lab networks: /24 number 0 is the VPN clients, every other /24 goes to a gateway of a lab
-  # (10.8.N.0/24, N >= 1). A WireGuard client gets as AllowedIPs the /24 of the gateways its rules admit.
+  # (10.8.N.0/24, N >= 1). The whole network is what the WireGuard clients get as AllowedIPs.
   LAB_BASE_NETWORK: "10.8.0.0/9"
 
   # Comma-separated CIDR list of proxy source IPs (hostNetwork proxy, e.g. Kind).

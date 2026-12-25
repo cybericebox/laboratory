@@ -311,9 +311,11 @@ kubectl -n "$NS" wait labgroupclient alice --for=condition=Ready --timeout=60s
 kubectl -n "$NS" get labgroupclient alice -o jsonpath='{.status.config}'
 ```
 
-The `[Peer]` section of that config lists in `AllowedIPs` only the subnets the access rules of the group let this client reach (see "Let a client reach a lab"
-below). With no rule for the client there is no `AllowedIPs` line, and `wg-quick` then installs no route into the tunnel: the tunnel comes up and nothing goes
-through it. This is not a fault of the config: the group denies everything until a rule allows it.
+The `[Peer]` section of that config has `AllowedIPs = <operator.labBaseNetwork>`, the whole lab range (`10.128.0.0/9` unless the chart
+sets another). The config depends only on the client, its key, the endpoint and the range, so it does not change when a lab starts or an access rule
+changes: it is taken once. What the client really reaches is decided by the VPN pod. With no rule for the client the tunnel comes up and nothing goes
+through it to any lab; this is not a fault of the config: the group denies everything until a rule allows it. Two tunnels of two groups cannot be up on
+one machine at the same time: both route the same range.
 
 ### Let a client reach a lab
 
@@ -355,13 +357,12 @@ spec:
 
 ```bash
 kubectl apply -f lab-vpn.yaml
-# the config of alice follows the policy and the gateways: take it again after the lab is Ready
+# the config of alice does not change with the rule: it already routes the whole lab range
 kubectl -n "$NS" get labgroupclient alice -o jsonpath='{.status.config}'
 ```
 
-The `[Peer]` section of the new config has `AllowedIPs = <the /24 of gw>` (the subnet of the gateway, a `/24` taken from `labBaseNetwork`), so
-`wg-quick` routes it into the tunnel. A client does not need to know the lab networks in advance: they are in the config it downloads, and a changed rule
-reaches its next download. An application that sends the policy through the agent API uses `SetLabGroupAccess` instead of this object.
+The config of alice stays as it is: the gateway's `/24` is inside the range it already routes, and the VPN pod now lets the packets through. An
+application that sends the policy through the agent API uses `SetLabGroupAccess` instead of this object.
 
 ### Create a Lab
 
@@ -2248,7 +2249,7 @@ The routes of the EDA interface (`eda`) do not stay in the pod's main table: cni
 
 **VPN access is per client and per connector (contract 2.4).** A VPN gateway of a lab is a flat segment: its own /24 and nothing behind it (a switch or an in-lab router does not extend it; deeper networks are reached by pivoting from a device on the segment). A client reaches a connector only when an allow rule of the group's `LabGroupAccessPolicy` names the laboratory AND the gateway: `LabGroupAccessRule{action, clientNames, labNames, gatewayNames, include}` (proto `LabGroupAccessRule.gateway_names = 4`, `include = 5`). There is no access to a whole laboratory: `gatewayNames` empty on an allow rule grants no VPN reach (the browser access of the laboratory, which the L7 proxy decides per laboratory, is unchanged). `include` narrows the reach inside one connector to a list of subnets of its /24, `AccessInclude{host, prefix}` (`host` 0..255 is the last octet of the first address of the subnet, `prefix` 24..32, `host` must be a multiple of the subnet size; `{0,24}` is the whole segment, `{10,32}` one device). The entries are relative because the /24 is allocated by the operator. No ranges, no excludes; several entries and several allow rules are a union, an allow without `include` opens the whole /24, an invalid entry is refused (agent `INVALID_ARGUMENT`, CRD validation) and, if one still reaches the VPN pod, dropped rather than widened. `include` needs an allow rule with `gatewayNames`. Deny wins over allow, per connector: a deny rule with empty `labNames`/`gatewayNames` means every laboratory/every VPN gateway. Default direction is unchanged: the lab answers the client only (replies), unless the gateway has `reverseConnections`.
 
-The WireGuard config of a client (`LabGroupClient.status.config`) lists in `AllowedIPs` exactly the subnets its rules let it reach (the union over connectors), not the whole `labBaseNetwork`; a client no rule admits gets a config without `AllowedIPs`. The config follows the policy and the labs' gateways (`LabGroupAccessPolicy`, `Lab.spec/status.gateways`), so a changed rule reaches the client's profile on its next download; the VPN server itself enforces the same rules whatever the client routes. The VPN pod's own address (the probe address of the group) is not in `AllowedIPs`.
+The WireGuard config of a client (`LabGroupClient.status.config`) has the whole `labBaseNetwork` as `AllowedIPs`, admitted or not, so a rule change or a new lab never changes the config. The routes of the client are not part of the access control: the VPN pod enforces the rules whatever the client routes (only the admitted pairs are forwarded, participants never reach each other, and of the pod itself only the status page and ping of the group's gateway address answer). Clients made by a laboratory that wrote narrower `AllowedIPs` get the new config in `status.config`; a copy taken before, with its private key, keeps the old routes until its `AllowedIPs` line is replaced by the range (`GetFeatures.lab_base_network`).
 
 `LabGroupAccessRuleStatistics` (and `LabGroupAccessPolicy.status.rules`) keep one row per client, laboratory and action and now carry `gateway_names` (7), the connectors the row covers. The byte counters are the client's in that laboratory, over all its connectors: the platform traffic ledger is keyed by (client, laboratory), so they are not split per connector yet.
 
@@ -3479,7 +3480,7 @@ ceiling of 64 devices per lab; the chart's `limits.lab.maxDevices`, 32 by defaul
 
 | Network                | Default         | Usage                                                                                   |
 |------------------------|-----------------|-----------------------------------------------------------------------------------------|
-| `labBaseNetwork`       | `10.128.0.0/9`  | The one address space of the lab networks (the standard range); reported in `GetFeatures.lab_base_network` |
+| `labBaseNetwork`       | `10.128.0.0/9`  | The one address space of the lab networks (the standard range): `AllowedIPs` of every client config, reported in `GetFeatures.lab_base_network` |
 | Client subnet          | `10.128.0.0/23` | The first block of `labBaseNetwork` (`vpn.clientPrefixLength`, 22 to 24, default 23); VPN gateway at .1, clients at 10.128.0.2-10.128.1.254 (509) |
 | Subnet of a gateway    | `10.128.N.0/24` | N >= 2 with a /23 client subnet (>= 1 for a /24, >= 4 for a /22): the first free number of the group's pool, for a VPN entry or an Internet exit |
 
@@ -3487,8 +3488,8 @@ ceiling of 64 devices per lab; the chart's `limits.lab.maxDevices`, 32 by defaul
 `172.16.0.0/12`, `192.168.0.0/16`), so they never meet the networks the laboratory gives out. Whoever sets another `operator.labBaseNetwork`
 must adapt their documentation and lab modules. The management agent reports the range in use (contract 3.7,
 `GetFeatures.lab_base_network`, a CIDR), so a platform can warn an author whose addresses overlap it; an agent older than the field leaves it
-empty. A WireGuard client does not get the range as `AllowedIPs`: its config lists only the `/24` of the gateways its rules admit (see "VPN access
-is per client and per connector").
+empty. The same range is the `AllowedIPs` of every WireGuard client config (see "VPN access is per client and per connector"), so a change of
+`operator.labBaseNetwork` also means new client configs.
 
 `vpn.clientPrefixLength` applies to the groups created after the change. A group keeps the client subnet it was made with (the size of its
 `vpn-clients` pool says which: 254 is a /24, 510 a /23, 1022 a /22) and the lab networks it already has: a group made as a /24 keeps client
